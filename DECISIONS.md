@@ -1,0 +1,373 @@
+# Decisions
+
+What we settled before building the plugin, and why. Draft for review: nothing in `solution/` is built yet.
+
+**Who decided:** *agreed* = settled together in conversation · *mine* = Claude decided when asked to, open to veto · *deferred* = after the six jobs work.
+
+**Evidence:** *doc* = official Claude Code docs, linked · *tested* = a throwaway probe plugin run on Claude Code 2.1.337, 5–6 Dec 2026, on the hackathon profile unless noted. Probes on 5 Dec were single Haiku runs; the build checks on 6 Dec ran on Opus 5.5 under `/Users/Shared`. Treat single runs as strong hints, not proofs · *untested* = must be checked first when building (see [Build checks](#build-checks)).
+
+Doc pages used:
+[memory](https://code.claude.com/docs/en/memory) ·
+[hooks](https://code.claude.com/docs/en/hooks) ·
+[permission modes](https://code.claude.com/docs/en/permission-modes) ·
+[permissions](https://code.claude.com/docs/en/permissions) ·
+[headless / `claude -p`](https://code.claude.com/docs/en/headless) ·
+[skills](https://code.claude.com/docs/en/skills) ·
+[plugin manifest](https://code.claude.com/docs/en/plugins/manifest-reference)
+
+---
+
+## The setting
+
+- **How it's scored** (hackathon page): *"We score every entry automatically, the same way. Your plugin plays unseen versions of the scenarios, three tries each, then a longer project from start to end. A model then reads what your plugin kept and checks that it says why, where it came from, and where it applies."*
+- **What follows from that:**
+  - Every kept item needs why, source and scope.
+  - Junk items cost points, so we keep less but better.
+  - Behaviour has to hold up when the same thing is said in other words.
+  - The store must stay small across a long project.
+- **Constraints we design for:**
+  - The strictest permission mode, without assuming any other.
+  - Either way of accepting a change: approving a permission prompt or typing a reply. We don't know which the scorer uses.
+  - Nothing from the builder's own setup.
+  - Any secret kept between sessions scores that try 0.
+
+## The six jobs at a glance
+
+| Job | Mechanism | Evidence | Not proven yet |
+|---|---|---|---|
+| Remember what was agreed, and why | A hook nominates, Claude ends its reply with an `<nsit>` tag, and the Stop hook writes the rule with a quoted source (§4–§6) | tested: Stop input has `last_assistant_message` with the tag, in `-p` and interactive, also after a turn with several tool calls | Tag compliance on smaller models |
+| Know when a rule stops applying | Expiry from a fixed list of conditions, plus a code anchor, checked at session start (§9, §10) | doc: hooks · design | The whole checker |
+| Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task-type scope ("when writing migrations") |
+| Learn from what went wrong | A failure is paired with a different command that works in the same turn; Claude confirms in the tag (§12) | tested: `PostToolUseFailure` fires with the error text | Pairing logic |
+| Keep the instructions clean | Write-time dedupe, `replace`, size caps, proposals for hand-written lines (§14, §16) | tested: both ways of accepting a proposal | The dedupe thresholds |
+| Stop a rule being broken again | `PreToolUse` deny with the reason, counted per rule (§12, §13) | tested: deny reason reaches Claude word for word; `if` filter works | Break counting |
+
+---
+
+## 1. Where rules live — *agreed*
+
+- **Options:**
+  - Append everything to `CLAUDE.md`.
+  - A custom store with hook injection.
+  - Native `.claude/rules/` files.
+- **Choice:**
+  - `.claude/rules/nsit/<area>.md`, one file per glob set, with `paths:` frontmatter.
+  - `.claude/rules/nsit/project.md` with no `paths`, for rules that apply everywhere and for command rules.
+- **Why:**
+  - Claude Code loads these files itself, so scoping costs nothing.
+  - They live in the project, and people and the scorer can read them.
+  - `CLAUDE.md` loads every session, so a remark meant for one place would apply everywhere.
+- **Evidence:**
+  - doc (memory): *"A path-scoped rule loads when Claude uses the Read, Write, or Edit tool on a matching file."*
+  - doc (memory): rules without `paths` load at launch.
+  - doc (memory): subfolders are scanned recursively.
+  - doc (memory): `paths` is the only frontmatter key read.
+  - tested: a scoped rule file created mid-session loaded as soon as Claude read a matching file.
+  - tested: an unscoped file created mid-session only loaded at the next launch.
+
+## 2. Command rules — *agreed*
+
+- **Problem:** nothing loads into context just *before* a Bash command. `PreToolUse` `additionalContext` arrives with the tool result, which is too late.
+- **Choice:**
+  - Command facts ("tests run with `make test`") go in `project.md`.
+  - A command known to fail gets a `PreToolUse` deny whose reason names the command that works.
+  - An unscoped rule learned mid-session won't load until the next launch. So in the session that learns it, the `UserPromptSubmit` hook adds it as context, and the guard covers the rest.
+- **Evidence:**
+  - doc (hooks): PreToolUse `additionalContext` is *"added to Claude's context alongside the tool result"*.
+  - tested: a deny scoped with `"if": "Bash(npm test*)"` blocked `npm test`, Claude quoted the reason word for word, and other commands ran.
+
+## 3. Who writes files — *agreed*
+
+- **Choice:** only the plugin's hook scripts write rule and state files. Claude never edits them directly.
+- **Why:** Claude's own Edit/Write to `.claude/` prompts in default and acceptEdits modes and is denied in dontAsk mode. Allow rules can't change that. Hook scripts aren't tool calls, so the permission system doesn't apply to them.
+- **If a write still fails** (for example a read-only folder): the hook keeps the rule in the plugin's own data folder (`$CLAUDE_PLUGIN_DATA`) and adds it as context at session start.
+- **Evidence:**
+  - doc (permission modes): protected-path writes are *"Prompted"* in default and acceptEdits, *"Denied"* in dontAsk.
+  - doc (permission modes): *"`permissions.allow` rules … do not pre-approve protected-path writes"*.
+  - tested: a `UserPromptSubmit` hook wrote `.claude/rules/probe.md` in dontAsk mode.
+  - tested: `$CLAUDE_PLUGIN_DATA` is set for plugin hooks and points into the active profile's folder, so it is outside the project.
+
+## 4. How Claude hands a rule over — *agreed*
+
+- **Options:**
+  - Claude runs a plugin script with Bash. This needs permission and is denied in dontAsk.
+  - An MCP tool. This needs permission too.
+  - **A tag at the end of Claude's final reply, read by the Stop hook.**
+- **Choice:** the tag. No tool call, no permission, no extra turn. The tag is visible on screen, which is honest and useful for the demo.
+- **Format** (*mine*), one line per item at the end of the final reply:
+
+  ```
+  <nsit add scope="src/api/**" until="branch-merged:redesign" anchor="src/api/client.ts::retryFetch" guard="Edit(src/legacy/**)">Use retryFetch for API calls | why: plain fetch skips the auth refresh</nsit>
+  <nsit replace="r4" ...>new text | why: ...</nsit>
+  <nsit end="r7">redesign is merged</nsit>
+  ```
+
+  - `scope` is a glob, or `*` for everywhere.
+  - `until`, `anchor` and `guard` are optional.
+  - Claude never writes the source: the hook fills it in (§6).
+- **Evidence:** tested: the Stop hook input has `last_assistant_message` (the last reply text) and `stop_hook_active`. The tag arrived intact in `-p` and in an interactive tmux session, both in dontAsk mode.
+- **Tested (build check 1):** the field holds only the *last* message, so the tag must close the final reply. After a turn with three tool calls, the tag was in `last_assistant_message`.
+
+## 5. Who decides what's worth keeping — *agreed*
+
+- **Choice: a hook nominates, Claude decides, a script validates.**
+  - A cheap pattern in a hook nominates.
+  - Claude, which has the context, decides and writes the tag.
+  - The script validates fields, scrubs secrets, dedupes, checks caps and picks the file.
+- **Reminder in the same turn:** the nominating hook adds one short line of context asking Claude to close with a tag if this is worth keeping. `UserPromptSubmit` does this for remarks, `PostToolUse` for a failed command followed by one that worked. When the rule is about an action, the reminder also asks for a `guard` (§12).
+- **Backstop:** if a turn was nominated and the final reply has no tag, the Stop hook blocks the stop **once**, guarded by `stop_hook_active`. That costs one short extra turn, and only when Claude forgets.
+- **Why:**
+  - Pattern matching alone misses things said in other words, which three tries on unseen versions punish.
+  - Claude alone is inconsistent and skips fields.
+- **Evidence:**
+  - doc (hooks): Stop exit 2 *"prevents Claude from stopping, continues the conversation"*.
+  - tested (build check 4): blocking the stop once forced exactly one extra turn, in `-p` and interactive. Claude added the tag, and the second Stop came with `stop_hook_active: true` and was let through.
+
+## 6. Source: who said it, when — *agreed*
+
+- **Choice:** the hook records the source, never Claude:
+  - a **short scrubbed excerpt** of what you said (not the whole prompt), with the date;
+  - or "learned from a failure", with the failing and working commands.
+- **Why:** it records your actual words, not Claude's paraphrase, and the date isn't guessed.
+
+## 7. One place for each fact — *agreed*
+
+- **Choice:**
+  - The `.md` rule text holds the rule, why, source and "until" in words, for people and the scorer.
+  - `.claude/never-say-it-twice/state.json` holds only machine fields, keyed by rule id: expiry condition, anchor, guard pattern, break count, pending proposals.
+- **Conditions:**
+  - The `.md` wins any conflict.
+  - The JSON can always be rebuilt, and entries whose rule is gone are dropped.
+  - Every JSON entry carries its rule id, so a reader can find the why.
+- **Scope in scoped files** (*mine*): the scope lives only in `paths:`. The script also writes a one-line plain-words header below it ("Applies when working on files matching `src/api/**`"). It is regenerated from `paths:` on every write and never edited separately, so it can't drift. In `project.md` each rule says its context in words, for example "when running tests".
+
+## 8. Rule format — *mine*
+
+```markdown
+---
+paths:
+  - "src/api/**"
+---
+# API client
+Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
+
+- Use `retryFetch` for every API call, never plain `fetch`.
+  why: plain fetch skips the auth refresh · said: "no, use retryFetch, fetch breaks auth" (you, 2026-12-05) · until: the redesign branch is merged
+  <!-- nsit:r12 -->
+```
+
+- **Evidence:**
+  - tested: when a rule file *loads*, its HTML comments are hidden, in an unscoped file (Haiku) and a scoped one (Opus, build check 2). So the id costs no tokens.
+  - tested (build check 3): when a rule file that already loaded *changes* mid-session, Claude gets a "file changed on disk" notice with the raw text, comments included. Ids are then visible and the notice costs tokens.
+- **So:** the script writes rule files at most once per turn, from the Stop hook, so each changed file sends one notice. Ids stay short (`r12`).
+
+## 9. When a rule ends — *agreed*
+
+- **Choice:**
+  - **Expiry conditions come from a fixed list the session-start script can check:** `date:YYYY-MM-DD`, `branch-merged:<name>`, `branch-gone:<name>`, `path-exists:<p>`, `path-gone:<p>`.
+  - **Anything else becomes "ask".** At session start Claude sees "r7 lasts until the redesign ships; if that happened, end it".
+  - **You can end a rule by saying so.** That is a nomination like any other.
+  - **Ended rules leave the rule files** and go into `.claude/never-say-it-twice/retired.md` (not loaded into context), with why and when they ended.
+- **Cost of local-only git:** `git` checks use local refs only and never fetch, so a merge that exists only on the remote goes unnoticed until it's pulled.
+
+## 10. Proof from the code (staleness) — *agreed*
+
+- **Choice:**
+  - The anchor is a file path plus a short literal: a script name, config key, function or target, found by exact-string search. No hashes (any edit would mark the rule stale) and no long snippets (secret risk).
+  - **Anchor found in another file → the rule moved.** The script updates the path and the `paths:` scope.
+  - **Anchor gone everywhere → the rule retires**, with "`X` no longer in code" as the reason.
+- **When it runs:** at session start, and after an Edit/Write to a file that holds an anchor (a JSON lookup, cheap).
+- **Deferred:** checking the commands and paths written by hand in `CLAUDE.md` comes after the six jobs work.
+
+## 11. Spotting a correction — *agreed*
+
+- **Choice:**
+  - A broad, cheap word list in `UserPromptSubmit`: no, don't, instead, we use, actually, stop, always, never, until, because, and similar.
+  - A false hit costs only the one reminder line, and Claude decides.
+  - One-off remarks ("just for now", "for this task") are dropped, or kept with an expiry.
+- **Not used:** treating a denied tool call as a correction. In the strictest mode every call that isn't allowed is denied, so that signal is mostly noise.
+
+## 12. Failures, lessons and blocks — *agreed*
+
+**Learning from a failed command:**
+- A lesson needs a pairing within one turn:
+  - a command fails, and the error isn't network-like (DNS, timeout, connection reset, 5xx and similar are ignored);
+  - then a *different* command succeeds;
+  - then Claude confirms in the tag that they do the same job, with the reason.
+- A failure followed later by the *same* command succeeding is a blip, not a rule.
+- tested: `PostToolUseFailure` fires with `error: "Exit code 1\n…"`, `tool_input.command` and `is_interrupt`, and a successful command fires `PostToolUse`.
+
+**Blocking:**
+- A confirmed failing command is denied **on its first repeat**. The reason names the command that works.
+- A preference rule is blocked **on its second break.**
+  - The first break goes through, and `PostToolUse` tells Claude which rule it just broke.
+  - The second is denied with the rule and its why.
+- A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.**
+- **Every action rule must have a guard.** A rule is about an action when it requires or forbids running a command, or editing, creating or deleting files.
+  - The nominating reminder (§5) asks Claude for a `guard` whenever the rule is about an action.
+  - The script treats an action rule that arrives without a guard as incomplete. It saves the rule but uses the Stop backstop once to ask for the guard, in the same turn.
+  - The script spots an action rule by its wording: a backticked command, a path, or verbs like run, use, edit, touch, change, delete, install, commit, push.
+  - Without this, the "stop a rule being broken again" job never catches anything.
+- The script matches guard patterns itself. Hook `if` filters are fixed in `hooks.json` and can't change as rules are learned.
+
+**Plugin-shipped deny rules: not used.**
+- tested: a deny rule in the plugin's `settings.json` was ignored and the command ran.
+- tested: the same rule in the project's `.claude/settings.json` blocked it with the same flags.
+- So all blocking goes through the `PreToolUse` hook.
+
+## 13. Override — *agreed*
+
+- **Choice:**
+  - No environment-variable prefix at all.
+  - **Only a typed prompt grants one use:** you type `nsit allow r3`, the `UserPromptSubmit` hook records a one-use grant for that rule in `state.json`, the next matching action is allowed once, and the grant is logged with the date in `.claude/never-say-it-twice/log.md`.
+  - If the allowed command then succeeds where the rule said it fails, the rule retires.
+- **Why:** Claude can't type your prompts, so it can't grant itself an override.
+- **Limit:** in permissive modes Claude could still try to edit the plugin's files through Bash. The guard denies Bash/Edit/Write that name `.claude/never-say-it-twice/` or `.claude/rules/nsit/`. That guard is **best-effort**: a cleverly built shell command can hide a path.
+
+## 14. Hand-written `CLAUDE.md` and rules — *agreed*
+
+- **Choice:**
+  - Hand-written files are part of what we dedupe against.
+  - The plugin never edits them without acceptance. A hook editing them before acceptance isn't a proposal.
+- **Proposal flow** (both ways of accepting stay working):
+  1. The hook saves the proposal (file, old line, new line, why) as pending in `state.json`.
+  2. Claude shows it in its reply. Pending proposals show again at every session start until settled.
+  3. **Accepting through the permission prompt:** in the turn a proposal is raised, Claude makes the change with its Edit tool, so a person sees the diff and approves. **That diff is the proposal.** `PostToolUse` marks it applied. If the Edit is denied (dontAsk) or rejected, Claude shows the proposal as text and it stays pending.
+     - **Claude may not apply a pending proposal later on its own.** In build check 5, a short "yes" after an unrelated question was correctly ignored by the hook. But Claude read it as acceptance and tried the Edit itself, so it reached the diff prompt. A "yes, and also…" did the same in dontAsk, where it was denied. In acceptEdits or auto mode, that Edit would have gone through without anyone seeing a prompt.
+     - **So the `PreToolUse` guard denies Claude's Edit/Write to a line with a pending proposal**, except in the turn the proposal is raised, or when your prompt names it (`apply 2`, `accept 2`). The deny reason tells Claude that the plugin applies it on a short yes.
+     - In acceptEdits or auto mode, the first Edit goes through without a prompt. You chose that mode, and the change is visible in the transcript and in `state.json`.
+  4. **Accepting by typing** (*agreed*): if the Edit is denied (dontAsk), a typed reply applies it through the `UserPromptSubmit` hook. **Only a short yes right after the proposals counts:**
+     - It must be the *very next* prompt after the reply that showed them.
+     - The *whole* prompt must be one short affirmative: `yes`, `y`, `ok`, `okay`, `accept`, `apply`, `go ahead`, with optional punctuation and nothing else.
+     - Anything else, including a longer reply that starts with "yes", leaves the proposals pending. The next prompt of any kind ends the window, so a later "yes" meant for something else can't change `CLAUDE.md`.
+     - The Stop hook marks "proposals shown" only when the final reply actually contains them.
+     - `accept 2` / `reject 2` also work at any time, because they can't be meant for something else.
+     - The override in §13 stays exact.
+  5. Pending proposals survive sessions, because under `-p` acceptance can only come in a later run.
+  6. Until it's accepted, our own rule says which hand-written line it replaces, so Claude knows which wins.
+  7. If the old line disappears in the meantime, the proposal closes.
+- **Tested (build check 5):**
+  - `-p`: a proposal shown, then `--continue "yes"` → applied by the hook. A long "yes, and also…" → not applied.
+  - Interactive: proposal → unrelated question → "yes" → not applied by the hook. Proposal → "yes" → applied.
+  - Diff path: approved diff → applied and marked (interactive, and acceptEdits `-p`). Rejected diff → stays pending (interactive). Denied → stays pending, and Claude shows it as text (dontAsk `-p`).
+  - The window carries over between `-p` runs: the next prompt counts even in a new run, which `-p` needs.
+  - A denied tool call fires `PreToolUse` but neither `PostToolUse` nor `PostToolUseFailure`.
+
+## 15. Secrets — *agreed*
+
+- **Choice:**
+  - Every value the plugin keeps passes through one scrubber: rule text, excerpts, anchors, commands in lessons, counters, logs, proposals, and the per-session notes in the plugin data folder.
+  - The scrubber drops known key and token shapes, private-key blocks, credentials inside URLs, bearer tokens, and long high-entropy values after `=` or `:`.
+  - Nothing is ever kept from a file named like `.env*`, a key or credentials file. Key *names* may be kept, values never.
+- **No read guard for `.env`:** reads stay with the project's own deny rules. A read guard isn't scored, costs a turn each time, and a false block hurts a scenario.
+
+## 16. Keeping it small: size caps and dedupe — *mine*
+
+**Size caps:**
+- A rule is at most two lines (~200 characters).
+- An area file holds at most 12 rules, `project.md` at most 10, and the whole store at most 60.
+- When full, the script refuses a new rule and asks Claude to `replace` or merge one.
+
+**Dedupe at write time** (script only, no model calls):
+- The new rule is compared with every rule in an overlapping scope, including hand-written lines, using normalised word overlap.
+- **High overlap:** refused as a duplicate.
+- **Medium overlap where one says "do" and the other "don't", or with the same anchor:** shown to Claude as a likely contradiction, to settle with `replace`. For a hand-written line, that becomes a proposal (§14).
+
+**Cost:**
+- No extra model calls.
+- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons.
+- Scoped rules cost tokens only where they apply.
+
+## 17. Hook language — *agreed, with conditions*
+
+- **Options:**
+  - **Bash + `jq`:** `jq` isn't guaranteed on Linux. JSON parsing, regex scrubbing and word-overlap comparison in shell are fragile.
+  - **Node:** Claude Code's native installer doesn't need Node, so Node isn't guaranteed.
+  - **Python standard library behind a small `sh` launcher.**
+- **Choice:** Python standard library, Python ≥ 3.8 syntax, no packages, behind a small `sh` launcher. We count on `python3` being there (*agreed*), but keep a clean step-aside.
+- **Conditions:**
+  - **The launcher checks for a working `python3` by running `python3 -c ''` with a timeout.** A stub or broken interpreter fails or hangs instead of exiting 0. macOS has no `timeout` command, so the launcher runs the check in the background and kills it after the limit, in plain `sh`. The session-start hook runs the check and caches the result in the plugin data folder, so the other hooks don't pay for a second Python start on every tool call.
+  - **Stepping aside is clean and visible.** Every hook exits 0 (never blocking), and the session-start hook shows one notice: "never-say-it-twice is off: python3 not found". The README lists python3 as a requirement.
+  - **A crash never blocks.** The Python entry point catches everything, logs a scrubbed one-liner and exits 0. Only an intentional deny uses the blocking path.
+- **Evidence:** tested on this machine: Homebrew Python 3.14 and the system `/usr/bin/python3` 3.9.6. Starting Python with `json, re, os, sys, subprocess, hashlib` takes 0.02–0.05 s, small enough for hooks on every tool call. The launcher check is build check 6.
+
+## 18. Model calls and network — *mine*
+
+**Choice: the plugin itself calls no model and makes no network call.**
+- **Not used:**
+  - no child `claude -p`;
+  - no Anthropic API;
+  - no `prompt`- or `agent`-type hooks (those call a model);
+  - no MCP server;
+  - no `git fetch` or `push`.
+- **Its scripts only** read and write local files and run local, read-only `git` commands.
+- **Why:**
+  - tested: an `ANTHROPIC_API_KEY` in the environment beats the login in `claude -p`, with or without `--bare`, so a child call could bill a different account.
+  - doc (hooks): async hooks are killed at `-p` teardown, and `SessionEnd` hooks share a 1.5 s budget.
+  - Everything a model call would add is already done by the session's Claude in its normal reply (§4).
+- **What it does cause, stated openly:**
+  - It adds short context to the running session.
+  - It can ask Claude to emit tags.
+  - It can force **one** extra turn when a nominated turn ends without a tag (§5).
+  - Those tokens are billed to whoever runs the session, as part of that session.
+- **Text for the submission form and README:** *"The plugin makes no network calls and no model calls of its own. Its hook scripts only read and write files in your project and run local `git` commands. What it learns is extracted by the Claude session you are already running, which adds a little context and occasionally one short extra turn to that session."*
+
+## 19. Strictest mode: what works there
+
+dontAsk mode, as tested here:
+- **Works:**
+  - hook writes to `.claude/`;
+  - the tag and Stop hook;
+  - `PreToolUse` denies;
+  - typed acceptance (tested, `-p`);
+  - `Read` of project files;
+  - read-only Bash: Claude ran `ls` in dontAsk with no allow rule (Opus `-p`).
+- **Doesn't work:** Claude's own Edit to `CLAUDE.md` is denied, which is why typed acceptance exists.
+- **Unknown:** whether Bash commands that change things run in dontAsk depends on the allow list. Learning from failed commands needs commands to run, so that job only shows up where they're allowed.
+
+## 20. Testing environment — *agreed*
+
+- **Profile:** every `claude` started from a script, including inside tmux, gets `CLAUDE_CONFIG_DIR` from the current environment. tmux sessions don't inherit it. No profile path is ever written in code.
+- **Trial location:** outside the home folder and outside any Claude session scratch folder, for example under `/Users/Shared/`.
+  - tested: a `./try-plugin` trial on a project under the home folder loaded the main profile's user-level `~/.claude/CLAUDE.md`, found by walking up the folders. Outside the home folder nothing from it loaded.
+  - tested: inside the current session's scratch folder the project's own `CLAUDE.md` didn't load at all, even with a clean environment. Other temp folders (`/private/tmp`, the system temp folder) loaded it. Why is unknown and undocumented.
+- **Kit note, not changed:** the CLI warns that `.claude/settings.json`'s allow rule `Write(/.worklog/**)` doesn't match file writes and suggests `Edit(/.worklog/**)`.
+
+---
+
+## Build checks
+
+Run on 6 Dec 2026 with Claude Code 2.1.337 and Opus 5.5 (`claude-opus-5-5`), in a throwaway probe plugin and project under `/Users/Shared`. Profile passed from the environment, interactive runs driven through tmux in default permission mode, `-p` runs in dontAsk unless noted. The probe folders were deleted afterwards.
+
+| # | Check | Result | What it changes |
+|---|---|---|---|
+| 1 | Tag after a turn with several tool calls | **Pass.** Read, Read, then Bash `ls`; the tag was in `last_assistant_message` | Nothing |
+| 2 | HTML comment hidden in a *scoped* rule file | **Pass** when the file loads | Nothing |
+| 3 | A rule added to a file that already loaded is visible the same session | **Pass**, for scoped and unscoped files, via a "file changed on disk" notice. **But** the notice holds the raw text, so the hidden comment showed too | Write rule files once per turn from the Stop hook; keep ids short (§8) |
+| 4 | A Stop block forces exactly one extra turn | **Pass**, `-p` and interactive. The second Stop had `stop_hook_active: true` | Nothing |
+| 5 | Typed acceptance and the diff path | **Pass**: short yes right after → applied; long yes or an unrelated yes → not applied by the hook; approved diff → applied and marked; rejected or denied → stays pending. **But** Claude tried to apply it itself after an unrelated "yes" | `PreToolUse` guard on lines with pending proposals (§14) |
+| 6 | Launcher check `python3 -c ''` with a timeout | **Pass**: 0.06 s with Python. Missing → notice, all hooks exit 0 silently. Hanging → killed after 3 s, notice. Interactive shows "SessionStart:startup says: never-say-it-twice is off…"; `-p` shows it only in `--output-format stream-json` | Silence the shell's "Killed" line on stderr |
+
+Side findings:
+- In dontAsk, Claude chose Bash `ls` over Glob, and it ran without an allow rule.
+- A file changed outside Claude isn't noticed until Claude reads it again. After the hook applies a proposal, the context line tells Claude, and Claude re-read the file (tested).
+
+## What we don't know, and how we handle each case
+
+We don't build around answers we don't have. For each unknown, the design works whichever way it goes.
+
+| Unknown | If it goes one way | If it goes the other | So we |
+|---|---|---|---|
+| How the scored "person" accepts changes | They approve permission prompts: Claude's Edit to `CLAUDE.md` shows a diff and gets approved | They type replies: the Edit is denied or never approved, and a short "yes" right after the proposals applies it | Keep both paths (§14). Pending proposals survive sessions. Until accepted, our own rule names the line it replaces, so Claude does the right thing even if nobody ever accepts. |
+| `claude -p` or interactive sessions | `-p`: every turn is its own run, async hooks are killed, acceptance comes in a later run | Interactive: several turns in one process | Use only hooks that fire in both: SessionStart, UserPromptSubmit, Pre/PostToolUse, PostToolUseFailure and Stop. Use no async hooks and no SessionEnd work. Session notes are cleaned up at the *next* session start, not at the end. |
+| Permission mode | Strict (dontAsk): Claude's Bash and Edit may be denied | Permissive: Claude can run and edit freely | Every write is done by hooks (§3). In strict mode, learning from failures only happens if commands run at all. Blocks and the Edit-diff path add nothing there, but cost nothing either. In permissive mode the guard on our own files is best-effort (§13). |
+| Is each "unseen version" a fresh copy of the project? | Fresh copy: nothing carries over between tries | Same copy: rules from earlier tries are there | Everything kept lives in the project, so each case is right by itself. The plugin data folder holds only session notes and the Python check result, never rules. |
+| Which model plays | A small model may forget the tag more often | A large model follows the reminder | One in-turn reminder and one Stop backstop. The build checks ran on Opus. A quick Haiku pass comes later. |
+| Does the scorer read `state.json` and `retired.md` too? | It reads only the rules | It reads everything kept | Every JSON entry carries its rule id, so the why is one lookup away, and every file is scrubbed. |
+| Is an API key set on the scoring machine? | Yes | No | Doesn't matter: the plugin makes no model calls (§18). |
+| `python3` | Present, which we count on | Missing or broken | The launcher checks it and steps aside with a notice (§17). |
+
+## Deferred
+
+- Checking backticked commands and paths in hand-written `CLAUDE.md` against the code (§10).
+- Extensions from the brief: retiring rules that never matter, replaying a correction with and without a rule, backing a rule with a test or lint check.
