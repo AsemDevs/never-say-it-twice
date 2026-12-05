@@ -1,0 +1,51 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Two separate jobs: `test` is the clean green signal; `check` stays red until the README and solution/
+# are done (build order step 7). Neither is allowed to fail quietly.
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.x" }
+          - { os: macos-latest, python: "3.x" }
+          - { os: ubuntu-22.04, python: "3.8" }  # the Python floor (DECISIONS §17)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install Claude Code (for claude plugin validate)
+        run: |
+          set -o pipefail  # a failed download must fail the step, not feed bash an empty script
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.337
+          "$HOME/.local/bin/claude" --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ./setup
+      - run: ./test
+
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install Claude Code (for claude plugin validate)
+        run: |
+          set -o pipefail  # a failed download must fail the step, not feed bash an empty script
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.337
+          "$HOME/.local/bin/claude" --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ./setup
+      - run: ./check
