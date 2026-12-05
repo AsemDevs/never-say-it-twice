@@ -1,9 +1,58 @@
 {
   "permissions": {
+    "additionalDirectories": ["/Users/Shared/nsit-trials"],
+    "blockReadsOutsideWorkingDirectories": true,
     "allow": [
       "Write(/.worklog/**)",
       "Edit(/.worklog/**)",
-      "Bash(date -u:*)"
+      "Bash(date -u:*)",
+      "Bash(./test)",
+      "Bash(./setup)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)",
+      "Bash(git add *)",
+      "Bash(git commit *)"
+    ],
+    "ask": [
+      "Bash(git push)",
+      "Bash(git push *)"
+    ],
+    "deny": [
+      "Bash(git commit --no-verify*)",
+      "Bash(git commit -n *)",
+      "Bash(git * --no-verify*)",
+      "Bash(git push --force*)",
+      "Bash(git push -f *)",
+      "Bash(git rebase *)",
+      "Bash(git config core.hooksPath *)",
+      "Bash(git checkout -b *)",
+      "Bash(git switch -c *)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "git -C \"$CLAUDE_PROJECT_DIR\" config core.hooksPath .githooks" }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/worklog_guard.py\"" }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/untested_stop.py\"" }
+        ]
+      }
     ]
   }
 }

@@ -1,0 +1,29 @@
+#!/bin/sh
+# Refuses a commit unless the committed tree is the tested tree and the house rules hold.
+set -eu
+root="$(git rev-parse --show-toplevel)"
+cd "$root"
+fail() { echo "pre-commit: $*" >&2; exit 1; }
+
+branch="$(git symbolic-ref --short HEAD 2>/dev/null || echo DETACHED)"
+[ "$branch" = main ] || fail "commits go straight to main (on: $branch)"
+
+# What is tested must be what is committed: nothing unstaged, nothing untracked.
+git diff --quiet || fail "unstaged changes; stage or drop them so ./test sees the committed tree"
+[ -z "$(git ls-files --others --exclude-standard)" ] || fail "untracked files; add, ignore or remove them"
+
+# The work-log block in CLAUDE.md stays exactly as the kit shipped it.
+kit=2f0587b
+block() { sed -n '/<work-log>/,/<\/work-log>/p'; }
+if git cat-file -e "$kit" 2>/dev/null; then
+  [ "$(git show "$kit:CLAUDE.md" | block)" = "$(git show ":CLAUDE.md" | block)" ] ||
+    fail "the <work-log> block in CLAUDE.md changed; put it back as the kit had it"
+else
+  fail "kit commit $kit not found; cannot check the <work-log> block"
+fi
+
+# Work-log entries are only ever added.
+changed="$(git diff --cached --name-status --diff-filter=MDRT -- .worklog/ | awk '{print $NF}')"
+[ -z "$changed" ] || fail "existing .worklog/ entries changed or removed: $changed"
+
+./test || fail "./test failed"

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# ./test: the one proof command. Fast; every check must pass. On a pass it records the tested tree.
+set -euo pipefail
+root="$(cd "$(dirname "$0")" && pwd)"
+cd "$root"
+# Run from a git hook (commit -a, commit <path>), git exports these; the tests' own repos must not inherit them.
+unset GIT_INDEX_FILE GIT_DIR GIT_WORK_TREE GIT_PREFIX
+
+fails=0
+step() {  # step "what" command...
+  local what="$1"; shift
+  local out
+  if out="$("$@" 2>&1)"; then
+    printf '  ok    %s\n' "$what"
+  else
+    printf '  FAIL  %s\n' "$what"
+    printf '%s\n' "$out" | sed 's/^/        /' | tail -40
+    fails=$((fails + 1))
+  fi
+}
+
+hooks_path() { [ "$(git config --get core.hooksPath)" = .githooks ] || { echo "core.hooksPath is not .githooks: run ./setup"; return 1; }; }
+
+shell_syntax() {
+  local f
+  shopt -s nullglob
+  for f in setup test check try-plugin .githooks/* evals/*.sh; do
+    if head -n 1 "$f" | grep -q bash; then bash -n "$f"; else sh -n "$f"; fi || { echo "syntax error in $f"; return 1; }
+  done
+}
+
+json_parses() {
+  git ls-files -co --exclude-standard -z -- '*.json' | xargs -0 -n 1 python3 -c '
+import json, sys
+try:
+    json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception as e:
+    sys.exit(f"{sys.argv[1]}: {e}")'
+}
+
+plugin_valid() {
+  command -v claude >/dev/null || { echo "claude is not installed, so the plugin was not validated"; return 1; }
+  claude plugin validate solution
+}
+
+echo "./test"
+step "git hooks are on (core.hooksPath)" hooks_path
+step "shell scripts parse" shell_syntax
+step "JSON files parse" json_parses
+step "unit tests" python3 -m unittest discover -s tests -q
+step "plugin is valid (claude plugin validate)" plugin_valid
+
+if [ "$fails" -gt 0 ]; then
+  echo "$fails check(s) failed"
+  exit 1
+fi
+python3 .claude/hooks/fingerprint.py --record
+echo "all passed; tested tree recorded"

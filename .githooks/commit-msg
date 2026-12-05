@@ -1,0 +1,11 @@
+#!/bin/sh
+# Conventional commits: type(scope)!: subject
+set -eu
+subject="$(grep -v '^#' "$1" | head -n 1)"
+# git's own messages for revert, fixup/squash and merge pass as they are
+case "$subject" in 'Revert "'*|'fixup! '*|'squash! '*|'Merge '*) exit 0 ;; esac
+if ! printf '%s\n' "$subject" | grep -qE '^(feat|fix|docs|test|chore|refactor|build|ci|perf|style|revert)(\([a-z0-9._/-]+\))?!?: .+'; then
+  echo "commit-msg: not a conventional commit: '$subject'" >&2
+  echo "  use: type(scope): subject, with type one of feat fix docs test chore refactor build ci perf style revert" >&2
+  exit 1
+fi

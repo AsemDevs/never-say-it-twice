@@ -1,0 +1,4 @@
+{
+  "extraPaths": [".claude/hooks"],
+  "pythonVersion": "3.8"
+}
