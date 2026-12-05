@@ -374,3 +374,92 @@ We don't build around answers we don't have. For each unknown, the design works 
 
 - Checking backticked commands and paths in hand-written `CLAUDE.md` against the code (§10).
 - Extensions from the brief: retiring rules that never matter, replaying a correction with and without a rule, backing a rule with a test or lint check.
+
+---
+
+## For the next session
+
+### Working agreements
+
+- **Git:** commit straight to `main` with linear history. No branches, squashes, rebases or force-pushes. Commit only when asked. Nothing is pushed yet.
+- **Ask before changing things:** when told "don't change anything yet" or "don't build yet", only the work log entry gets written.
+- **Decide, don't ask:** no more grilling rounds. Decide details yourself, record them here as *mine*, and look facts up or test them rather than asking.
+- **Don't build on unknown answers:** design so each unknown works either way (see the table above).
+- **Tests:**
+  - Run them on the same model as the session (`claude-opus-5-5`), not Haiku, unless asked.
+  - Use a throwaway project under `/Users/Shared`, and delete it afterwards.
+  - Pass the profile from the environment (`CLAUDE_CONFIG_DIR`), and never write a profile path into code.
+  - Never test inside the session scratch folder (§20).
+- **Work log:** describe locations in words. Paths like `/Users/...` trip `./check`'s privacy warning.
+
+### Build order
+
+1. **Shared core** (Python standard library):
+   - the `sh` launcher (§17);
+   - reading and writing the store, with the rule format, ids, `state.json` and `retired.md` (§7, §8);
+   - the scrubber (§15);
+   - caps and dedupe (§16).
+2. **Stop hook:**
+   - parse the `<nsit>` tags and write rules once per turn;
+   - mark proposals as shown;
+   - the backstop: no tag, or a command/path rule without a guard (§4, §5, §12).
+3. **`UserPromptSubmit`:**
+   - nominate and remind;
+   - capture the excerpt;
+   - short-yes and `accept N` / `reject N`;
+   - `nsit allow rN`;
+   - add rules learned this session to context (§2, §5, §6, §11, §13, §14).
+4. **`SessionStart`:**
+   - the Python check;
+   - expiry and anchor checks;
+   - "ask" items, pending proposals and the fallback store;
+   - clean up last session's notes (§9, §10, §3).
+5. **`PreToolUse` guard:**
+   - rule guards with break counting;
+   - confirmed failing commands;
+   - lines with pending proposals;
+   - the plugin's own files (§12, §13, §14).
+6. **`PostToolUse` / `PostToolUseFailure`:**
+   - pair a failure with the command that worked;
+   - tell Claude about a first break;
+   - mark proposals applied by Edit;
+   - re-check anchors after edits (§10, §12, §14).
+7. **Finishing:**
+   - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
+   - the owner name in `.claude-plugin/marketplace.json` (still "Your name");
+   - the demo video;
+   - `./check` clean;
+   - a quick Haiku pass;
+   - extensions, if time allows.
+
+Deadline: Wed 9 Dec 2026, 09:00 CET.
+
+### Harness notes (learned the hard way)
+
+**Interactive runs through tmux:**
+- tmux doesn't pass `CLAUDE_CONFIG_DIR` on. Start sessions with `tmux new-session -e CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" …`.
+- A new folder shows a trust prompt (Down, Enter).
+- The hackathon profile defaults to **auto mode**. Pass `--permission-mode` explicitly; use `default` to see real diff prompts.
+- To wait for a turn to finish, have the probe's Stop hook append to a log, and poll the log for a new Stop line or the pane for "Do you want to".
+
+**`claude -p` flags:**
+- `--allowedTools` takes the values after it. Put the prompt *before* it, and pass one comma-separated value.
+- `--continue` resumes the last session, which fires `SessionStart` with `source=resume`.
+
+**Hook commands:**
+- Write them as `sh "${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" <Event>`. `claude plugin validate` warns when `${CLAUDE_PLUGIN_ROOT}` isn't quoted.
+
+**The timeout in the launcher:**
+- Run `python3 -c ''` in the background, plus a `( sleep 3; kill -9 $pid ) </dev/null >/dev/null 2>&1 &` killer, then `wait`.
+- The killer's output must go to `/dev/null`. Otherwise its leftover `sleep` holds the hook's stdout open and the hook seems to hang.
+- Silence the shell's "Killed: 9" line.
+
+**What hooks receive:**
+- **`Stop`:** `last_assistant_message`, `stop_hook_active`, `transcript_path`, `session_id`, `prompt_id`, `permission_mode`, `cwd`.
+- **`PostToolUseFailure`:** `error` (e.g. `"Exit code 1\n…"`), `tool_input`, `is_interrupt`.
+- **Denied calls:** a denied tool call fires `PreToolUse` only. Use the `PermissionDenied` event (documented, not yet tried) if denials need to be seen.
+- **Plugin data:** `$CLAUDE_PLUGIN_DATA` is set for plugin hooks, in the active profile's `plugins/data/<plugin>-inline/` when loaded with `--plugin-dir`.
+
+**Where Claude Code loads memory from:**
+- Projects under the home folder also load `~/.claude/CLAUDE.md` by walking up the folders, whichever profile is active.
+- The session scratch folder loads no project memory at all.
