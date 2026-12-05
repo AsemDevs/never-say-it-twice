@@ -97,7 +97,8 @@ Doc pages used:
 - **Format** (*mine*), one line per item at the end of the final reply:
 
   ```
-  <nsit add scope="src/api/**" until="branch-merged:redesign" anchor="src/api/client.ts::retryFetch" guard="Edit(src/legacy/**)">Use retryFetch for API calls | why: plain fetch skips the auth refresh</nsit>
+  <nsit add scope="src/api/**" until="branch-merged:redesign" anchor="src/api/client.ts::retryFetch">Use retryFetch for API calls | why: plain fetch skips the auth refresh</nsit>
+  <nsit add scope="*" guard="Bash(npm test*)">Run tests with `make test`, not `npm test` | why: package.json has no test script</nsit>
   <nsit replace="r4" ...>new text | why: ...</nsit>
   <nsit end="r7">redesign is merged</nsit>
   ```
@@ -114,7 +115,7 @@ Doc pages used:
   - A cheap pattern in a hook nominates.
   - Claude, which has the context, decides and writes the tag.
   - The script validates fields, scrubs secrets, dedupes, checks caps and picks the file.
-- **Reminder in the same turn:** the nominating hook adds one short line of context asking Claude to close with a tag if this is worth keeping. `UserPromptSubmit` does this for remarks, `PostToolUse` for a failed command followed by one that worked. When the rule is about an action, the reminder also asks for a `guard` (§12).
+- **Reminder in the same turn:** the nominating hook adds one short line of context asking Claude to close with a tag if this is worth keeping. `UserPromptSubmit` does this for remarks, `PostToolUse` for a failed command followed by one that worked. When the rule names a command or a path, the reminder also asks for a `guard` (§12).
 - **Backstop:** if a turn was nominated and the final reply has no tag, the Stop hook blocks the stop **once**, guarded by `stop_hook_active`. That costs one short extra turn, and only when Claude forgets.
 - **Why:**
   - Pattern matching alone misses things said in other words, which three tries on unseen versions punish.
@@ -203,11 +204,13 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - The first break goes through, and `PostToolUse` tells Claude which rule it just broke.
   - The second is denied with the rule and its why.
 - A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.**
-- **Every action rule must have a guard.** A rule is about an action when it requires or forbids running a command, or editing, creating or deleting files.
-  - The nominating reminder (§5) asks Claude for a `guard` whenever the rule is about an action.
-  - The script treats an action rule that arrives without a guard as incomplete. It saves the rule but uses the Stop backstop once to ask for the guard, in the same turn.
-  - The script spots an action rule by its wording: a backticked command, a path, or verbs like run, use, edit, touch, change, delete, install, commit, push.
-  - Without this, the "stop a rule being broken again" job never catches anything.
+- **A guard is asked for only when the rule names a command or a path** (*agreed*).
+  - Examples: "run `make test`, not `npm test`" → `Bash(npm test*)`; "leave `src/legacy/` alone" → `Edit(src/legacy/**)`.
+  - The nominating reminder (§5) asks Claude for a `guard` in that case.
+  - The script spots a command or path by its wording: backticked text whose first word is a program on `PATH` or a project script (so `` `npm test` `` counts, `` `retryFetch` `` doesn't), or a path that exists in the project or looks like one (contains `/` or a file extension).
+  - If such a rule arrives without a guard, the script saves it and uses the Stop backstop once to ask for the guard, in the same turn.
+  - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies.
+  - Without guards on command and path rules, the "stop a rule being broken again" job never catches anything.
 - The script matches guard patterns itself. Hook `if` filters are fixed in `hooks.json` and can't change as rules are learned.
 
 **Plugin-shipped deny rules: not used.**
