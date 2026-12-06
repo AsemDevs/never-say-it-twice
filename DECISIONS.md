@@ -414,9 +414,11 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   - the full scrubber (§15);
   - an exact-duplicate refusal on normalised text.
 - **Left out on purpose:** the Stop backstop, `replace`/`end`, caps and overlap dedupe, expiry and anchors, guards and blocking, failure pairing, proposals, SessionStart and the cached python check. The evals show which of these matter first.
-- **Known gaps until SessionStart lands** (departures from §17 and the Unknowns table):
+- **Known gaps until SessionStart lands** (departures from §3, §17 and the Unknowns table):
   - a missing or broken `python3` makes the plugin step aside silently, with no notice;
-  - session notes in the plugin data folder aren't cleaned up.
+  - session notes in the plugin data folder aren't cleaned up;
+  - a project the hook can't write to loses the rule, because §3's fallback store is left out. The failure is logged;
+  - so does a session where `$CLAUDE_PLUGIN_DATA` is unset: there's nowhere to keep the prompt's note, so no reminder is shown and nothing is kept. The docs say it is always set for plugin hooks.
 - **Its proof:** a two-session eval scenario on a template project, where the right helper can't be guessed from the code, run with the plugin and without it (a control arm that must fail). A deterministic grader checks the rule file and the code session 2 wrote. It needs three runner changes, recorded in `evals/README.md` when they're built:
   - `--new-session`, a fresh session in the same trial folder;
   - `--no-plugin`, the control arm;
@@ -515,6 +517,41 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
     - The miss: *"I'd rather you pin GitHub Actions to a commit SHA than a tag…"*. *rather … than* split by other words isn't in the list. It's left as a known miss.
     - The researcher used no tools while writing the set.
 - **Reminder:** one line. It teaches the tag, asks for the files' glob or `*`, and says the tag only records the rule and doesn't change the task. It names nothing project-specific (tested).
+- **Hooks** (unit 4): `hooks/hooks.json` → `hooks/run.sh` → `hooks/nsit/main.py`. Tests: `tests/test_plugin_hooks.py`.
+  - **Facts from the docs** (the `researcher`, 6 Dec; hooks reference):
+    - UserPromptSubmit: plain stdout on exit 0 and JSON `additionalContext` both reach Claude as a system reminder, and neither shows in the transcript. The cap is 10,000 characters.
+    - Claude never sees an exit-0 hook's stderr.
+    - Stop: `last_assistant_message` is documented ("the text content of Claude's final response"), so there's no transcript fallback. A Stop without it keeps nothing, and that's logged. Only exit 2 or `"decision": "block"` blocks.
+    - `prompt_id` is a common input field, "absent until the first user input". The repo has tested it on Stop only; on UserPromptSubmit it's docs-only until unit 5's smoke run.
+    - `CLAUDE_PLUGIN_DATA` and `CLAUDE_PROJECT_DIR` are exported to plugin hooks. `timeout` is in seconds.
+  - **The reminder goes out as plain stdout**, the simpler of the two documented forms.
+  - **The timeout is 10 s** for both hooks: the 3 s Python check, plus a short Python run, with room to spare.
+  - **The launcher:**
+    - it runs the check as `python3 -I -c ''` with no stdin, inside a subshell whose stderr is dropped, so the "Killed: 9" line never shows;
+    - `NSIT_PYTHON_CHECK_SECONDS` overrides the 3 s limit, for the hang test. It takes 1 to 9, under the 10 s hook timeout; anything else falls back to 3;
+    - the real call is `python3 -I -B`: no `PYTHONPATH`, user site or script folder on `sys.path`, so a project's `json.py` or `nsit/` can't load, and no `__pycache__` is written into the plugin. `main.py` puts the hooks folder on `sys.path` itself;
+    - it always exits 0.
+  - **The note:** `sessions/<session_id>.json` in the data folder holds the prompt's excerpt, the date and the `prompt_id`. It is written on every prompt, atomically.
+    - `session_id` becomes a file name, so the function that builds the path checks it: a letter or digit, then up to 127 letters, digits, `_` or `-`, matched in full. Anything else is refused and logged.
+    - `prompt_id` is kept as it comes, any non-empty string, and not scrubbed (§15). It is Claude Code's own id (the docs call it a UUID), it must compare equal at Stop, and its real format hasn't been observed here, so no shape is imposed. A prompt without one saves no note.
+    - `$CLAUDE_PLUGIN_DATA` must be an absolute path. A relative one would put the notes and the log in the project.
+    - The note gets the umask's normal file mode, like the rule files. It sits in the profile's data folder and holds only the scrubbed excerpt.
+    - The reminder is shown only when the note was saved, since without one a tag couldn't be kept.
+  - **Stop keeps the tags only when the note's `prompt_id` is a non-empty string equal to the Stop input's**, so a note from an earlier turn is never used, and an id missing on both sides doesn't count as a match.
+    - The date in the rule is the note's date. Since that now comes from a file, `store.add` checks it is `YYYY-MM-DD` itself and refuses every item otherwise.
+    - The project is `CLAUDE_PROJECT_DIR`, else the input's `cwd`. It must be an absolute folder that exists.
+    - All of a reply's tags go to one `store.add` call.
+  - **The log:** each line is scrubbed as a whole and goes to stderr and to `nsit.log` in the data folder, with a UTC time. It holds:
+    - every refused tag and rule, by reason only (a refused tag's text is raw reply text);
+    - every kept rule's id and file;
+    - the store's notes;
+    - every skipped input;
+    - and every crash, as the exception's type and message, never a traceback.
+  - A plugin whose modules fail to import prints one plain line to stderr and exits 0.
+  - The input is read as bytes and decoded as UTF-8, so a C locale doesn't break a curly apostrophe.
+  - A lone surrogate (possible only as a JSON `\ud800` escape, in a tag or a prompt) becomes `?` when written. `store.write_file` encodes with `errors="replace"`, so it can't fail a write midway.
+  - The catch-all is tested in process, with a handler patched to raise: no natural crash is left to drive from outside, and the plugin has no test switch.
+  - **Known and accepted:** `store.add` writes the rule files one by one and `state.json` last. An `OSError` partway through (a full disk, one unwritable file) leaves the rules already written without their `state.json` entries. It is logged as "could not keep the rules". Those entries hold `file`, `scope`, `added`, `until`, `anchor` and `guard`. Nothing reads `state.json` in slice 1 except the store, and the ids carry on correctly from the rule files. **A later reader of `state.json` must allow for a missing entry** and take a rule's scope from its file (§7: the `.md` wins).
 
 **After slice 1: the evals pick the order.**
 - **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.

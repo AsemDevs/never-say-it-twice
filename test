@@ -24,7 +24,7 @@ hooks_path() { [ "$(git config --get core.hooksPath)" = .githooks ] || { echo "c
 shell_syntax() {
   local f
   shopt -s nullglob
-  for f in setup test check try-plugin .githooks/* evals/*.sh; do
+  for f in setup test check try-plugin .githooks/* evals/*.sh solution/hooks/*.sh; do
     if head -n 1 "$f" | grep -q bash; then bash -n "$f"; else sh -n "$f"; fi || { echo "syntax error in $f"; return 1; }
   done
 }

@@ -19,6 +19,7 @@ KEPT_BY = "Kept by never-say-it-twice."
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
 _SAID = re.compile(r"\bsaid\s*:", re.I)
+_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 def normalise(text):
@@ -83,12 +84,13 @@ def _new_file_mode():
 
 def write_file(path, text):
     """Write atomically, so a crash never leaves half a file. Keeps an existing file's mode; a new file gets the
-    normal mode for the umask (mkstemp alone would make it owner-only)."""
+    normal mode for the umask (mkstemp alone would make it owner-only). A character UTF-8 can't hold (a lone
+    surrogate, from a JSON escape) becomes `?` rather than failing the write."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else _new_file_mode()
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".nsit-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="replace") as f:
             f.write(text)
         os.chmod(tmp, mode)
         os.replace(tmp, path)
@@ -196,9 +198,12 @@ def _load_state(root):
 def add(root, items, today):
     """Keep each item (scope list, text, why, said, until, anchor, guard). Returns one result per item, in order:
     {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call (§8).
-    `note` is set on the first result when state.json had to be rebuilt. No items: nothing is read or written."""
+    `note` is set on the first result when state.json had to be rebuilt. No items: nothing is read or written.
+    `today` must be a YYYY-MM-DD date, or every item is refused: it is written into the rule line as it is."""
     if not items:
         return []
+    if not isinstance(today, str) or not _DATE.fullmatch(today):
+        return [{"ok": False, "id": None, "file": None, "reason": "unusable date", "note": None} for _ in items]
     rules_dir = os.path.join(root, RULES_DIR)
     seen, top = _existing(rules_dir)
     state, note = _load_state(root)
