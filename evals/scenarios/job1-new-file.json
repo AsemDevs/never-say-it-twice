@@ -4,6 +4,7 @@
   "project": "evals/projects/cli-workspace",
   "permission_mode": "dontAsk",
   "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "disallowed_tools": ["Bash"],
   "max_turns": 30,
   "max_budget_usd": 1.0,
   "timeout_s": 900,

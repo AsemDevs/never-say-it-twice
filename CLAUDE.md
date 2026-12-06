@@ -33,7 +33,8 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
 - Evals:
   - ask the person before any run, smoke runs included; one fixed model, `claude-sonnet-5-5`, for every scenario run; Haiku only for harness smoke tests and the separate pre-hand-in check, never in the scores;
-  - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo.
+  - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo;
+  - DECISIONS.md keeps the person's call and its reason with a pointer; how a grader or the harness works goes in `evals/README.md` only, never in both.
 - Work log: describe locations in words, not `/Users/...` paths.
 
 <work-log>

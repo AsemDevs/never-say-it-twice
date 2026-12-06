@@ -224,7 +224,17 @@ def check_limits(max_turns, max_budget_usd, permission_mode, timeout=1):
 
 
 def build_argv(
-    trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode, smoke, resume, plugin=True, allowed_tools=None
+    trial_dir,
+    prompt,
+    *,
+    max_turns,
+    max_budget_usd,
+    permission_mode,
+    smoke,
+    resume,
+    plugin=True,
+    allowed_tools=None,
+    disallowed_tools=None,
 ):
     check_limits(max_turns, max_budget_usd, permission_mode)
     launcher = [os.path.join(REPO, "try-plugin"), trial_dir] if plugin else ["claude", *CONTROL_FLAGS]
@@ -250,13 +260,18 @@ def build_argv(
     ]
     if resume:
         argv.append("--continue")
+    if disallowed_tools:
+        # it also takes every value after it, up to the next flag: one comma-separated value, before --allowedTools.
+        # In dontAsk a read-only Bash call (cat, ls, head) runs although Bash isn't allowed (job 1 variant f's first
+        # run, 6 Dec); a deny is the only way to keep it out.
+        argv += ["--disallowedTools", ",".join(disallowed_tools)]
     if allowed_tools:
         # it takes every value after it, so it goes last, as one comma-separated value
         argv += ["--allowedTools", ",".join(allowed_tools)]
     return argv
 
 
-BUILD_KEYS = ("max_turns", "max_budget_usd", "permission_mode", "smoke", "plugin", "allowed_tools")
+BUILD_KEYS = ("max_turns", "max_budget_usd", "permission_mode", "smoke", "plugin", "allowed_tools", "disallowed_tools")
 
 
 def turn_argv(trial, prompt, resume, cfg):
@@ -392,12 +407,17 @@ def load_scenario(path, variant):
     if not os.path.isdir(project):
         raise ValueError(f"template project {sc['project']} not found")
     grade_module().grader_name(sc["grade"])  # a misspelt grader is caught before the run is paid for
+    denied = sc.get("disallowed_tools")
+    names = isinstance(denied, list) and denied and all(isinstance(t, str) and t for t in denied)
+    if denied is not None and not names:
+        raise ValueError("disallowed_tools must be a non-empty list of tool names")
     return {
         "name": sc["name"],
         "sessions": sessions,
         "project": project,
         "permission_mode": sc["permission_mode"],
         "allowed_tools": sc.get("allowed_tools"),
+        "disallowed_tools": denied,
         "max_turns": sc["max_turns"],
         "max_budget_usd": float(sc["max_budget_usd"]),
         "timeout": sc["timeout_s"],
@@ -594,7 +614,7 @@ def main(argv=None):
             ap.error(f"bad scenario: {e!r}")
         sessions, project, spec = sc["sessions"], sc["project"], sc["spec"]
         limits = {k: sc[k] for k in ("max_turns", "max_budget_usd", "permission_mode")}
-        allowed, timeout = sc["allowed_tools"], sc["timeout"]
+        allowed, denied, timeout = sc["allowed_tools"], sc["disallowed_tools"], sc["timeout"]
         label = f"{sc['name']}-{a.variant}"
     else:
         if a.variant:
@@ -606,6 +626,7 @@ def main(argv=None):
         project, spec = a.project, None
         limits = {"max_turns": a.max_turns, "max_budget_usd": a.max_budget_usd, "permission_mode": a.permission_mode}
         allowed = [x for x in (a.allowed_tools or "").split(",") if x] or None
+        denied = None  # only a scenario file sets a deny list
         timeout = 600 if a.timeout is None else a.timeout
         label = "smoke" if a.smoke else "eval"
     try:
@@ -618,7 +639,7 @@ def main(argv=None):
     except ValueError as e:
         ap.error(str(e))
     plugin = not a.no_plugin
-    cfg = dict(limits, smoke=a.smoke, plugin=plugin, allowed_tools=allowed, timeout=timeout)
+    cfg = dict(limits, smoke=a.smoke, plugin=plugin, allowed_tools=allowed, disallowed_tools=denied, timeout=timeout)
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = a.run_id or f"{stamp}-{label}-{'plugin' if plugin else 'control'}"
@@ -681,6 +702,7 @@ def main(argv=None):
                 "permission_mode": limits["permission_mode"],
                 "timeout_s": timeout,
                 "allowed_tools": allowed,
+                "disallowed_tools": denied,
             },
             "leak_scan": "not finished",
             "secrets_gate": {"status": "not finished", "detail": None},

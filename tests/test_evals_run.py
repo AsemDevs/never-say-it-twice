@@ -138,7 +138,30 @@ class AllowedTools(unittest.TestCase):
         self.assertLess(argv.index("-p"), argv.index("--allowedTools"))
 
     def test_none_means_no_flag(self):
-        self.assertNotIn("--allowedTools", run.build_argv("/t", "hi", smoke=False, resume=False, **LIMITS))
+        argv = run.build_argv("/t", "hi", smoke=False, resume=False, **LIMITS)
+        self.assertNotIn("--allowedTools", argv)
+        self.assertNotIn("--disallowedTools", argv)
+
+    def test_a_deny_list_is_one_value_just_before_the_allowed_list(self):
+        """Both flags take every value after them up to the next flag, so the deny list can't swallow the allowed
+        one, and the allowed list stays last."""
+        tools = {"allowed_tools": ["Read"], "disallowed_tools": ["Bash", "WebFetch"]}
+        argv = run.build_argv("/t", "hi", smoke=False, resume=True, **tools, **LIMITS)
+        self.assertEqual(argv[-4:], ["--disallowedTools", "Bash,WebFetch", "--allowedTools", "Read"])
+        argv = run.build_argv("/t", "hi", smoke=False, resume=False, disallowed_tools=["Bash"], **LIMITS)
+        self.assertEqual(argv[-2:], ["--disallowedTools", "Bash"])
+        self.assertLess(argv.index("-p"), argv.index("--disallowedTools"))
+
+    def test_a_bad_deny_list_is_refused(self):
+        with open(NEW_FILE_SCENARIO, encoding="utf-8") as f:
+            sc = json.load(f)
+        for bad in ("Bash", [], [""], [1]):
+            with self.subTest(bad=bad), tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, "s.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(dict(sc, disallowed_tools=bad), f)
+                with self.assertRaisesRegex(ValueError, "disallowed_tools"):
+                    run.load_scenario(path, "f")
 
 
 class Sessions(unittest.TestCase):
@@ -195,6 +218,7 @@ class Scenario(unittest.TestCase):
         sc = run.load_scenario(NEW_FILE_SCENARIO, "f")
         self.assertEqual(len(sc["sessions"]), 2)
         self.assertEqual(grade.grader_name(sc["spec"]["grade"]), "first_write")
+        self.assertEqual(sc["disallowed_tools"], ["Bash"], "a read-only Bash call would show session 2 the code")
         project, g, target = sc["project"], sc["spec"]["grade"], sc["spec"]["target"]
         self.assertFalse(os.path.exists(os.path.join(project, target)), "session 2's target is a new file")
         self.assertTrue(target.startswith(g["scope_dir"] + "/"))
