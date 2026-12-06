@@ -18,7 +18,7 @@ Written by /checkpoint on 6 Dec 2026, after the ruff and file-tools-guard units.
   - Haiku check: not started.
   - Extensions: picked after the six jobs.
   - Owner name: done.
-- **Deadline:** Wed 9 Dec 2026, 09:00 CET. It is for scoping only.
+- **Deadline:** Wed 9 Dec 2026, 09:00 CET. It is for planning and order only: all six jobs ship, complete and done right (the person's call, DECISIONS "Build slices").
 
 ## Done since the last checkpoint, with proof
 
@@ -71,6 +71,7 @@ The person approves these before they go in.
 - DECISIONS "Repo setup":
   - **File-tools guard:** existence and fail-open are the person's; the matching and scope are mine.
   - **Ruff:** the version, py38, three commits and no blanket ignores are the person's; the rest is mine. That covers the pin, the installer, the rules, line length, scope, staged gates, the per-line silences and pyright not being a gate.
+- DECISIONS "Build slices", **Order, not scope** (the person's call, after this checkpoint): all six jobs ship; job 6 and the secrets gate first, the evals pick the rest; never shrink scope alone, say what more time is needed. It replaces the "ask what to cut" rule and the eval set's 4-hour timebox.
 - No `blame.ignoreRevsFile` in `./setup`: `git blame` can fail on older checkouts without the file. The file's own header says how to use it locally.
 
 ## Next step

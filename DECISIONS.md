@@ -414,7 +414,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - We build vertical slices, not layers. Each slice is one behaviour that works end to end, from what the person says to what the next session does, and takes only the thin piece of each layer it needs.
 - Slice 1 is one correction remembered end to end.
 - After slice 1, the evals pick what comes next.
-- Job 6 and the secrets gate are never cut from the eval set.
+- Job 6 and the secrets gate come first in the eval set.
 - Fake secrets are built at runtime.
 - Every unit ends with a push that the person approves (CLAUDE.md, Commits).
 
@@ -594,8 +594,14 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
 **After slice 1: the evals pick the order.**
 - **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.
-- **Timebox:** 4 hours, starting when the eval-set unit starts. Within it, job 6 ("stop a rule being broken again") and the secrets gate are built first. If the set won't fit in that time, I stop and ask the person what to cut, per CLAUDE.md. A smaller baseline is one option to offer.
+- **Order** (*the person's*, see below): job 6 ("stop a rule being broken again") and the secrets gate are built first, then the other five scenarios. All six jobs get built.
 - **Choosing the next slice:** the failing scenario with the best score at stake for its effort. A failing secrets gate always comes first. Each slice turns one scenario green with no regressions, and the full set runs again after it.
+- **Order, not scope** (*the person's call*, 6 Dec). The deadline is a reason to plan well, not to ship less: all six jobs ship, complete and done right. Claude never shrinks scope on its own; if something needs more time, it stops and tells the person what it needs. This replaces:
+  - CLAUDE.md's "The deadline is only for scoping." and "If something won't fit, stop and ask the person what to cut.", and the handoff's "It is for scoping only.";
+  - the eval set's 4-hour timebox, with a smaller baseline as an option to offer;
+  - the *agreed* "job 6 and the secrets gate are never cut from the eval set", now "come first".
+
+  What is left out of a slice on purpose (for example slice 1's list) is order, and stays.
 - **Fake secrets:** tests, graders and scenarios build them at runtime from harmless pieces. No file in the repo holds a key-shaped literal, because `./check`'s secret scan has already failed on one.
 
 **The backlog.** These are the former build order, now the pieces slices draw from. Items 1–6 come in whatever order the evals pick. Item 7, Finishing, always comes last.

@@ -13,7 +13,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
   - fixed with a regression test;
   - counted as an escape in the unit report;
   - answered with one proposed `reviewer.md` line for that *kind* of miss, never the specific bug. The person approves the line before it goes in. Keep `reviewer.md` short: merge into an existing line rather than add one.
-- The deadline is only for scoping. It never justifies skipping tests, the reviewer, evals or any other step. If something won't fit, stop and ask the person what to cut.
+- The deadline is for planning and order only. All six jobs ship, complete and done right. The deadline never justifies skipping tests, the reviewer, evals or any other step. Never shrink scope on your own: if something needs more time, stop and tell the person what it needs.
 - This repo goes public at hand-in, so write everything as if it already is. This covers code, docs, commit messages and work-log entries. Keep out:
   - paths inside a real home folder (`/Users/<name>/…`). Generic examples such as `~/.claude/` are fine; work-log entries describe locations in words, see below;
   - names except the repo owner's;
