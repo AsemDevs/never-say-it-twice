@@ -18,6 +18,8 @@ Write a handoff so a fresh session can carry on without this conversation. House
      - the state of each Finishing item.
    - **Done since the last checkpoint, with proof:** commits and eval run ids with model and outcome.
    - **Open:** unfinished work, unresolved reviewer findings, failing or skipped checks, and questions waiting for the person.
+     - Under its own sub-heading **Proposed CLAUDE.md lines:** each standing instruction the person gave this session that isn't in CLAUDE.md yet, as proposed wording merged into an existing line (a new bullet only when none fits). Don't write it into CLAUDE.md: the person approves it next session, like a `reviewer.md` line.
+     - One-off instructions go in Open as plain notes, not proposals.
    - **Decisions taken:** for each, say whether it is recorded in DECISIONS.md. If one isn't, add it there now (marked *mine* or *agreed*), but only if DECISIONS.md had no uncommitted edits before; otherwise list it in the handoff for the person.
    - **Next step:** the exact next thing to do, and the first command to run.
 3. Run `./test` now, after the writes, so its result covers exactly what will be committed. Add that result to the handoff only if you edit nothing else afterwards.

@@ -24,14 +24,14 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
   - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push;
-  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts).
+  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts). Query `gh` by the full sha from `git rev-parse HEAD`, never a short one.
 - Files go through the file tools: Read to look, Grep to search (plain `grep` when the session has no Grep tool), Edit or Write to change, even the same change in many places. Never sed, awk or inline python: they hit the read fence and stop the run until the person approves, and they hide changes from the guards and the diff. A check that needs python goes in a script in the repo.
 - Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
 - Brief subagents with the same rules.
 - Decide details yourself and record them in DECISIONS.md as *mine*. Look facts up (the `researcher` agent) or test them rather than asking. Don't build on unknown answers.
 - The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
 - Evals:
-  - one fixed model, `claude-sonnet-5-5`, for every scenario run; Haiku only for harness smoke tests and the separate pre-hand-in check, never in the scores;
+  - ask the person before any run, smoke runs included; one fixed model, `claude-sonnet-5-5`, for every scenario run; Haiku only for harness smoke tests and the separate pre-hand-in check, never in the scores;
   - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo.
 - Work log: describe locations in words, not `/Users/...` paths.
 
