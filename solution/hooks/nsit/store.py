@@ -81,9 +81,9 @@ def _new_file_mode():
     return 0o666 & ~mask
 
 
-def _write(path, text):
-    """Write atomically, so a crash never leaves half a rule file. Keeps an existing file's mode; a new file gets
-    the normal mode for the umask (mkstemp alone would make it owner-only)."""
+def write_file(path, text):
+    """Write atomically, so a crash never leaves half a file. Keeps an existing file's mode; a new file gets the
+    normal mode for the umask (mkstemp alone would make it owner-only)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else _new_file_mode()
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".nsit-")
@@ -243,7 +243,7 @@ def add(root, items, today):
         body = _body(_read(path) or "")
         if body and not body.endswith("\n"):
             body += "\n"
-        _write(path, _header(name[:-3], globs_by_file[name]) + body + "".join(blocks))
+        write_file(path, _header(name[:-3], globs_by_file[name]) + body + "".join(blocks))
     state["next_id"] = next_id
-    _write(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
+    write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
     return results
