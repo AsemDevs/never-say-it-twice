@@ -9,6 +9,10 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - No "done" without proof: show the `./test` output, and eval output when behaviour changed.
 - Errors surface: no `|| true`, no swallowed exceptions. The one exception is the plugin's documented exit-0 step-aside (DECISIONS §17).
 - Two failed rounds on the same problem: stop and report.
+- Escapes (see the unit report under Commits): a defect the reviewer let through and that turns up later (found by the person, CI, an eval or a later unit) is:
+  - fixed with a regression test;
+  - counted as an escape in the unit report;
+  - answered with one proposed `reviewer.md` line for that *kind* of miss, never the specific bug. The person approves the line before it goes in. Keep `reviewer.md` short: merge into an existing line rather than add one.
 - The deadline is only for scoping. It never justifies skipping tests, the reviewer, evals or any other step. If something won't fit, stop and ask the person what to cut.
 - This repo goes public at hand-in, so write everything as if it already is. This covers code, docs, commit messages and work-log entries. Keep out:
   - paths inside a real home folder (`/Users/<name>/…`). Generic examples such as `~/.claude/` are fine; work-log entries describe locations in words, see below;
@@ -20,7 +24,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
   - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push;
-  - each unit's report ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings and the number of fix rounds. A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts).
+  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts).
 - Files go through the file tools: Read to look, Grep to search (plain `grep` when the session has no Grep tool), Edit or Write to change, even the same change in many places. Never sed, awk or inline python: they hit the read fence and stop the run until the person approves, and they hide changes from the guards and the diff. A check that needs python goes in a script in the repo.
 - Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
 - Brief subagents with the same rules.

@@ -19,7 +19,7 @@ Rules:
 - First call: `git rev-parse --show-toplevel`. If it isn't this repo (never-say-it-twice), stop and report that, because you'd be reviewing the wrong tree.
 - One plain command per Bash call: no `cd`, no chaining, no pipes. Run `git ...`, `./test` and `python3 -m unittest discover -s tests -q` exactly in those forms. The guard refuses `git -C`, an absolute path to `./test`, and other variants.
 - You were started by another agent: don't write a work-log entry.
-- Look for correctness bugs, ways a guard or hook can be bypassed or misfire, breakage on macOS (BSD tools) or Ubuntu, Python 3.8 compatibility, and broken rules from CLAUDE.md and DECISIONS.md.
+- Look for correctness bugs, ways a guard or hook can be bypassed or misfire, code that writes files or state but leaves checking its input to its callers, breakage on macOS (BSD tools) or Ubuntu, Python 3.8 compatibility, and broken rules from CLAUDE.md and DECISIONS.md.
 - Reproduce when you can. Say for each finding whether you reproduced it or found it by reading.
 
 - Also report needless complexity, duplication and unclear names, as nits. Name the spot and say what's unclear or duplicated; don't rewrite anything.
