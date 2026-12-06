@@ -8,6 +8,7 @@
 It never blocks: everything is caught, logged as one scrubbed line to stderr and `$CLAUDE_PLUGIN_DATA/nsit.log`,
 and it exits 0. Only the reminder goes to stdout, which Claude sees; Claude never sees an exit-0 hook's stderr.
 """
+
 import datetime
 import json
 import os
@@ -91,8 +92,11 @@ def on_prompt(payload):
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         raise Skip("the input has no prompt text")
-    note = {"prompt_id": _prompt_id(payload), "excerpt": nominate.excerpt(prompt),
-            "date": datetime.date.today().isoformat()}
+    note = {
+        "prompt_id": _prompt_id(payload),
+        "excerpt": nominate.excerpt(prompt),
+        "date": datetime.date.today().isoformat(),
+    }
     path = _note_path(payload.get("session_id"))
     try:
         store.write_file(path, json.dumps(note) + "\n")

@@ -5,6 +5,7 @@ them. A tag earlier in the reply (quoted from a file, inside a code fence, follo
 text Claude merely shows can't plant a rule. Slice 1 knows only `add`; other verbs are ignored. The hook fills in
 the source, never Claude.
 """
+
 import re
 
 _START = re.compile(r"<nsit\s+add\b", re.I)
@@ -42,8 +43,11 @@ def valid_scope(scope):
 def valid_globs(globs):
     """`globs`, or ["*"] when any of them means everywhere, or None when the list is empty or any glob is unsafe:
     empty, absolute, `..` or `~` anywhere, quotes, spaces, newlines, unbalanced braces."""
-    if (not isinstance(globs, (list, tuple)) or not globs
-            or any(not isinstance(g, str) or not g or _split_globs(g) is None for g in globs)):
+    if (
+        not isinstance(globs, (list, tuple))
+        or not globs
+        or any(not isinstance(g, str) or not g or _split_globs(g) is None for g in globs)
+    ):
         return None
     for g in globs:
         # `~` and `..` anywhere, and `/` at the start of the glob or of a brace alternative (`{a,/etc}`)
@@ -75,7 +79,7 @@ def parse(reply):
     found, closing = _closing_tags(reply)
     adds, rejects = [], []
     for start, m in found:
-        raw = m.group(0) if m else reply[start:start + 200]
+        raw = m.group(0) if m else reply[start : start + 200]
         if start not in closing:
             rejects.append({"tag": raw, "reason": "not at the end of the reply"})
             continue
@@ -99,6 +103,14 @@ def parse(reply):
         if reason:
             rejects.append({"tag": raw, "reason": reason})
             continue
-        adds.append({"scope": scope, "text": text, "why": why, "until": attrs.get("until"),
-                     "anchor": attrs.get("anchor"), "guard": attrs.get("guard")})
+        adds.append(
+            {
+                "scope": scope,
+                "text": text,
+                "why": why,
+                "until": attrs.get("until"),
+                "anchor": attrs.get("anchor"),
+                "guard": attrs.get("guard"),
+            }
+        )
     return adds, rejects

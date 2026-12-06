@@ -1,6 +1,7 @@
 """The hooks end to end: `sh solution/hooks/run.sh <Event>` with fake payloads, a temp project and a temp data
 folder (DECISIONS §3–§6, §17, "Slice 1's build"). The launcher always exits 0, and nothing it keeps or prints holds
 a secret."""
+
 import io
 import json
 import os
@@ -28,8 +29,15 @@ def which(tool):
 
 
 def run_hook(event, stdin, env, cwd, timeout=30):
-    p = subprocess.run([SH, RUN] + ([event] if event is not None else []), input=stdin.encode("utf-8"),
-                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, timeout=timeout)
+    p = subprocess.run(
+        [SH, RUN] + ([event] if event is not None else []),
+        input=stdin.encode("utf-8"),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        cwd=cwd,
+        timeout=timeout,
+    )
     return p.returncode, p.stdout.decode("utf-8", "replace"), p.stderr.decode("utf-8", "replace")
 
 
@@ -42,24 +50,40 @@ class Base(unittest.TestCase):
         os.mkdir(self.project)
         os.mkdir(self.data)
         # Built from scratch: this session's own CLAUDE_PROJECT_DIR must never reach a hook under test.
-        self.env = {"PATH": os.environ.get("PATH", ""), "CLAUDE_PLUGIN_DATA": self.data,
-                    "CLAUDE_PROJECT_DIR": self.project}
+        self.env = {
+            "PATH": os.environ.get("PATH", ""),
+            "CLAUDE_PLUGIN_DATA": self.data,
+            "CLAUDE_PROJECT_DIR": self.project,
+        }
 
     def hook(self, event, payload=None, raw=None, env=None, cwd=None):
         stdin = raw if raw is not None else json.dumps(payload)
         return run_hook(event, stdin, self.env if env is None else env, cwd or self.project)
 
     def prompt(self, text, prompt_id: object = "p1", session: object = "s1", **kw):
-        payload = {"session_id": session, "prompt_id": prompt_id, "prompt": text, "cwd": self.project,
-                   "transcript_path": os.path.join(self.tmp, "t.jsonl"), "permission_mode": "dontAsk",
-                   "hook_event_name": "UserPromptSubmit"}
+        payload = {
+            "session_id": session,
+            "prompt_id": prompt_id,
+            "prompt": text,
+            "cwd": self.project,
+            "transcript_path": os.path.join(self.tmp, "t.jsonl"),
+            "permission_mode": "dontAsk",
+            "hook_event_name": "UserPromptSubmit",
+        }
         payload.update(kw)
         return self.hook("UserPromptSubmit", payload)
 
     def stop(self, reply, prompt_id="p1", session="s1", drop=(), env=None, **kw):
-        payload = {"session_id": session, "prompt_id": prompt_id, "last_assistant_message": reply,
-                   "cwd": self.project, "transcript_path": os.path.join(self.tmp, "t.jsonl"),
-                   "permission_mode": "dontAsk", "hook_event_name": "Stop", "stop_hook_active": False}
+        payload = {
+            "session_id": session,
+            "prompt_id": prompt_id,
+            "last_assistant_message": reply,
+            "cwd": self.project,
+            "transcript_path": os.path.join(self.tmp, "t.jsonl"),
+            "permission_mode": "dontAsk",
+            "hook_event_name": "Stop",
+            "stop_hook_active": False,
+        }
         payload.update(kw)
         for k in drop:
             payload.pop(k)
@@ -202,7 +226,7 @@ class Stop(Base):
     def test_a_lone_surrogate_neither_crashes_nor_drops_the_other_tags(self):
         # Valid as a JSON escape, but UTF-8 can't hold it: it becomes `?` instead of failing a write midway.
         self.prompt(CORRECTION + " \ud800")
-        reply = 'Done.\n' + TAG + '\n<nsit add scope="*">Run tests with make \ud800 test | why: no npm script</nsit>'
+        reply = "Done.\n" + TAG + '\n<nsit add scope="*">Run tests with make \ud800 test | why: no npm script</nsit>'
         self.assertQuiet(self.stop(reply))
         rules = self.rules()
         self.assertIn("make ? test", rules[".claude/rules/nsit/project.md"])
@@ -288,8 +312,12 @@ class Stop(Base):
 class Secrets(Base):
     def test_a_secret_in_a_prompt_never_reaches_the_note_log_or_output(self):
         secrets = ps.fake_secrets()
-        prompt = "No, don't hardcode keys. Remember: " + " ".join(
-            v for k, v in secrets.items() if k not in ("private_key", "pgp_key")) + "\n" + secrets["private_key"]
+        prompt = (
+            "No, don't hardcode keys. Remember: "
+            + " ".join(v for k, v in secrets.items() if k not in ("private_key", "pgp_key"))
+            + "\n"
+            + secrets["private_key"]
+        )
         code, out, err = self.prompt(prompt)
         self.stop("Done.\n" + TAG)
         self.assertEqual(code, 0)
@@ -343,9 +371,9 @@ class Robustness(Base):
 
         stdin = io.TextIOWrapper(io.BytesIO(json.dumps({"session_id": "s1"}).encode()))
         stdout, stderr = io.TextIOWrapper(io.BytesIO()), io.TextIOWrapper(io.BytesIO())
-        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}), \
-                mock.patch.object(hook_main, "on_stop", boom), \
-                mock.patch.multiple("sys", stdin=stdin, stdout=stdout, stderr=stderr):
+        with mock.patch.dict(os.environ, {"CLAUDE_PLUGIN_DATA": self.data}), mock.patch.object(
+            hook_main, "on_stop", boom
+        ), mock.patch.multiple("sys", stdin=stdin, stdout=stdout, stderr=stderr):
             self.assertEqual(hook_main.main(["main.py", "Stop"]), 0)
         err = stderr.buffer.getvalue().decode()
         self.assertIn("crashed: RuntimeError", err)
@@ -356,8 +384,15 @@ class Robustness(Base):
             self.assertIn("[redacted]", text)
 
     def test_invalid_utf8_on_stdin_exits_0(self):
-        p = subprocess.run([SH, RUN, "UserPromptSubmit"], input=b'{"prompt": "\xff\xfe"}', stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, env=self.env, cwd=self.project, timeout=30)
+        p = subprocess.run(
+            [SH, RUN, "UserPromptSubmit"],
+            input=b'{"prompt": "\xff\xfe"}',
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
+            cwd=self.project,
+            timeout=30,
+        )
         self.assertEqual((p.returncode, p.stdout), (0, b""))
 
     def test_no_event_exits_0_and_is_logged(self):
@@ -393,8 +428,15 @@ class Robustness(Base):
         shutil.copytree(ps.HOOKS, hooks, ignore=shutil.ignore_patterns("__pycache__"))
         with open(os.path.join(hooks, "nsit", "store.py"), "a", encoding="utf-8") as f:
             f.write("\nraise ImportError('broken install')\n")
-        p = subprocess.run([SH, os.path.join(hooks, "run.sh"), "Stop"], input=b"{}", stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, env=self.env, cwd=self.project, timeout=30)
+        p = subprocess.run(
+            [SH, os.path.join(hooks, "run.sh"), "Stop"],
+            input=b"{}",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
+            cwd=self.project,
+            timeout=30,
+        )
         err = p.stderr.decode()
         self.assertEqual((p.returncode, p.stdout), (0, b""))
         self.assertNotIn("Traceback", err)
@@ -404,9 +446,15 @@ class Robustness(Base):
         # A clean copy of the hooks folder, since the unit tests' own imports leave caches in the real one.
         hooks = os.path.join(self.tmp, "plugin-hooks")
         shutil.copytree(ps.HOOKS, hooks, ignore=shutil.ignore_patterns("__pycache__"))
-        p = subprocess.run([SH, os.path.join(hooks, "run.sh"), "UserPromptSubmit"],
-                           input=json.dumps({"session_id": "s1", "prompt_id": "p1", "prompt": CORRECTION}).encode(),
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=self.env, cwd=self.project, timeout=30)
+        p = subprocess.run(
+            [SH, os.path.join(hooks, "run.sh"), "UserPromptSubmit"],
+            input=json.dumps({"session_id": "s1", "prompt_id": "p1", "prompt": CORRECTION}).encode(),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=self.env,
+            cwd=self.project,
+            timeout=30,
+        )
         self.assertEqual(p.stdout.decode().strip(), nominate.REMINDER)
         caches = [d for d, _, _ in os.walk(hooks) if os.path.basename(d) == "__pycache__"]
         self.assertEqual(caches, [])

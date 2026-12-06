@@ -1,5 +1,6 @@
 """PreToolUse guard for Edit/Write: the <work-log> block in CLAUDE.md and existing .worklog/ files
 are never changed. New .worklog/ entries are fine. Fails closed: if it can't tell, it denies."""
+
 import json
 import os
 import re
@@ -44,8 +45,10 @@ def decide(data, root):
             current = f.read()
         new = after_edit(current, tool, ti)
         if new is None and block(current) is not None:
-            return ("This edit to CLAUDE.md can't be matched exactly, so the <work-log> block can't be "
-                    "checked. Copy old_string exactly from the file, outside the block.")
+            return (
+                "This edit to CLAUDE.md can't be matched exactly, so the <work-log> block can't be "
+                "checked. Copy old_string exactly from the file, outside the block."
+            )
         if new is not None and block(new) != block(current):
             return "The <work-log> block in CLAUDE.md is never changed. Edit only outside it."
     return None
@@ -58,9 +61,16 @@ def main():
     except Exception as e:  # fail closed, and say why
         reason = f"worklog_guard could not check this edit ({type(e).__name__}: {e}); denied to be safe."
     if reason:
-        json.dump({"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                          "permissionDecision": "deny",
-                                          "permissionDecisionReason": reason}}, sys.stdout)
+        json.dump(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            },
+            sys.stdout,
+        )
     return 0
 
 

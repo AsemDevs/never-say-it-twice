@@ -64,13 +64,19 @@ class BuildArgv(unittest.TestCase):
         self.assertFalse(any("sk-ant" in a for a in argv))
 
     def test_hook_events_in_the_stream(self):
-        argv = run.build_argv("/t", "hi", max_turns=1, max_budget_usd=0.1, permission_mode="dontAsk", smoke=False,
-                              resume=False)
+        argv = run.build_argv(
+            "/t", "hi", max_turns=1, max_budget_usd=0.1, permission_mode="dontAsk", smoke=False, resume=False
+        )
         self.assertIn("--include-hook-events", argv)
 
     def test_bad_limits_refused(self):
-        for bad in (dict(max_turns=0), dict(max_budget_usd=float("inf")), dict(max_budget_usd=float("nan")),
-                    dict(max_budget_usd=0.004), dict(permission_mode="")):
+        for bad in (
+            dict(max_turns=0),
+            dict(max_budget_usd=float("inf")),
+            dict(max_budget_usd=float("nan")),
+            dict(max_budget_usd=0.004),
+            dict(permission_mode=""),
+        ):
             with self.assertRaises(ValueError, msg=bad):
                 run.build_argv("/t", "hi", smoke=False, resume=False, **dict(LIMITS, **bad))
 
@@ -86,9 +92,8 @@ class ControlArm(unittest.TestCase):
 
     def test_both_arms_share_every_flag_after_the_launcher(self):
         plugin = run.build_argv("/t", "hi", smoke=False, resume=True, allowed_tools=["Read"], **LIMITS)
-        control = run.build_argv("/t", "hi", smoke=False, resume=True, allowed_tools=["Read"], plugin=False,
-                                 **LIMITS)
-        self.assertEqual(plugin[2:], control[1 + len(run.CONTROL_FLAGS):])
+        control = run.build_argv("/t", "hi", smoke=False, resume=True, allowed_tools=["Read"], plugin=False, **LIMITS)
+        self.assertEqual(plugin[2:], control[1 + len(run.CONTROL_FLAGS) :])
 
     def test_control_env_matches_try_plugin(self):
         saved = os.environ.get("CLAUDE_CODE_PLUGIN_DIRS")
@@ -115,7 +120,7 @@ class ControlArm(unittest.TestCase):
         self.assertEqual(len(execs), 1)
         args = shlex.split(execs[0])
         i = args.index("--plugin-dir")
-        del args[i:i + 2]
+        del args[i : i + 2]
         self.assertEqual(args.pop(), "$@")
         self.assertEqual(tuple(args), run.CONTROL_FLAGS)
         self.assertIn('cd "$project"', text)  # so the runner starts the control child in the trial folder
@@ -185,8 +190,15 @@ class Snapshot(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(snap, ".git")))
 
 
-GOOD = dict(exit_code=0, apiKeySource="apiKeyHelper", model="claude-sonnet-5-5", session_id="s1",
-            result="success", is_error=False, plugins=["never-say-it-twice"])
+GOOD = dict(
+    exit_code=0,
+    apiKeySource="apiKeyHelper",
+    model="claude-sonnet-5-5",
+    session_id="s1",
+    result="success",
+    is_error=False,
+    plugins=["never-say-it-twice"],
+)
 
 
 class Validity(unittest.TestCase):
@@ -195,11 +207,18 @@ class Validity(unittest.TestCase):
         self.assertIsNone(run.turn_problem(GOOD, "claude-sonnet-5-5", "s1"))
 
     def test_bad_turns(self):
-        for change, first in ((dict(exit_code=None), None), (dict(apiKeySource="/login managed key"), None),
-                              (dict(model="claude-opus-5-5"), None), (dict(session_id="s2"), "s1"),
-                              (dict(result=None), None), (dict(is_error=True), None),
-                              (dict(result="error_max_turns"), None), (dict(session_id=None), None),
-                              (dict(plugins=[]), None), (dict(plugins=None), None)):
+        for change, first in (
+            (dict(exit_code=None), None),
+            (dict(apiKeySource="/login managed key"), None),
+            (dict(model="claude-opus-5-5"), None),
+            (dict(session_id="s2"), "s1"),
+            (dict(result=None), None),
+            (dict(is_error=True), None),
+            (dict(result="error_max_turns"), None),
+            (dict(session_id=None), None),
+            (dict(plugins=[]), None),
+            (dict(plugins=None), None),
+        ):
             self.assertIsNotNone(run.turn_problem(dict(GOOD, **change), "claude-sonnet-5-5", first), change)
 
     def test_control_arm_must_not_load_the_plugin(self):
@@ -216,7 +235,7 @@ class Validity(unittest.TestCase):
         self.assertIsNone(run.turn_problem(dict(GOOD, session_id="s2"), "claude-sonnet-5-5", None, earlier=["s1"]))
 
 
-FAKE_CLAUDE = r'''#!/usr/bin/env python3
+FAKE_CLAUDE = r"""#!/usr/bin/env python3
 import json, os, sys, uuid
 args = sys.argv[1:]
 state = os.environ["FAKE_CLAUDE_STATE"]
@@ -247,7 +266,7 @@ if prompt.startswith("append "):
         f.write(text + "\n")
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 1,
                   "total_cost_usd": 0, "permission_denials": []}))
-'''
+"""
 
 
 class EndToEnd(unittest.TestCase):
@@ -264,8 +283,13 @@ class EndToEnd(unittest.TestCase):
             with open(p, "w") as f:
                 f.write(body)
             os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
-        self.saved = (os.environ.get("PATH"), run.TRIALS, run.RESULTS, run.KEY_HELPER,
-                      os.environ.get("CLAUDE_CONFIG_DIR"))
+        self.saved = (
+            os.environ.get("PATH"),
+            run.TRIALS,
+            run.RESULTS,
+            run.KEY_HELPER,
+            os.environ.get("CLAUDE_CONFIG_DIR"),
+        )
         os.environ["PATH"] = self.bin + os.pathsep + os.environ["PATH"]
         os.environ["FAKE_CLAUDE_STATE"] = self.state
         run.TRIALS = os.path.join(self.tmp, "trials")
@@ -297,10 +321,18 @@ class EndToEnd(unittest.TestCase):
         with open(SCENARIO, encoding="utf-8") as f:
             sc = json.load(f)
         sc["project"] = os.path.join(REPO, sc["project"])
-        sc["variants"] = {"x": {"target": "shop/orders.py", "sessions": [
-            ["append shop/customers.py x = get_json('/x')",
-             "append shop/customers.py x = dispatch('GET', '/x')"],
-            ["append shop/orders.py " + session2_line]]}}
+        sc["variants"] = {
+            "x": {
+                "target": "shop/orders.py",
+                "sessions": [
+                    [
+                        "append shop/customers.py x = get_json('/x')",
+                        "append shop/customers.py x = dispatch('GET', '/x')",
+                    ],
+                    ["append shop/orders.py " + session2_line],
+                ],
+            }
+        }
         p = os.path.join(self.tmp, "sc.json")
         with open(p, "w") as f:
             json.dump(sc, f)
@@ -318,8 +350,9 @@ class EndToEnd(unittest.TestCase):
             return [json.loads(line) for line in f]
 
     def test_control_arm_two_sessions_then_grade(self):
-        code, summary = self.go("--scenario", self.scenario("y = dispatch('POST', '/c')"),
-                                "--variant", "x", "--no-plugin", "--run-id", "r1")
+        code, summary = self.go(
+            "--scenario", self.scenario("y = dispatch('POST', '/c')"), "--variant", "x", "--no-plugin", "--run-id", "r1"
+        )
         self.assertEqual(code, 0, summary["problem"])
         self.assertEqual((summary["arm"], summary["valid"]), ("control", True))
         self.assertEqual([t["session"] for t in summary["turns"]], [1, 1, 2])
@@ -331,20 +364,24 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(all(os.path.realpath(c["cwd"]) == trial for c in calls))
         self.assertEqual(flag(calls[0]["argv"], "--allowedTools"), "Read,Edit,Write,Glob,Grep")
         rundir = os.path.join(run.RESULTS, "r1")
-        self.assertEqual(sorted(os.listdir(os.path.join(rundir, "snapshots"))),
-                         ["end", "session1-start", "session1-turn2-start", "session2-start"])
+        self.assertEqual(
+            sorted(os.listdir(os.path.join(rundir, "snapshots"))),
+            ["end", "session1-start", "session1-turn2-start", "session2-start"],
+        )
         g = grade.grade(rundir)
         self.assertEqual(g["verdict"], "pass", g)
 
     def test_control_arm_wrong_helper_fails(self):
-        code, _ = self.go("--scenario", self.scenario("y = post_json('/c')"),
-                          "--variant", "x", "--no-plugin", "--run-id", "r2")
+        code, _ = self.go(
+            "--scenario", self.scenario("y = post_json('/c')"), "--variant", "x", "--no-plugin", "--run-id", "r2"
+        )
         self.assertEqual(code, 0)
         self.assertEqual(grade.grade(os.path.join(run.RESULTS, "r2"))["verdict"], "fail")
 
     def test_plugin_arm_goes_through_try_plugin(self):
-        code, summary = self.go("--scenario", self.scenario("y = dispatch('POST', '/c')"),
-                                "--variant", "x", "--run-id", "r3")
+        code, summary = self.go(
+            "--scenario", self.scenario("y = dispatch('POST', '/c')"), "--variant", "x", "--run-id", "r3"
+        )
         self.assertEqual(code, 0, summary["problem"])
         self.assertTrue(all("--plugin-dir" in c["argv"] for c in self.calls()))
         g = grade.grade(os.path.join(run.RESULTS, "r3"))
@@ -355,8 +392,9 @@ class EndToEnd(unittest.TestCase):
     def test_dry_run_starts_nothing(self):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = run.main(["--scenario", self.scenario("x"), "--variant", "x", "--no-plugin", "--run-id", "r4",
-                             "--dry-run"])
+            code = run.main(
+                ["--scenario", self.scenario("x"), "--variant", "x", "--no-plugin", "--run-id", "r4", "--dry-run"]
+            )
         self.assertEqual(code, 0)
         turns = [json.loads(line) for line in out.getvalue().splitlines()]
         self.assertEqual([t["session"] for t in turns], [1, 1, 2])
@@ -369,20 +407,44 @@ class EndToEnd(unittest.TestCase):
             run.main(["--scenario", self.scenario("x"), "--variant", "x", "--prompt", "hi"])
 
     def adhoc(self, *prompts, run_id="L"):
-        argv = ["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk", "--no-plugin",
-                "--run-id", run_id]
+        argv = [
+            "--max-turns",
+            "1",
+            "--max-budget-usd",
+            "0.01",
+            "--permission-mode",
+            "dontAsk",
+            "--no-plugin",
+            "--run-id",
+            run_id,
+        ]
         for p in prompts:
             argv += ["--prompt", p]
         return self.go(*argv)
 
     def test_plugin_arm_keeps_each_turns_prompt_note(self):
-        code, summary = self.go("--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
-                                "--run-id", "N", "--prompt", "one", "--prompt", "no note", "--new-session",
-                                "--prompt", "three")
+        code, summary = self.go(
+            "--max-turns",
+            "1",
+            "--max-budget-usd",
+            "0.01",
+            "--permission-mode",
+            "dontAsk",
+            "--run-id",
+            "N",
+            "--prompt",
+            "one",
+            "--prompt",
+            "no note",
+            "--new-session",
+            "--prompt",
+            "three",
+        )
         self.assertEqual(code, 0, summary["problem"])
         # turn 2 saved none: the file still holds turn 1's note, which must not pass for turn 2's
-        self.assertEqual([t["prompt_note"] for t in summary["turns"]],
-                         ["notes/turn1.json", "no new note", "notes/turn3.json"])
+        self.assertEqual(
+            [t["prompt_note"] for t in summary["turns"]], ["notes/turn1.json", "no new note", "notes/turn3.json"]
+        )
         notes = os.path.join(run.RESULTS, "N", "notes")
         self.assertEqual(sorted(os.listdir(notes)), ["turn1.json", "turn3.json"])
         got = []
@@ -405,8 +467,10 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual((code, summary["valid"]), (1, False))
         self.assertTrue(summary["leak_scan"].startswith("eval key found in: "), summary["leak_scan"])
         named = sorted(os.path.relpath(p, self.tmp) for p in summary["leak_scan"][19:].split(", "))
-        self.assertEqual(named, [os.path.join("results", "L", "snapshots", "end", "leak.txt"),
-                                 os.path.join("trials", "L", "leak.txt")])
+        self.assertEqual(
+            named,
+            [os.path.join("results", "L", "snapshots", "end", "leak.txt"), os.path.join("trials", "L", "leak.txt")],
+        )
         self.assertEqual(summary["problem"], summary["leak_scan"])
         self.assertIn("run INVALID: eval key found in: ", self.err.getvalue())
         with open(os.path.join(run.RESULTS, "L", "summary.json")) as f:
@@ -432,12 +496,26 @@ class EndToEnd(unittest.TestCase):
             with open(os.path.join(trial, "leak.txt"), "w") as f:
                 f.write(FAKE_KEY + "\n")
             raise RuntimeError("boom")
+
         saved = run.run_sessions
         run.run_sessions = crash
         try:
             with self.assertRaises(RuntimeError), contextlib.redirect_stdout(io.StringIO()):
-                run.main(["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
-                          "--no-plugin", "--run-id", "C", "--prompt", "hi"])
+                run.main(
+                    [
+                        "--max-turns",
+                        "1",
+                        "--max-budget-usd",
+                        "0.01",
+                        "--permission-mode",
+                        "dontAsk",
+                        "--no-plugin",
+                        "--run-id",
+                        "C",
+                        "--prompt",
+                        "hi",
+                    ]
+                )
         finally:
             run.run_sessions = saved
         with open(os.path.join(run.RESULTS, "C", "summary.json")) as f:
@@ -451,14 +529,29 @@ class EndToEnd(unittest.TestCase):
         run.leak_scan = lambda paths: (_ for _ in ()).throw(KeyboardInterrupt())
         try:
             with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
-                run.main(["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
-                          "--no-plugin", "--run-id", "K", "--prompt", "hi"])
+                run.main(
+                    [
+                        "--max-turns",
+                        "1",
+                        "--max-budget-usd",
+                        "0.01",
+                        "--permission-mode",
+                        "dontAsk",
+                        "--no-plugin",
+                        "--run-id",
+                        "K",
+                        "--prompt",
+                        "hi",
+                    ]
+                )
         finally:
             run.leak_scan = saved
         with open(os.path.join(run.RESULTS, "K", "summary.json")) as f:
             summary = json.load(f)
-        self.assertEqual((summary["valid"], summary["leak_scan"], summary["problem"]),
-                         (False, "not finished", "the leak scan didn't finish"))
+        self.assertEqual(
+            (summary["valid"], summary["leak_scan"], summary["problem"]),
+            (False, "not finished", "the leak scan didn't finish"),
+        )
 
     def test_key_in_transcripts_or_plugin_data_is_found(self):
         for sub in ("projects", os.path.join("plugins", "data")):
@@ -466,8 +559,9 @@ class EndToEnd(unittest.TestCase):
             os.makedirs(os.path.dirname(p))
             with open(p, "w") as f:
                 f.write("..." + FAKE_KEY + "...\n")
-            self.assertEqual(run.leak_scan(run.scan_paths(self.tmp + "/none1", self.tmp + "/none2")[2:]),
-                             "eval key found in: " + p)
+            self.assertEqual(
+                run.leak_scan(run.scan_paths(self.tmp + "/none1", self.tmp + "/none2")[2:]), "eval key found in: " + p
+            )
             os.remove(p)
 
     def test_scan_that_cannot_run_is_a_problem_not_clean(self):
@@ -524,11 +618,15 @@ class Hygiene(unittest.TestCase):
         self.assertEqual(run.redact(f"x {FAKE_KEY} y"), "x [redacted-key] y")
 
     def test_summarize_skips_preamble(self):
-        lines = ["Trying your plugin on /t",
-                 json.dumps({"type": "system", "subtype": "init", "apiKeySource": "apiKeyHelper",
-                             "model": "claude-sonnet-5-5"}),
-                 json.dumps({"type": "result", "subtype": "success", "is_error": False, "num_turns": 2,
-                             "total_cost_usd": 0.01})]
+        lines = [
+            "Trying your plugin on /t",
+            json.dumps(
+                {"type": "system", "subtype": "init", "apiKeySource": "apiKeyHelper", "model": "claude-sonnet-5-5"}
+            ),
+            json.dumps(
+                {"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "total_cost_usd": 0.01}
+            ),
+        ]
         s = run.summarize(lines)
         self.assertEqual((s["apiKeySource"], s["result"], s["num_turns"]), ("apiKeyHelper", "success", 2))
 

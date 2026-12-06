@@ -8,6 +8,7 @@ when the same content gets committed, so a passing ./test still counts after the
   python3 .claude/hooks/fingerprint.py --record  store it as the last tested state
   python3 .claude/hooks/fingerprint.py --check   exit 0 if unchanged since the last record, 1 if not
 """
+
 import os
 import shutil
 import subprocess

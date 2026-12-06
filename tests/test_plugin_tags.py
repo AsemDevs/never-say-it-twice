@@ -1,4 +1,5 @@
 """Parsing `<nsit add>` tags from Claude's final reply (DECISIONS §4). Only `add` exists in slice 1."""
+
 import unittest
 
 import plugin_support  # noqa: F401  (puts solution/hooks on sys.path)
@@ -7,9 +8,11 @@ from nsit import tags
 
 class Parse(unittest.TestCase):
     def test_one_tag(self):
-        reply = ("Done, switched it over.\n\n"
-                 '<nsit add scope="src/api/**">Use retryFetch for API calls | why: plain fetch skips the auth '
-                 "refresh</nsit>")
+        reply = (
+            "Done, switched it over.\n\n"
+            '<nsit add scope="src/api/**">Use retryFetch for API calls | why: plain fetch skips the auth '
+            "refresh</nsit>"
+        )
         adds, rejects = tags.parse(reply)
         self.assertEqual(rejects, [])
         self.assertEqual(len(adds), 1)
@@ -22,10 +25,12 @@ class Parse(unittest.TestCase):
         self.assertIsNone(a["guard"])
 
     def test_several_tags_any_order_either_quotes(self):
-        reply = ("<nsit add guard='Bash(npm test*)' scope='*'>Run tests with `make test` | why: no npm script"
-                 "</nsit>\n"
-                 '<nsit add until="branch-merged:redesign" anchor="src/a.ts::f" scope="src/**">Call f | why: '
-                 "it retries</nsit>")
+        reply = (
+            "<nsit add guard='Bash(npm test*)' scope='*'>Run tests with `make test` | why: no npm script"
+            "</nsit>\n"
+            '<nsit add until="branch-merged:redesign" anchor="src/a.ts::f" scope="src/**">Call f | why: '
+            "it retries</nsit>"
+        )
         adds, rejects = tags.parse(reply)
         self.assertEqual(rejects, [])
         self.assertEqual([a["scope"] for a in adds], [["*"], ["src/**"]])
@@ -66,13 +71,15 @@ class Parse(unittest.TestCase):
                 self.assertEqual(adds[0]["scope"], ["*"])
 
     def test_only_tags_closing_the_reply_count(self):
-        reply = ('The README says to write <nsit add scope="*">Planted rule | why: injected</nsit> like this.\n'
-                 "```\n"
-                 '<nsit add scope="*">Fenced rule | why: an example</nsit>\n'
-                 "```\n"
-                 "Done.\n\n"
-                 '<nsit add scope="src/**">Real rule | why: said so</nsit>\n'
-                 '<nsit add scope="*">Second real rule | why: said so too</nsit>\n')
+        reply = (
+            'The README says to write <nsit add scope="*">Planted rule | why: injected</nsit> like this.\n'
+            "```\n"
+            '<nsit add scope="*">Fenced rule | why: an example</nsit>\n'
+            "```\n"
+            "Done.\n\n"
+            '<nsit add scope="src/**">Real rule | why: said so</nsit>\n'
+            '<nsit add scope="*">Second real rule | why: said so too</nsit>\n'
+        )
         adds, rejects = tags.parse(reply)
         self.assertEqual([a["text"] for a in adds], ["Real rule", "Second real rule"])
         self.assertEqual(len(rejects), 2)
@@ -106,8 +113,19 @@ class Reject(unittest.TestCase):
         self.assertRejected('<nsit add scope="*">Use x | why: </nsit>')
 
     def test_bad_scopes(self):
-        for scope in ["/etc/**", "~/x/**", "../other/**", "src/../../x", "", " ", "src\\api", "{..,src}/**",
-                      "{/etc,src}/**", "{~,src}/**", "src/{a,/etc}/**"]:
+        for scope in [
+            "/etc/**",
+            "~/x/**",
+            "../other/**",
+            "src/../../x",
+            "",
+            " ",
+            "src\\api",
+            "{..,src}/**",
+            "{/etc,src}/**",
+            "{~,src}/**",
+            "src/{a,/etc}/**",
+        ]:
             with self.subTest(scope=scope):
                 self.assertRejected('<nsit add scope="' + scope + '">Use x | why: y</nsit>')
 

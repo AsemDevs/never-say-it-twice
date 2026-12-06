@@ -19,6 +19,7 @@
 - After every run, the leak scan looks for the key in the results, the trial folder and the profile's transcripts
   and plugin data, and fails the run naming each file. The key goes from the helper into grep in one shell.
 """
+
 import argparse
 import datetime
 import json
@@ -72,20 +73,31 @@ def check_limits(max_turns, max_budget_usd, permission_mode, timeout=1):
         raise ValueError("--timeout must be positive")
 
 
-def build_argv(trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode, smoke, resume, plugin=True,
-               allowed_tools=None):
+def build_argv(
+    trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode, smoke, resume, plugin=True, allowed_tools=None
+):
     check_limits(max_turns, max_budget_usd, permission_mode)
     launcher = [os.path.join(REPO, "try-plugin"), trial_dir] if plugin else ["claude", *CONTROL_FLAGS]
-    argv = launcher + ["-p", prompt,
-                       "--model", model_for(smoke),
-                       "--max-turns", str(int(max_turns)),
-                       "--max-budget-usd", f"{float(max_budget_usd):.2f}",
-                       "--permission-mode", permission_mode,
-                       "--output-format", "stream-json", "--verbose",
-                       # hooks' stdout and stderr land in turnN.jsonl as hook_response events
-                       "--include-hook-events",
-                       # the helper runs through a shell: quote the path in case it has spaces
-                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"})]
+    argv = launcher + [
+        "-p",
+        prompt,
+        "--model",
+        model_for(smoke),
+        "--max-turns",
+        str(int(max_turns)),
+        "--max-budget-usd",
+        f"{float(max_budget_usd):.2f}",
+        "--permission-mode",
+        permission_mode,
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        # hooks' stdout and stderr land in turnN.jsonl as hook_response events
+        "--include-hook-events",
+        # the helper runs through a shell: quote the path in case it has spaces
+        "--settings",
+        json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"}),
+    ]
     if resume:
         argv.append("--continue")
     if allowed_tools:
@@ -118,28 +130,50 @@ def redact(text):
 
 def denial(d):
     tool_input = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
-    out = {"tool_name": d.get("tool_name"), "file_path": tool_input.get("file_path"),
-           "command": (tool_input.get("command") or "")[:200] or None}
+    out = {
+        "tool_name": d.get("tool_name"),
+        "file_path": tool_input.get("file_path"),
+        "command": (tool_input.get("command") or "")[:200] or None,
+    }
     if out["tool_name"] is None:
         out["keys"] = sorted(d)  # an unknown shape: keep enough to see what it was
     return out
 
 
 def summarize(lines):
-    out = {"apiKeySource": None, "model": None, "session_id": None, "cwd": None, "plugins": None, "result": None,
-           "is_error": None, "num_turns": None, "total_cost_usd": None, "permission_denials": None}
+    out = {
+        "apiKeySource": None,
+        "model": None,
+        "session_id": None,
+        "cwd": None,
+        "plugins": None,
+        "result": None,
+        "is_error": None,
+        "num_turns": None,
+        "total_cost_usd": None,
+        "permission_denials": None,
+    }
     for line in lines:
         try:
             d = json.loads(line)
         except ValueError:
             continue  # try-plugin's preamble and anything else that isn't an event
         if d.get("type") == "system" and d.get("subtype") == "init":
-            out.update(apiKeySource=d.get("apiKeySource"), model=d.get("model"), session_id=d.get("session_id"),
-                       cwd=d.get("cwd"), plugins=[p.get("name") for p in d.get("plugins") or []])
+            out.update(
+                apiKeySource=d.get("apiKeySource"),
+                model=d.get("model"),
+                session_id=d.get("session_id"),
+                cwd=d.get("cwd"),
+                plugins=[p.get("name") for p in d.get("plugins") or []],
+            )
         elif d.get("type") == "result":
-            out.update(result=d.get("subtype"), is_error=d.get("is_error"), num_turns=d.get("num_turns"),
-                       total_cost_usd=d.get("total_cost_usd"),
-                       permission_denials=[denial(x) for x in d.get("permission_denials") or []])
+            out.update(
+                result=d.get("subtype"),
+                is_error=d.get("is_error"),
+                num_turns=d.get("num_turns"),
+                total_cost_usd=d.get("total_cost_usd"),
+                permission_denials=[denial(x) for x in d.get("permission_denials") or []],
+            )
     return out
 
 
@@ -196,10 +230,17 @@ def load_scenario(path, variant):
     project = os.path.join(REPO, sc["project"])
     if not os.path.isdir(project):
         raise ValueError(f"template project {sc['project']} not found")
-    return {"name": sc["name"], "sessions": sessions, "project": project,
-            "permission_mode": sc["permission_mode"], "allowed_tools": sc.get("allowed_tools"),
-            "max_turns": sc["max_turns"], "max_budget_usd": float(sc["max_budget_usd"]), "timeout": sc["timeout_s"],
-            "spec": {"grade": sc["grade"], "target": v["target"]}}
+    return {
+        "name": sc["name"],
+        "sessions": sessions,
+        "project": project,
+        "permission_mode": sc["permission_mode"],
+        "allowed_tools": sc.get("allowed_tools"),
+        "max_turns": sc["max_turns"],
+        "max_budget_usd": float(sc["max_budget_usd"]),
+        "timeout": sc["timeout_s"],
+        "spec": {"grade": sc["grade"], "target": v["target"]},
+    }
 
 
 def scan_paths(outdir, trial):
@@ -214,8 +255,7 @@ def leak_scan(paths):
 
     A scan that couldn't run is a problem too: a missing key or folder must never read as clean."""
     try:
-        r = subprocess.run(["sh", "-c", LEAK_SCAN, "leak-scan", KEY_HELPER, *paths], capture_output=True,
-                           timeout=600)
+        r = subprocess.run(["sh", "-c", LEAK_SCAN, "leak-scan", KEY_HELPER, *paths], capture_output=True, timeout=600)
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"leak scan didn't run: {type(e).__name__}: {e}"
     if r.returncode == 1:
@@ -236,8 +276,9 @@ def preflight(template):
     profile = os.environ.get("CLAUDE_CONFIG_DIR")
     if not profile or not os.path.isabs(profile):
         sys.exit("CLAUDE_CONFIG_DIR must be an absolute path: the leak scan reads the children's transcripts there")
-    found = subprocess.run(["security", "find-generic-password", "-s", "nsit-evals"],
-                           capture_output=True)  # existence only; the key itself is never read here
+    found = subprocess.run(
+        ["security", "find-generic-password", "-s", "nsit-evals"], capture_output=True
+    )  # existence only; the key itself is never read here
     if found.returncode != 0:
         sys.exit("keychain item nsit-evals not found: no run started, so nothing was billed elsewhere")
     if template:
@@ -264,14 +305,14 @@ def snapshot(trial, outdir, name):
     """Copy the trial folder, untracked files and .claude/ included, minus .git, for evals/grade.py.
 
     It goes into the results folder, never into the trial, where the child could read it."""
-    shutil.copytree(trial, os.path.join(outdir, "snapshots", name), symlinks=True,
-                    ignore=shutil.ignore_patterns(".git"))
+    shutil.copytree(
+        trial, os.path.join(outdir, "snapshots", name), symlinks=True, ignore=shutil.ignore_patterns(".git")
+    )
 
 
 def run_turn(cmd, timeout, env, cwd):
     # own process group, so a timeout also kills the child's tools, hooks and MCP servers
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd,
-                         start_new_session=True)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd, start_new_session=True)
     try:
         out, err = p.communicate(timeout=timeout)
         code = p.returncode
@@ -314,8 +355,9 @@ def run_sessions(sessions, trial, outdir, cfg, turns):
         first, note = None, None
         for j, prompt in enumerate(prompts):
             snapshot(trial, outdir, f"session{s}-start" if j == 0 else f"session{s}-turn{j + 1}-start")
-            stdout, stderr, code = run_turn(turn_argv(trial, prompt, j > 0, cfg), cfg["timeout"],
-                                            child_env(cfg["plugin"], trial), trial)
+            stdout, stderr, code = run_turn(
+                turn_argv(trial, prompt, j > 0, cfg), cfg["timeout"], child_env(cfg["plugin"], trial), trial
+            )
             stdout, stderr = redact(stdout), redact(stderr)
             n = len(turns) + 1
             with open(os.path.join(outdir, f"turn{n}.jsonl"), "w", encoding="utf-8") as f:
@@ -344,8 +386,13 @@ def main(argv=None):
     ap.add_argument("--scenario", help="scenario file (evals/scenarios/); needs --variant")
     ap.add_argument("--variant")
     ap.add_argument("--prompt", action="append", dest="steps")
-    ap.add_argument("--new-session", action="append_const", const=None, dest="steps",
-                    help="the prompts after this run in a fresh session in the same trial folder")
+    ap.add_argument(
+        "--new-session",
+        action="append_const",
+        const=None,
+        dest="steps",
+        help="the prompts after this run in a fresh session in the same trial folder",
+    )
     ap.add_argument("--project", help="template project copied into the trial folder")
     ap.add_argument("--allowed-tools", help="comma-separated, passed to claude as --allowedTools")
     ap.add_argument("--max-turns", type=int)
@@ -359,11 +406,19 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     if a.scenario:
-        given = [f for f, v in (("--prompt/--new-session", a.steps), ("--project", a.project),
-                                ("--allowed-tools", a.allowed_tools), ("--max-turns", a.max_turns),
-                                ("--max-budget-usd", a.max_budget_usd), ("--permission-mode", a.permission_mode),
-                                ("--timeout", a.timeout))
-                 if v is not None]
+        given = [
+            f
+            for f, v in (
+                ("--prompt/--new-session", a.steps),
+                ("--project", a.project),
+                ("--allowed-tools", a.allowed_tools),
+                ("--max-turns", a.max_turns),
+                ("--max-budget-usd", a.max_budget_usd),
+                ("--permission-mode", a.permission_mode),
+                ("--timeout", a.timeout),
+            )
+            if v is not None
+        ]
         if given:
             ap.error(f"--scenario sets {', '.join(given)} itself")
         if not a.variant:
@@ -410,8 +465,18 @@ def main(argv=None):
         dropped = sorted(k for k in os.environ if k not in env)
         for s, prompts in enumerate(sessions, 1):
             for j, prompt in enumerate(prompts):
-                print(json.dumps({"session": s, "cwd": trial, "env_set": changed, "env_dropped": dropped,
-                                  "timeout_s": timeout, "argv": turn_argv(trial, prompt, j > 0, cfg)}))
+                print(
+                    json.dumps(
+                        {
+                            "session": s,
+                            "cwd": trial,
+                            "env_set": changed,
+                            "env_dropped": dropped,
+                            "timeout_s": timeout,
+                            "argv": turn_argv(trial, prompt, j > 0, cfg),
+                        }
+                    )
+                )
         return 0
 
     preflight(project)
@@ -426,18 +491,33 @@ def main(argv=None):
         raise
     finally:
         valid = problem is None and len(turns) == sum(len(s) for s in sessions)
-        summary = {"run_id": run_id, "kind": "smoke" if a.smoke else "scenario",
-                   "arm": "plugin" if plugin else "control", "scenario": a.scenario, "variant": a.variant,
-                   "spec": spec, "requested_model": model_for(a.smoke), "trial_dir": trial, "valid": valid,
-                   "problem": problem, "sessions": len(sessions), "turns": turns,
-                   "limits_per_turn": {"max_turns": limits["max_turns"],
-                                       "max_budget_usd": round(limits["max_budget_usd"], 2),
-                                       "permission_mode": limits["permission_mode"], "timeout_s": timeout,
-                                       "allowed_tools": allowed},
-                   "leak_scan": "not finished"}
+        summary = {
+            "run_id": run_id,
+            "kind": "smoke" if a.smoke else "scenario",
+            "arm": "plugin" if plugin else "control",
+            "scenario": a.scenario,
+            "variant": a.variant,
+            "spec": spec,
+            "requested_model": model_for(a.smoke),
+            "trial_dir": trial,
+            "valid": valid,
+            "problem": problem,
+            "sessions": len(sessions),
+            "turns": turns,
+            "limits_per_turn": {
+                "max_turns": limits["max_turns"],
+                "max_budget_usd": round(limits["max_budget_usd"], 2),
+                "permission_mode": limits["permission_mode"],
+                "timeout_s": timeout,
+                "allowed_tools": allowed,
+            },
+            "leak_scan": "not finished",
+        }
         # invalid until the scan says clean, so a scan cut short (Ctrl-C, a kill) never leaves a valid record
-        write_summary(outdir, dict(summary, valid=False,
-                                   problem="; ".join(x for x in ("the leak scan didn't finish", problem) if x)))
+        write_summary(
+            outdir,
+            dict(summary, valid=False, problem="; ".join(x for x in ("the leak scan didn't finish", problem) if x)),
+        )
         # after every run, the invalid and crashed ones too, and over the summary just written
         leak = leak_scan(scan_paths(outdir, trial))
         if leak:

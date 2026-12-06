@@ -3,6 +3,7 @@
 Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, and
 long high-entropy values after `=` or `:`. Names are kept, values never.
 """
+
 import math
 import os
 import re
@@ -11,18 +12,19 @@ REDACTED = "[redacted]"
 
 # Known key and token shapes. Written so that this file holds no key-shaped literal itself.
 _SHAPES = re.compile(
-    r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}"              # Anthropic, OpenAI
-    r"|\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"   # GitHub tokens
-    r"|\bgithub_pat_[A-Za-z0-9_]{30,}"               # GitHub fine-grained tokens
-    r"|\bnpm_[A-Za-z0-9]{30,}"                       # npm
-    r"|\bAKIA[0-9A-Z]{16}\b"                         # AWS access key id
-    r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"               # Slack
+    r"\bsk-(?:ant-)?[A-Za-z0-9_-]{20,}"  # Anthropic, OpenAI
+    r"|\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}"  # GitHub tokens
+    r"|\bgithub_pat_[A-Za-z0-9_]{30,}"  # GitHub fine-grained tokens
+    r"|\bnpm_[A-Za-z0-9]{30,}"  # npm
+    r"|\bAKIA[0-9A-Z]{16}\b"  # AWS access key id
+    r"|\bxox[abprs]-[A-Za-z0-9-]{10,}"  # Slack
     r"|\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{16,}"  # Stripe
-    r"|\bAIza[0-9A-Za-z_-]{35}"                      # Google API key
+    r"|\bAIza[0-9A-Za-z_-]{35}"  # Google API key
     r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"  # JWT
 )
 _PRIVATE_KEY = re.compile(
-    r"-{5}BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}.*?(?:-{5}END [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}|\Z)", re.S)
+    r"-{5}BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}.*?(?:-{5}END [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}|\Z)", re.S
+)
 _URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*:/{2})[^/\s:@]+:[^/\s@]+@", re.I)
 _BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*", re.I)
 # Basic auth: base64 that holds a digit, `+`, `/` or `=`, so "basic configuration" stays.
@@ -40,7 +42,8 @@ _HEX = re.compile(r"[0-9a-f]+|[0-9A-F]+")
 
 _SECRET_FILE = re.compile(
     r"^(?:\.env.*|.+\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..+)?|credentials(?:\..+)?"
-    r"|\.netrc|\.pypirc)$")
+    r"|\.netrc|\.pypirc)$"
+)
 _NOT_SECRET_FILE = re.compile(r"^\.env\.(?:example|sample|template)$")
 
 
@@ -80,7 +83,7 @@ def _drop_named_values(text):
             continue  # only a secret-named key looks at its value, which keeps many plain keys linear
         value = _NAMED_VALUE.match(text, m.end())
         if value:
-            out.append(text[pos:m.end()] + REDACTED)
+            out.append(text[pos : m.end()] + REDACTED)
             pos = scan = value.end()
     out.append(text[pos:])
     return "".join(out)

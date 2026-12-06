@@ -1,4 +1,5 @@
 """The scrubber (DECISIONS §15). Fake secrets are built at runtime in plugin_support."""
+
 import unittest
 
 import plugin_support as ps
@@ -69,8 +70,16 @@ class Shapes(unittest.TestCase):
         self.assertEqual(missed, MISSED_OF_500)
 
     def test_named_secret_keys_drop_any_value(self):
-        for key in ["password", "DB_PASSWORD", "client_secret", "API_TOKEN", "DATADOG_API_KEY", "accessKey",
-                    "private_key", "credentials"]:
+        for key in [
+            "password",
+            "DB_PASSWORD",
+            "client_secret",
+            "API_TOKEN",
+            "DATADOG_API_KEY",
+            "accessKey",
+            "private_key",
+            "credentials",
+        ]:
             value = "Xk9QmLp" + "WzRtBnC"  # one digit, short: only the key's name gives it away
             with self.subTest(key=key):
                 self.assertEqual(scrub.scrub(key + "=" + value), key + "=" + scrub.REDACTED)
@@ -78,11 +87,13 @@ class Shapes(unittest.TestCase):
 
     def test_named_secret_keys_after_another_key_or_in_a_url(self):
         value = "Xk9QmLp" + "WzRtBnC"
-        for text in ["https" + "://hooks.example.com/notify?token=" + value,
-                     "https" + "://api.example.com/v1/items?page=2&api_key=" + value,
-                     "db: password=" + value,
-                     "env: API_TOKEN=" + value,
-                     "a=1 b=2 secret=" + value]:
+        for text in [
+            "https" + "://hooks.example.com/notify?token=" + value,
+            "https" + "://api.example.com/v1/items?page=2&api_key=" + value,
+            "db: password=" + value,
+            "env: API_TOKEN=" + value,
+            "a=1 b=2 secret=" + value,
+        ]:
             with self.subTest(text=text):
                 self.assertNotIn(value, scrub.scrub(text))
 
@@ -110,7 +121,7 @@ class FalsePositives(unittest.TestCase):
         "until: branch-merged:redesign",
         "anchor: src/api/client.ts::retryFetch",
         "why: the http helpers skip the gateway's rate limiting",
-        "said: \"no, use retryFetch, fetch breaks auth\" (you, 2026-12-05)",
+        'said: "no, use retryFetch, fetch breaks auth" (you, 2026-12-05)',
         "Run tests with `make test`, not `npm test`.",
         "anchor: src/AuthenticationMiddlewareFactory.ts",
         "See https://github.com/Org/Repo/issues/42 for the bug.",
@@ -138,15 +149,16 @@ class KnownOverRedaction(unittest.TestCase):
     """Accepted costs, pinned so a change shows (the person's call, 6 Dec: err on the safe side)."""
 
     def test_consonant_heavy_paths_and_identifiers_are_redacted(self):
-        for text, kept in [("Put the handlers in: cmd/k8s-ctrl/pkg/grpc/v2", "Put the handlers in: "),
-                           ("anchor: internal/pkg/grpc/svc2.go", "anchor: "),
-                           ("parser: getHTTP2ResponseXMLParser", "parser: ")]:
+        for text, kept in [
+            ("Put the handlers in: cmd/k8s-ctrl/pkg/grpc/v2", "Put the handlers in: "),
+            ("anchor: internal/pkg/grpc/svc2.go", "anchor: "),
+            ("parser: getHTTP2ResponseXMLParser", "parser: "),
+        ]:
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), kept + scrub.REDACTED)
 
     def test_code_after_a_secret_named_key_is_redacted(self):
-        for text in ["token: process.env.GITHUB_TOKEN", "password=getpass.getpass()",
-                     "tokenizer=bert-base-uncased"]:
+        for text in ["token: process.env.GITHUB_TOKEN", "password=getpass.getpass()", "tokenizer=bert-base-uncased"]:
             with self.subTest(text=text):
                 self.assertIn(scrub.REDACTED, scrub.scrub(text))
 
@@ -164,16 +176,36 @@ class Speed(unittest.TestCase):
 
 class SecretFiles(unittest.TestCase):
     def test_secret_file_names(self):
-        for path in [".env", ".env.local", "config/.env.production", ".envrc", ".env-local", ".env_prod",
-                     "certs/server.pem", "deploy/id_rsa",
-                     "id_ed25519", "aws/credentials", "credentials.json", ".netrc", ".pypirc", "keys/app.key",
-                     "store.p12"]:
+        for path in [
+            ".env",
+            ".env.local",
+            "config/.env.production",
+            ".envrc",
+            ".env-local",
+            ".env_prod",
+            "certs/server.pem",
+            "deploy/id_rsa",
+            "id_ed25519",
+            "aws/credentials",
+            "credentials.json",
+            ".netrc",
+            ".pypirc",
+            "keys/app.key",
+            "store.p12",
+        ]:
             with self.subTest(path=path):
                 self.assertTrue(scrub.is_secret_file(path))
 
     def test_ordinary_file_names(self):
-        for path in ["shop/gateway.py", ".env.example", ".env.sample", "docs/environment.md", "src/keys.py",
-                     "README.md", "envoy.yaml"]:
+        for path in [
+            "shop/gateway.py",
+            ".env.example",
+            ".env.sample",
+            "docs/environment.md",
+            "src/keys.py",
+            "README.md",
+            "envoy.yaml",
+        ]:
             with self.subTest(path=path):
                 self.assertFalse(scrub.is_secret_file(path))
 

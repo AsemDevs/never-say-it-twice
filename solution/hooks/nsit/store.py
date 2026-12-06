@@ -4,6 +4,7 @@
 Slice 1: `add` only, refusing exact duplicates on normalised text. `until`, `anchor` and `guard` are stored raw
 (scrubbed) and unused until a later slice needs them.
 """
+
 import json
 import os
 import re
@@ -230,14 +231,19 @@ def add(root, items, today):
         next_id += 1
         seen[normalise(text)] = rid
         name = _file_for(rules_dir, globs, globs_by_file)
-        line = "  why: %s · said: \"%s\" (you, %s)" % (why, said.replace('"', "'"), today)
+        line = '  why: %s · said: "%s" (you, %s)' % (why, said.replace('"', "'"), today)
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
         appended.setdefault(name, []).append("- %s\n%s\n  <!-- nsit:%s -->\n" % (text, line, rid))
         rel = RULES_DIR + "/" + name
-        state["rules"][rid] = {"file": rel, "scope": globs, "added": today,
-                               "until": scrub.scrub(it.get("until")), "anchor": scrub.scrub_anchor(it.get("anchor")),
-                               "guard": scrub.scrub(it.get("guard"))}
+        state["rules"][rid] = {
+            "file": rel,
+            "scope": globs,
+            "added": today,
+            "until": scrub.scrub(it.get("until")),
+            "anchor": scrub.scrub_anchor(it.get("anchor")),
+            "guard": scrub.scrub(it.get("guard")),
+        }
         results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None})
     if note and results:
         results[0]["note"] = note

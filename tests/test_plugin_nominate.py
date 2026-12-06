@@ -2,6 +2,7 @@
 
 The phrasings here are made up for these tests; none is taken from an eval scenario.
 """
+
 import unittest
 
 import plugin_support as ps
@@ -62,8 +63,10 @@ class Excerpt(unittest.TestCase):
         self.assertEqual(nominate.excerpt(prompt), "No, use pnpm. We never use npm here because the lockfile differs.")
 
     def test_non_hit_is_the_start_of_the_prompt(self):
-        self.assertEqual(nominate.excerpt("Add a function that returns the order total."),
-                         "Add a function that returns the order total.")
+        self.assertEqual(
+            nominate.excerpt("Add a function that returns the order total."),
+            "Add a function that returns the order total.",
+        )
 
     def test_trimmed_at_a_word_boundary(self):
         prompt = "No, " + " ".join(["word%d" % i for i in range(200)])

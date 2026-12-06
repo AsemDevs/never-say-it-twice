@@ -3,6 +3,7 @@
 No key-shaped literal lives in this repo (./check scans for them), so every fake secret is assembled here from
 harmless pieces and pseudo-random characters with a fixed seed.
 """
+
 import functools
 import os
 import random
@@ -42,17 +43,42 @@ def _fake_secrets():
         "stripe": "sk" + "_li" + "ve_" + chars(24),
         "google": "AI" + "za" + chars(35, string.ascii_letters + string.digits + "_-"),
         "jwt": "ey" + "J" + chars(20) + "." + "ey" + "J" + chars(30) + "." + chars(30),
-        "private_key": (dash5 + "BEGIN " + pem_kind + dash5 + "\n" + chars(64) + "\n" + chars(64) + "\n"
-                        + dash5 + "END " + pem_kind + dash5),
+        "private_key": (
+            dash5
+            + "BEGIN "
+            + pem_kind
+            + dash5
+            + "\n"
+            + chars(64)
+            + "\n"
+            + chars(64)
+            + "\n"
+            + dash5
+            + "END "
+            + pem_kind
+            + dash5
+        ),
         "url_credentials": "https" + "://" + "deploy" + ":" + chars(16) + "@" + "example.com/repo.git",
         "bearer": "Authorization: " + "Bea" + "rer " + chars(32),
         "high_entropy": "API_TOKEN=" + chars(32),
         "hex_lower": "DATADOG_API_KEY=" + chars(32, "0123456789abcdef"),
         "base64_slash": "secret: " + chars(40, string.ascii_letters + string.digits + "+/") + "==",
-        "basic_auth": "Authorization: " + "Ba" + "sic " + chars(24, string.ascii_letters + string.digits + "+/")
-                      + "==",
-        "pgp_key": (dash5 + "BEGIN PGP " + "PRIV" + "ATE KEY BLOCK" + dash5 + "\n" + chars(64) + "\n"
-                    + dash5 + "END PGP " + "PRIV" + "ATE KEY BLOCK" + dash5),
+        "basic_auth": "Authorization: " + "Ba" + "sic " + chars(24, string.ascii_letters + string.digits + "+/") + "==",
+        "pgp_key": (
+            dash5
+            + "BEGIN PGP "
+            + "PRIV"
+            + "ATE KEY BLOCK"
+            + dash5
+            + "\n"
+            + chars(64)
+            + "\n"
+            + dash5
+            + "END PGP "
+            + "PRIV"
+            + "ATE KEY BLOCK"
+            + dash5
+        ),
     }
 
 

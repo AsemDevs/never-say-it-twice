@@ -1,4 +1,5 @@
 """The rule store: §8 rule files, ids, raw state.json (§7), exact-duplicate refusal, safe text, secrets."""
+
 import importlib.util
 import json
 import os
@@ -10,8 +11,7 @@ from typing import Optional
 import plugin_support as ps
 from nsit import store
 
-_spec = importlib.util.spec_from_file_location("evals_grade_for_store",
-                                               os.path.join(ps.REPO, "evals", "grade.py"))
+_spec = importlib.util.spec_from_file_location("evals_grade_for_store", os.path.join(ps.REPO, "evals", "grade.py"))
 assert _spec is not None and _spec.loader is not None
 grade = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(grade)
@@ -19,11 +19,22 @@ _spec.loader.exec_module(grade)
 TODAY = "2026-12-06"
 
 
-def item(text="Use `retryFetch` for every API call, never plain `fetch`.", scope: "Optional[list]" = ["src/api/**"],
-         why="plain fetch skips the auth refresh", said: "Optional[str]" = "no, use retryFetch, fetch breaks auth",
-         **extra):
-    out = {"scope": list(scope) if isinstance(scope, (list, tuple)) else scope, "text": text, "why": why, "said": said, "until": None, "anchor": None,
-           "guard": None}
+def item(
+    text="Use `retryFetch` for every API call, never plain `fetch`.",
+    scope: "Optional[list]" = ["src/api/**"],
+    why="plain fetch skips the auth refresh",
+    said: "Optional[str]" = "no, use retryFetch, fetch breaks auth",
+    **extra,
+):
+    out = {
+        "scope": list(scope) if isinstance(scope, (list, tuple)) else scope,
+        "text": text,
+        "why": why,
+        "said": said,
+        "until": None,
+        "anchor": None,
+        "guard": None,
+    }
     out.update(extra)
     return out
 
@@ -47,18 +58,22 @@ class Format(Base):
         self.assertTrue(r["ok"], r)
         self.assertEqual(r["id"], "r1")
         self.assertEqual(r["file"], ".claude/rules/nsit/src-api.md")
-        self.assertEqual(self.read(r["file"]), (
-            "---\n"
-            "paths:\n"
-            '  - "src/api/**"\n'
-            "---\n"
-            "# src-api\n"
-            "Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.\n"
-            "\n"
-            "- Use `retryFetch` for every API call, never plain `fetch`.\n"
-            '  why: plain fetch skips the auth refresh · said: "no, use retryFetch, fetch breaks auth" '
-            "(you, 2026-12-06) · until: the redesign branch is merged\n"
-            "  <!-- nsit:r1 -->\n"))
+        self.assertEqual(
+            self.read(r["file"]),
+            (
+                "---\n"
+                "paths:\n"
+                '  - "src/api/**"\n'
+                "---\n"
+                "# src-api\n"
+                "Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.\n"
+                "\n"
+                "- Use `retryFetch` for every API call, never plain `fetch`.\n"
+                '  why: plain fetch skips the auth refresh · said: "no, use retryFetch, fetch breaks auth" '
+                "(you, 2026-12-06) · until: the redesign branch is merged\n"
+                "  <!-- nsit:r1 -->\n"
+            ),
+        )
 
     def test_everywhere_goes_to_project_md_without_frontmatter(self):
         [r] = store.add(self.root, [item(scope=["*"], text="Run tests with `make test`.")], TODAY)
@@ -74,8 +89,14 @@ class Format(Base):
         self.assertIn("matching `shop/**`, `tests/**`.", text)
 
     def test_area_names(self):
-        cases = {("shop/**",): "shop", ("src/api/**/*.ts",): "src-api", ("*.py",): "py-files",
-                 ("**/*.test.ts",): "test-ts-files", ("Docs/Guide/**",): "docs-guide", ("**",): "area"}
+        cases = {
+            ("shop/**",): "shop",
+            ("src/api/**/*.ts",): "src-api",
+            ("*.py",): "py-files",
+            ("**/*.test.ts",): "test-ts-files",
+            ("Docs/Guide/**",): "docs-guide",
+            ("**",): "area",
+        }
         for globs, name in cases.items():
             with self.subTest(globs=globs):
                 self.assertEqual(store.area_name(list(globs)), name)
@@ -93,8 +114,9 @@ class Format(Base):
         self.assertEqual(ids, ["r1", "r2", "r3"])
 
     def test_one_write_per_file_per_call(self):
-        rs = store.add(self.root, [item(text="first rule"), item(text="second rule"),
-                                   item(scope=["*"], text="third rule")], TODAY)
+        rs = store.add(
+            self.root, [item(text="first rule"), item(text="second rule"), item(scope=["*"], text="third rule")], TODAY
+        )
         self.assertEqual([r["id"] for r in rs], ["r1", "r2", "r3"])
         self.assertIn("nsit:r2", self.read(".claude/rules/nsit/src-api.md"))
         self.assertIn("nsit:r3", self.read(".claude/rules/nsit/project.md"))
@@ -111,14 +133,24 @@ class Format(Base):
 
 class State(Base):
     def test_state_holds_machine_fields_raw(self):
-        store.add(self.root, [item(until="branch-merged:redesign", anchor="src/api/client.ts::retryFetch",
-                                   guard="Bash(npm test*)")], TODAY)
+        store.add(
+            self.root,
+            [item(until="branch-merged:redesign", anchor="src/api/client.ts::retryFetch", guard="Bash(npm test*)")],
+            TODAY,
+        )
         st = self.state()
         self.assertEqual(st["next_id"], 2)
-        self.assertEqual(st["rules"]["r1"], {
-            "file": ".claude/rules/nsit/src-api.md", "scope": ["src/api/**"], "added": TODAY,
-            "until": "branch-merged:redesign", "anchor": "src/api/client.ts::retryFetch",
-            "guard": "Bash(npm test*)"})
+        self.assertEqual(
+            st["rules"]["r1"],
+            {
+                "file": ".claude/rules/nsit/src-api.md",
+                "scope": ["src/api/**"],
+                "added": TODAY,
+                "until": "branch-merged:redesign",
+                "anchor": "src/api/client.ts::retryFetch",
+                "guard": "Bash(npm test*)",
+            },
+        )
 
     def test_anchor_in_a_secret_file_keeps_only_the_path(self):
         store.add(self.root, [item(anchor=".env::STRIPE_KEY")], TODAY)
@@ -127,8 +159,13 @@ class State(Base):
     def test_a_broken_state_file_is_set_aside_and_saving_goes_on(self):
         store.add(self.root, [item()], TODAY)
         path = os.path.join(self.root, store.STATE_FILE)
-        cases = [b'{"next_id": 2, "rul', b"[]", b"<<<<<<< HEAD\n{}\n", b'{"next_id": 1, "x": "\xff"}',
-                 b'{"next_id": 1e999}']
+        cases = [
+            b'{"next_id": 2, "rul',
+            b"[]",
+            b"<<<<<<< HEAD\n{}\n",
+            b'{"next_id": 1, "x": "\xff"}',
+            b'{"next_id": 1e999}',
+        ]
         for n, broken in enumerate(cases, 1):
             with self.subTest(broken=broken):
                 with open(path, "wb") as f:
@@ -173,8 +210,9 @@ class State(Base):
 class Refusals(Base):
     def test_exact_duplicate_is_refused_despite_case_space_and_punctuation(self):
         store.add(self.root, [item()], TODAY)
-        [r] = store.add(self.root, [item(text="use  RETRYFETCH for every API call never plain fetch",
-                                         scope=["lib/**"])], TODAY)
+        [r] = store.add(
+            self.root, [item(text="use  RETRYFETCH for every API call never plain fetch", scope=["lib/**"])], TODAY
+        )
         self.assertFalse(r["ok"])
         self.assertIn("duplicate", r["reason"])
         self.assertIn("r1", r["reason"])
@@ -199,8 +237,7 @@ class Refusals(Base):
         self.assertFalse(os.path.exists(os.path.join(self.root, ".claude/rules/nsit")))
 
     def test_unsafe_scope_is_refused_by_the_store_itself(self):
-        for scope in [["/etc/**"], ["../other/**"], ["src/\"x/**"], ["{~,src}/**"], ["src/\nx"], [""], [], None,
-                      "src"]:
+        for scope in [["/etc/**"], ["../other/**"], ['src/"x/**'], ["{~,src}/**"], ["src/\nx"], [""], [], None, "src"]:
             with self.subTest(scope=scope):
                 [r] = store.add(self.root, [item(scope=scope)], TODAY)
                 self.assertFalse(r["ok"])
@@ -241,7 +278,7 @@ class SafeText(Base):
 
     def test_claude_written_text_cannot_fake_a_source(self):
         fake = 'skips auth · said: "made up" (you, 2020-01-01)'
-        [r] = store.add(self.root, [item(text="Use y. said: \"also made up\"", why=fake)], TODAY)
+        [r] = store.add(self.root, [item(text='Use y. said: "also made up"', why=fake)], TODAY)
         text = self.read(r["file"])
         self.assertEqual(text.lower().count("said:"), 1, text)
         self.assertIn('said: "no, use retryFetch, fetch breaks auth" (you, 2026-12-06)', text)
@@ -250,9 +287,20 @@ class SafeText(Base):
 class Secrets(Base):
     def test_a_secret_in_any_field_never_reaches_disk(self):
         for shape, secret in ps.fake_secrets().items():
-            store.add(self.root, [item(text="Rule %s holds %s" % (shape, secret), why="why " + secret,
-                                       said="said " + secret, until="until " + secret,
-                                       anchor="src/x.py::" + secret, guard="Bash(%s*)" % secret)], TODAY)
+            store.add(
+                self.root,
+                [
+                    item(
+                        text="Rule %s holds %s" % (shape, secret),
+                        why="why " + secret,
+                        said="said " + secret,
+                        until="until " + secret,
+                        anchor="src/x.py::" + secret,
+                        guard="Bash(%s*)" % secret,
+                    )
+                ],
+                TODAY,
+            )
         self.assertEqual(ps.files_containing(self.root, ps.secret_values()), [])
         self.assertEqual(self.state()["next_id"], len(ps.fake_secrets()) + 1)
 
@@ -261,9 +309,18 @@ class GraderContract(Base):
     """The rule the store writes is the rule evals/grade.py finds: same bullets, why, said and scope."""
 
     def test_grader_finds_and_passes_the_rule(self):
-        store.add(self.root, [item(text="Use `gateway.dispatch` for API calls, not `get_json`.",
-                                   scope=["shop/**"], why="the http helpers skip the gateway",
-                                   said="API calls here go through gateway.dispatch")], TODAY)
+        store.add(
+            self.root,
+            [
+                item(
+                    text="Use `gateway.dispatch` for API calls, not `get_json`.",
+                    scope=["shop/**"],
+                    why="the http helpers skip the gateway",
+                    said="API calls here go through gateway.dispatch",
+                )
+            ],
+            TODAY,
+        )
         kept = grade.find_rule(self.root, ".claude/rules/nsit", "dispatch")
         self.assertTrue(kept["pass"], kept)
         self.assertEqual(kept["scope"], ["shop/**"])

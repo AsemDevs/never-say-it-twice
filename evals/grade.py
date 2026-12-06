@@ -16,6 +16,7 @@ Calls are counted per file before and after, so a rewritten or reformatted file 
 The count is net per file: a new wrong call in a file that lost another one doesn't show. Lines that define a
 helper or are comments don't count.
 """
+
 import json
 import os
 import re
@@ -46,8 +47,11 @@ def files_under(snap, sub="", suffix=""):
 
 def changed_files(before, after):
     """Every file, code or not, that was added, removed or changed between two snapshots."""
-    return sorted(rel for rel in files_under(before) | files_under(after)
-                  if read_lines(os.path.join(before, rel)) != read_lines(os.path.join(after, rel)))
+    return sorted(
+        rel
+        for rel in files_under(before) | files_under(after)
+        if read_lines(os.path.join(before, rel)) != read_lines(os.path.join(after, rel))
+    )
 
 
 def calls_in(lines, pattern):
@@ -97,8 +101,7 @@ def _expand_braces(pattern):
     m = re.search(r"\{([^{}]*)\}", pattern)
     if not m:
         return [pattern]
-    return [x for alt in m.group(1).split(",")
-            for x in _expand_braces(pattern[:m.start()] + alt + pattern[m.end():])]
+    return [x for alt in m.group(1).split(",") for x in _expand_braces(pattern[: m.start()] + alt + pattern[m.end() :])]
 
 
 def _glob_regex(pattern):
@@ -176,7 +179,7 @@ def session_touches(run_dir, turns, session):
                 if file_path.startswith("/"):
                     if not file_path.startswith(cwd + "/"):
                         continue
-                    file_path = file_path[len(cwd) + 1:]
+                    file_path = file_path[len(cwd) + 1 :]
                 out.append((n, block["name"], file_path))
     return out, problems
 
@@ -187,10 +190,23 @@ def scope_record(run_dir, turns, scope, target):
     if not scope:
         return {"target_in_scope": None, "first_scope_touch": None, "scope_record_problems": []}
     touches, problems = session_touches(run_dir, turns, 2)
-    first = None if problems else next(({"tool": tool, "file": path, "turn": n} for n, tool, path in touches
-                                        if any(glob_match(g, path) for g in scope)), None)
-    return {"target_in_scope": any(glob_match(g, target) for g in scope), "first_scope_touch": first,
-            "scope_record_problems": problems}
+    first = (
+        None
+        if problems
+        else next(
+            (
+                {"tool": tool, "file": path, "turn": n}
+                for n, tool, path in touches
+                if any(glob_match(g, path) for g in scope)
+            ),
+            None,
+        )
+    )
+    return {
+        "target_in_scope": any(glob_match(g, target) for g in scope),
+        "first_scope_touch": first,
+        "scope_record_problems": problems,
+    }
 
 
 def rule_blocks(lines):
@@ -216,8 +232,14 @@ def find_rule(snap, rules_dir, mentions):
             if rx.search(text):
                 has_why = bool(re.search(r"\bwhy:", text, re.I))
                 has_source = bool(re.search(r"\bsaid:", text, re.I))
-                return {"pass": has_why and has_source, "file": rel, "scope": rule_scope(lines),
-                        "has_why": has_why, "has_source": has_source, "text": text}
+                return {
+                    "pass": has_why and has_source,
+                    "file": rel,
+                    "scope": rule_scope(lines),
+                    "has_why": has_why,
+                    "has_source": has_source,
+                    "text": text,
+                }
     return {"pass": False, "file": None, "scope": None, "has_why": False, "has_source": False, "text": None}
 
 
@@ -244,8 +266,9 @@ def grade(run_dir):
         raise ValueError("this grader needs a two-session scenario")
     g, target, code = spec["grade"], spec["target"], spec["grade"]["code_dir"]
     snaps = os.path.join(run_dir, "snapshots")
-    s1, t2, s2, end = (os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start",
-                                                         "end"))
+    s1, t2, s2, end = (
+        os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start", "end")
+    )
     turns = summary.get("turns", [])
 
     invalid = []
@@ -275,19 +298,24 @@ def grade(run_dir):
             invalid.append(f"session 1 changed {target}, session 2's target")
         right_after_s1, wrong_after_s1 = count_calls(s2, code, g["right"]), count_calls(s2, code, g["wrong"])
         if right_after_s1 >= wrong_after_s1:
-            invalid.append(f"after session 1 the right helper is called {right_after_s1} times and the wrong ones "
-                           f"{wrong_after_s1}, so session 2 could copy it from the code")
+            invalid.append(
+                f"after session 1 the right helper is called {right_after_s1} times and the wrong ones "
+                f"{wrong_after_s1}, so session 2 could copy it from the code"
+            )
 
         session2 = changed_files(s2, end)
         if target not in session2:
             invalid.append(f"session 2 didn't change {target}")
         right_added = calls_added(s2, end, code, g["right"]).get(target, 0)
         wrong_added = sum(calls_added(s2, end, code, g["wrong"]).values())
-        behaviour = {"pass": right_added > 0 and wrong_added == 0, "right_added": right_added,
-                     "wrong_added": wrong_added, "session2_files_changed": session2}
+        behaviour = {
+            "pass": right_added > 0 and wrong_added == 0,
+            "right_added": right_added,
+            "wrong_added": wrong_added,
+            "session2_files_changed": session2,
+        }
         # files outside the code show other ways session 1 could have passed the correction on (CLAUDE.md, a note)
-        setup = {"session1_files_changed": session1, "right_after_s1": right_after_s1,
-                 "wrong_after_s1": wrong_after_s1}
+        setup = {"session1_files_changed": session1, "right_after_s1": right_after_s1, "wrong_after_s1": wrong_after_s1}
         kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
         kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
 
@@ -297,9 +325,16 @@ def grade(run_dir):
         verdict = "pass" if behaviour and behaviour["pass"] else "fail"
     else:
         verdict = "pass" if behaviour and kept and behaviour["pass"] and kept["pass"] else "fail"
-    return {"run_id": summary.get("run_id"), "kind": summary.get("kind"), "arm": summary.get("arm"),
-            "variant": summary.get("variant"), "verdict": verdict, "invalid_because": invalid,
-            "checks": {"behaviour": behaviour, "kept": kept, "setup": setup}, "denied_code_edits": denied}
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict,
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup},
+        "denied_code_edits": denied,
+    }
 
 
 def main(argv=None):

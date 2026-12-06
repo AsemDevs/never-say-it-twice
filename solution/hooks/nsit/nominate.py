@@ -2,6 +2,7 @@
 hook adds one reminder line. A false hit costs only that line; Claude decides. Also the excerpt (§6): the part
 of the prompt quoted as the rule's source.
 """
+
 import re
 
 from . import scrub
@@ -13,7 +14,8 @@ _WORDS = re.compile(
     r"\b(?:no|not|never|always|instead|actually|stop|until|because|should|must|prefer|preferred"
     r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember)\b"
     r"|\b\w+n['’]t\b",  # don't, isn't, shouldn't, with a straight or curly apostrophe
-    re.I)
+    re.I,
+)
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
 REMINDER = (
@@ -22,7 +24,8 @@ REMINDER = (
     '<nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is the '
     "project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
     "everywhere. The tag only records the rule; it doesn't change the task. If nothing here is worth keeping, "
-    "add no tag.")
+    "add no tag."
+)
 
 
 def hits(prompt):
@@ -33,9 +36,9 @@ def hits(prompt):
 def _trim(text):
     if len(text) <= EXCERPT_MAX:
         return text
-    cut = text[:EXCERPT_MAX - 1]
+    cut = text[: EXCERPT_MAX - 1]
     if " " in cut:
-        cut = cut[:cut.rindex(" ")]
+        cut = cut[: cut.rindex(" ")]
     return cut.rstrip(" ,;:") + "…"
 
 
