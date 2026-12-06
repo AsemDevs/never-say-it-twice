@@ -8,7 +8,6 @@ Write a handoff so a fresh session can carry on without this conversation. House
 
 1. Gather facts, don't recall them:
    - run `date -u +%Y-%m-%dT%H%M%SZ`, `git rev-parse HEAD`, `git log --oneline -15` and `git status --short`;
-   - note whether DECISIONS.md already has uncommitted edits before you touch it;
    - read the latest `evals/results/*/summary.json` run ids, and any `grade.json` next to them;
    - read "Build slices" in DECISIONS.md.
 2. Overwrite `notes/handoff.md` with the Write tool. Keep it short and factual: current state, not history, which stays in git and the work log.
@@ -21,9 +20,9 @@ Write a handoff so a fresh session can carry on without this conversation. House
    - **Open:** unfinished work, unresolved reviewer findings, failing or skipped checks, and questions waiting for the person.
      - Under its own sub-heading **Proposed CLAUDE.md lines:** each standing instruction the person gave this session that isn't in CLAUDE.md yet, as proposed wording merged into an existing line (a new bullet only when none fits). Don't write it into CLAUDE.md: the person approves it next session, like a `reviewer.md` line.
      - One-off instructions go in Open as plain notes, not proposals.
-   - **Decisions taken:** for each, say whether it is recorded in DECISIONS.md. If one isn't, add it there now (marked *mine* or *agreed*), but only if DECISIONS.md had no uncommitted edits before; otherwise list it in the handoff for the person.
+   - **Decisions taken:** for each, say whether it is recorded in DECISIONS.md. Never edit DECISIONS.md here: a checkpoint commit may only touch the handoff and `.worklog/` (DECISIONS, Repo setup). List each one that isn't recorded, marked *mine* or *agreed*, for the next unit to add.
    - **Next step:** the exact next thing to do, and the first command to run.
 3. Run `./test` now, after the writes, so its result covers exactly what will be committed. Add that result to the handoff only if you edit nothing else afterwards.
-4. Run `git status --short` again. Commit (`git add -A`, then `git commit -m "docs: checkpoint handoff"`) only if `./test` passed and the only changes are `notes/handoff.md`, your own DECISIONS.md addition and `.worklog/` entries. Otherwise don't commit, and say in the reply what is uncommitted and why.
+4. Run `git status --short` again. Commit (`git add -A`, then `git commit -m "docs: checkpoint handoff"`) only if `./test` passed and the only changes are `notes/handoff.md` and `.worklog/` entries. Otherwise don't commit, and say in the reply what is uncommitted and why.
 5. Write this reply's work-log entry last, saying what actually happened, including the commit hash or why there was none. It stays untracked until the next commit, which is fine: the stop hook ignores `.worklog/`.
 6. End the reply with: "Checkpoint written to notes/handoff.md. Run /clear to start fresh; the next session reads it first."
