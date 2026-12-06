@@ -16,6 +16,8 @@
   reads the key. A run is valid only if every turn reports apiKeySource=apiKeyHelper, the expected
   model, the right session, the plugin loaded (or not, in the control arm), and a successful result.
 - Output goes to evals/results/<run-id>/ (gitignored); key-shaped strings are redacted on write.
+- After every run, the leak scan looks for the key in the results, the trial folder and the profile's transcripts
+  and plugin data, and fails the run naming each file. The key goes from the helper into grep in one shell.
 """
 import argparse
 import datetime
@@ -44,6 +46,18 @@ TEMPLATE_RISK = re.compile(r"ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|apiKe
 CONTROL_UNSET = ("CLAUDE_CODE_PLUGIN_DIRS",)
 CONTROL_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 CONTROL_FLAGS = ("--setting-sources", "project,local")
+# The harness's own observer, in both arms: each CLAUDE.md or rule file loaded, with its load_reason, goes to the
+# hook's stderr, which Claude never sees on exit 0 and --include-hook-events puts in turnN.jsonl.
+OBSERVER_HOOKS = {"InstructionsLoaded": [{"hooks": [{"type": "command", "command": "cat >&2", "timeout": 5}]}]}
+# Where the plugin keeps a session's prompt note when loaded with --plugin-dir (evals/README.md, plugin data)
+PLUGIN_NOTES = ("plugins", "data", PLUGIN_NAME + "-inline", "sessions")
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # the plugin's own check before it names a note file
+# The leak scan: the helper's key goes straight into grep's pattern list inside this one shell, so the runner
+# itself never holds it. Exit 0 with names: found; 1: clean; 2: grep failed; 3: no key to look for.
+LEAK_SCAN = r'''k="$("$1")" || { echo "the key helper failed" >&2; exit 3; }
+[ "${#k}" -ge 20 ] || { echo "the key helper printed no key" >&2; exit 3; }
+shift
+printf '%s\n' "$k" | grep -rlF -f - -- "$@"'''
 
 
 def model_for(smoke):
@@ -71,8 +85,11 @@ def build_argv(trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode,
                        "--max-budget-usd", f"{float(max_budget_usd):.2f}",
                        "--permission-mode", permission_mode,
                        "--output-format", "stream-json", "--verbose",
+                       # hooks' stdout and stderr land in turnN.jsonl as hook_response events
+                       "--include-hook-events",
                        # the helper runs through a shell: quote the path in case it has spaces
-                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"})]
+                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'",
+                                                 "hooks": OBSERVER_HOOKS})]
     if resume:
         argv.append("--continue")
     if allowed_tools:
@@ -189,9 +206,40 @@ def load_scenario(path, variant):
             "spec": {"grade": sc["grade"], "target": v["target"]}}
 
 
+def scan_paths(outdir, trial):
+    """The run's results and trial folder, and the profile's transcripts and plugin data, for the leak scan."""
+    profile = os.environ["CLAUDE_CONFIG_DIR"]  # checked in preflight
+    data = os.path.join(profile, "plugins", "data")
+    return [outdir, trial, os.path.join(profile, "projects")] + ([data] if os.path.isdir(data) else [])
+
+
+def leak_scan(paths):
+    """None when the eval key is in none of `paths`, else the problem, naming each file that holds it.
+
+    A scan that couldn't run is a problem too: a missing key or folder must never read as clean."""
+    try:
+        r = subprocess.run(["sh", "-c", LEAK_SCAN, "leak-scan", KEY_HELPER, *paths], capture_output=True,
+                           timeout=600)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"leak scan didn't run: {type(e).__name__}: {e}"
+    if r.returncode == 1:
+        return None
+    # grep -l prints names only; redact anyway, so a name can never carry the key into the summary
+    files = redact(r.stdout.decode("utf-8", "replace")).splitlines()
+    found = "eval key found in: " + ", ".join(files) if files else None
+    if r.returncode == 0 and found:
+        return found
+    err = redact(r.stderr.decode("utf-8", "replace")).strip()[-300:]
+    failed = f"leak scan failed (exit {r.returncode}): {err or 'no message'}"
+    return f"{found}; {failed}" if found else failed  # grep exits 2 on any error, even after a match
+
+
 def preflight(template):
     if not os.access(KEY_HELPER, os.X_OK):
         sys.exit(f"{KEY_HELPER} is missing or not executable")
+    profile = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not profile or not os.path.isabs(profile):
+        sys.exit("CLAUDE_CONFIG_DIR must be an absolute path: the leak scan reads the children's transcripts there")
     found = subprocess.run(["security", "find-generic-password", "-s", "nsit-evals"],
                            capture_output=True)  # existence only; the key itself is never read here
     if found.returncode != 0:
@@ -239,12 +287,35 @@ def run_turn(cmd, timeout, env, cwd):
     return out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), code
 
 
+def keep_note(session_id, outdir, n, before):
+    """Copy the plugin's prompt note for this session, as it stands after turn n, to notes/turnN.json.
+
+    `before` is the note's text as copied after this session's previous turn, or None. Returns (what to record,
+    the note's text): the copy's name; `no new note`, when the note is unchanged since that turn (the plugin
+    rewrites it on every prompt it can note, so an unchanged one means this prompt saved none); or why there is
+    none at all."""
+    if not session_id or not SESSION_ID.fullmatch(session_id):
+        return "no usable session id", before
+    src = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], *PLUGIN_NOTES, session_id + ".json")
+    if not os.path.isfile(src):
+        return "no note saved", before
+    with open(src, encoding="utf-8", errors="replace") as f:
+        text = redact(f.read())
+    if text == before:
+        return "no new note", before
+    dest = os.path.join(outdir, "notes", f"turn{n}.json")
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(dest, "w", encoding="utf-8") as f:
+        f.write(text)
+    return os.path.relpath(dest, outdir), text
+
+
 def run_sessions(sessions, trial, outdir, cfg, turns):
     """Run every turn, snapshotting before each one. Returns the first problem, or None."""
     expected = model_for(cfg["smoke"])
     earlier = []
     for s, prompts in enumerate(sessions, 1):
-        first = None
+        first, note = None, None
         for j, prompt in enumerate(prompts):
             snapshot(trial, outdir, f"session{s}-start" if j == 0 else f"session{s}-turn{j + 1}-start")
             stdout, stderr, code = run_turn(turn_argv(trial, prompt, j > 0, cfg), cfg["timeout"],
@@ -255,7 +326,9 @@ def run_sessions(sessions, trial, outdir, cfg, turns):
                 f.write(stdout)
             t = summarize(stdout.splitlines())
             t.update(turn=n, session=s, exit_code=code, stderr_tail=stderr[-500:])
-            turns.append(t)
+            turns.append(t)  # first, so a failed note copy still leaves the turn in the summary
+            if cfg["plugin"]:
+                t["prompt_note"], note = keep_note(t["session_id"], outdir, n, note)
             problem = turn_problem(t, expected, first, plugin=cfg["plugin"], earlier=earlier, trial=trial)
             if problem:
                 return f"turn {n} (session {s}): {problem}"
@@ -263,6 +336,11 @@ def run_sessions(sessions, trial, outdir, cfg, turns):
                 first = t["session_id"]
         earlier.append(first)
     return None
+
+
+def write_summary(outdir, summary):
+    with open(os.path.join(outdir, "summary.json"), "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
 
 
 def main(argv=None):
@@ -359,9 +437,20 @@ def main(argv=None):
                    "limits_per_turn": {"max_turns": limits["max_turns"],
                                        "max_budget_usd": round(limits["max_budget_usd"], 2),
                                        "permission_mode": limits["permission_mode"], "timeout_s": timeout,
-                                       "allowed_tools": allowed}}
-        with open(os.path.join(outdir, "summary.json"), "w", encoding="utf-8") as f:
-            json.dump(summary, f, indent=2)
+                                       "allowed_tools": allowed},
+                   "leak_scan": "not finished"}
+        # invalid until the scan says clean, so a scan cut short (Ctrl-C, a kill) never leaves a valid record
+        write_summary(outdir, dict(summary, valid=False,
+                                   problem="; ".join(x for x in ("the leak scan didn't finish", problem) if x)))
+        # after every run, the invalid and crashed ones too, and over the summary just written
+        leak = leak_scan(scan_paths(outdir, trial))
+        if leak:
+            valid = False
+            problem = "; ".join(x for x in (leak, problem) if x)
+            summary.update(valid=False, leak_scan=leak, problem=problem)
+        else:
+            summary["leak_scan"] = "clean"
+        write_summary(outdir, summary)
     print(json.dumps(summary, indent=2))
     if not valid:
         print(f"run INVALID: {problem}", file=sys.stderr)

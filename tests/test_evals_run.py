@@ -60,8 +60,16 @@ class BuildArgv(unittest.TestCase):
     def test_key_never_in_argv_only_the_helper_path(self):
         argv = run.build_argv("/t", "hi", smoke=False, resume=False, **LIMITS)
         settings = json.loads(flag(argv, "--settings"))
-        self.assertEqual(settings, {"apiKeyHelper": "'" + run.KEY_HELPER + "'"})
+        self.assertEqual(settings, {"apiKeyHelper": "'" + run.KEY_HELPER + "'", "hooks": run.OBSERVER_HOOKS})
         self.assertFalse(any("sk-ant" in a for a in argv))
+
+    def test_hook_events_and_the_instructions_observer(self):
+        argv = run.build_argv("/t", "hi", max_turns=1, max_budget_usd=0.1, permission_mode="dontAsk", smoke=False,
+                              resume=False)
+        self.assertIn("--include-hook-events", argv)
+        hooks = json.loads(flag(argv, "--settings"))["hooks"]
+        self.assertEqual(list(hooks), ["InstructionsLoaded"], "an observer only: nothing that adds context")
+        self.assertEqual(hooks["InstructionsLoaded"][0]["hooks"][0]["command"], "cat >&2")
 
     def test_bad_limits_refused(self):
         for bad in (dict(max_turns=0), dict(max_budget_usd=float("inf")), dict(max_budget_usd=float("nan")),
@@ -228,6 +236,11 @@ with open(os.path.join(state, "calls.jsonl"), "a") as f:
     f.write(json.dumps({"argv": args, "cwd": os.getcwd(),
                         "memory_off": os.environ.get("CLAUDE_CODE_DISABLE_AUTO_MEMORY")}) + "\n")
 plugins = [{"name": "never-say-it-twice"}] if "--plugin-dir" in args else []
+if plugins and prompt != "no note":  # the plugin's prompt note, where its data folder is with --plugin-dir
+    notes = os.path.join(os.environ["CLAUDE_CONFIG_DIR"], "plugins", "data", "never-say-it-twice-inline", "sessions")
+    os.makedirs(notes, exist_ok=True)
+    with open(os.path.join(notes, sid + ".json"), "w") as f:
+        f.write(json.dumps({"prompt_id": "p-" + prompt}) + "\n")
 print(json.dumps({"type": "system", "subtype": "init", "apiKeySource": "apiKeyHelper", "session_id": sid,
                   "cwd": os.environ.get("PWD"),
                   "model": args[args.index("--model") + 1], "plugins": plugins}))
@@ -254,17 +267,34 @@ class EndToEnd(unittest.TestCase):
             with open(p, "w") as f:
                 f.write(body)
             os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
-        self.saved = (os.environ.get("PATH"), run.TRIALS, run.RESULTS)
+        self.saved = (os.environ.get("PATH"), run.TRIALS, run.RESULTS, run.KEY_HELPER,
+                      os.environ.get("CLAUDE_CONFIG_DIR"))
         os.environ["PATH"] = self.bin + os.pathsep + os.environ["PATH"]
         os.environ["FAKE_CLAUDE_STATE"] = self.state
         run.TRIALS = os.path.join(self.tmp, "trials")
         run.RESULTS = os.path.join(self.tmp, "results")
+        self.profile = os.path.join(self.tmp, "profile")
+        os.makedirs(os.path.join(self.profile, "projects"))
+        os.environ["CLAUDE_CONFIG_DIR"] = self.profile
+        run.KEY_HELPER = self.helper("printf '%s\\n' '" + FAKE_KEY + "'")
 
     def tearDown(self):
         os.environ["PATH"] = self.saved[0] or ""
         del os.environ["FAKE_CLAUDE_STATE"]
-        run.TRIALS, run.RESULTS = self.saved[1], self.saved[2]
+        run.TRIALS, run.RESULTS, run.KEY_HELPER = self.saved[1:4]
+        if self.saved[4] is None:
+            del os.environ["CLAUDE_CONFIG_DIR"]
+        else:
+            os.environ["CLAUDE_CONFIG_DIR"] = self.saved[4]
         shutil.rmtree(self.tmp)
+
+    def helper(self, body):
+        """A fake key helper, outside every folder the leak scan reads."""
+        p = os.path.join(self.bin, "keyhelper-%d.sh" % len(os.listdir(self.bin)))
+        with open(p, "w") as f:
+            f.write("#!/bin/sh\n" + body + "\n")
+        os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)
+        return p
 
     def scenario(self, session2_line):
         with open(SCENARIO, encoding="utf-8") as f:
@@ -280,10 +310,11 @@ class EndToEnd(unittest.TestCase):
         return p
 
     def go(self, *argv):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        out, self.err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(self.err):
             code = run.main(list(argv))
-        return code, json.loads(out.getvalue())
+        self.out = out.getvalue()
+        return code, json.loads(self.out)
 
     def calls(self):
         with open(os.path.join(self.state, "calls.jsonl")) as f:
@@ -339,6 +370,140 @@ class EndToEnd(unittest.TestCase):
     def test_scenario_refuses_prompt_flags(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             run.main(["--scenario", self.scenario("x"), "--variant", "x", "--prompt", "hi"])
+
+    def adhoc(self, *prompts, run_id="L"):
+        argv = ["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk", "--no-plugin",
+                "--run-id", run_id]
+        for p in prompts:
+            argv += ["--prompt", p]
+        return self.go(*argv)
+
+    def test_plugin_arm_keeps_each_turns_prompt_note(self):
+        code, summary = self.go("--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
+                                "--run-id", "N", "--prompt", "one", "--prompt", "no note", "--new-session",
+                                "--prompt", "three")
+        self.assertEqual(code, 0, summary["problem"])
+        # turn 2 saved none: the file still holds turn 1's note, which must not pass for turn 2's
+        self.assertEqual([t["prompt_note"] for t in summary["turns"]],
+                         ["notes/turn1.json", "no new note", "notes/turn3.json"])
+        notes = os.path.join(run.RESULTS, "N", "notes")
+        self.assertEqual(sorted(os.listdir(notes)), ["turn1.json", "turn3.json"])
+        got = []
+        for n in (1, 3):
+            with open(os.path.join(notes, f"turn{n}.json")) as f:
+                got.append(json.load(f)["prompt_id"])
+        self.assertEqual(got, ["p-one", "p-three"])
+
+    def test_control_arm_keeps_no_note(self):
+        _, summary = self.adhoc("hello")
+        self.assertNotIn("prompt_note", summary["turns"][0])
+        self.assertFalse(os.path.exists(os.path.join(run.RESULTS, "L", "notes")))
+
+    def test_clean_run_says_so(self):
+        code, summary = self.adhoc("hello")
+        self.assertEqual((code, summary["valid"], summary["leak_scan"]), (0, True, "clean"))
+
+    def test_key_in_trial_fails_the_run_naming_each_file(self):
+        code, summary = self.adhoc("append leak.txt " + FAKE_KEY)
+        self.assertEqual((code, summary["valid"]), (1, False))
+        self.assertTrue(summary["leak_scan"].startswith("eval key found in: "), summary["leak_scan"])
+        named = sorted(os.path.relpath(p, self.tmp) for p in summary["leak_scan"][19:].split(", "))
+        self.assertEqual(named, [os.path.join("results", "L", "snapshots", "end", "leak.txt"),
+                                 os.path.join("trials", "L", "leak.txt")])
+        self.assertEqual(summary["problem"], summary["leak_scan"])
+        self.assertIn("run INVALID: eval key found in: ", self.err.getvalue())
+        with open(os.path.join(run.RESULTS, "L", "summary.json")) as f:
+            on_disk = f.read()
+        self.assertEqual(json.loads(on_disk)["leak_scan"], summary["leak_scan"], "the summary on disk says so too")
+        for where in (on_disk, self.out, self.err.getvalue()):
+            self.assertNotIn(FAKE_KEY, where, "names only, never the key")
+
+    def test_leak_in_an_already_invalid_run_names_both(self):
+        saved = run.turn_problem
+        run.turn_problem = lambda *a, **k: "made bad"
+        try:
+            code, summary = self.adhoc("append leak.txt " + FAKE_KEY)
+        finally:
+            run.turn_problem = saved
+        self.assertEqual(code, 1)
+        self.assertTrue(summary["problem"].startswith("eval key found in: "), summary["problem"])
+        self.assertTrue(summary["problem"].endswith("; turn 1 (session 1): made bad"), summary["problem"])
+        self.assertIn("run INVALID: " + summary["problem"], self.err.getvalue())
+
+    def test_a_crashed_run_is_still_scanned(self):
+        def crash(sessions, trial, outdir, cfg, turns):
+            with open(os.path.join(trial, "leak.txt"), "w") as f:
+                f.write(FAKE_KEY + "\n")
+            raise RuntimeError("boom")
+        saved = run.run_sessions
+        run.run_sessions = crash
+        try:
+            with self.assertRaises(RuntimeError), contextlib.redirect_stdout(io.StringIO()):
+                run.main(["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
+                          "--no-plugin", "--run-id", "C", "--prompt", "hi"])
+        finally:
+            run.run_sessions = saved
+        with open(os.path.join(run.RESULTS, "C", "summary.json")) as f:
+            summary = json.load(f)
+        self.assertFalse(summary["valid"])
+        self.assertTrue(summary["leak_scan"].startswith("eval key found in: "), summary["leak_scan"])
+        self.assertIn("runner stopped: RuntimeError: boom", summary["problem"])
+
+    def test_scan_cut_short_leaves_no_valid_record(self):
+        saved = run.leak_scan
+        run.leak_scan = lambda paths: (_ for _ in ()).throw(KeyboardInterrupt())
+        try:
+            with self.assertRaises(KeyboardInterrupt), contextlib.redirect_stdout(io.StringIO()):
+                run.main(["--max-turns", "1", "--max-budget-usd", "0.01", "--permission-mode", "dontAsk",
+                          "--no-plugin", "--run-id", "K", "--prompt", "hi"])
+        finally:
+            run.leak_scan = saved
+        with open(os.path.join(run.RESULTS, "K", "summary.json")) as f:
+            summary = json.load(f)
+        self.assertEqual((summary["valid"], summary["leak_scan"], summary["problem"]),
+                         (False, "not finished", "the leak scan didn't finish"))
+
+    def test_key_in_transcripts_or_plugin_data_is_found(self):
+        for sub in ("projects", os.path.join("plugins", "data")):
+            p = os.path.join(self.profile, sub, "t", "x.jsonl")
+            os.makedirs(os.path.dirname(p))
+            with open(p, "w") as f:
+                f.write("..." + FAKE_KEY + "...\n")
+            self.assertEqual(run.leak_scan(run.scan_paths(self.tmp + "/none1", self.tmp + "/none2")[2:]),
+                             "eval key found in: " + p)
+            os.remove(p)
+
+    def test_scan_that_cannot_run_is_a_problem_not_clean(self):
+        os.makedirs(os.path.join(self.tmp, "d"))
+        d = os.path.join(self.tmp, "d")
+        for body, why in (("exit 1", "the key helper failed"), ("printf ''", "the key helper printed no key")):
+            run.KEY_HELPER = self.helper(body)
+            self.assertEqual(run.leak_scan([d]), f"leak scan failed (exit 3): {why}")
+        run.KEY_HELPER = self.helper("printf '%s\\n' '" + FAKE_KEY + "'")
+        self.assertTrue(run.leak_scan([d, os.path.join(self.tmp, "missing")]).startswith("leak scan failed (exit 2)"))
+        self.assertIsNone(run.leak_scan([d]))
+        leaked = os.path.join(d, "leak.txt")
+        with open(leaked, "w") as f:
+            f.write(FAKE_KEY + "\n")
+        both = run.leak_scan([d, os.path.join(self.tmp, "missing")])
+        self.assertTrue(both.startswith(f"eval key found in: {leaked}; leak scan failed (exit 2)"), both)
+
+    def test_failed_scan_fails_an_otherwise_valid_run(self):
+        run.KEY_HELPER = self.helper("exit 1")
+        code, summary = self.adhoc("hello")
+        self.assertEqual((code, summary["valid"]), (1, False))
+        self.assertEqual(summary["leak_scan"], "leak scan failed (exit 3): the key helper failed")
+
+    def test_needs_an_absolute_profile(self):
+        for value in (None, "relative/profile"):
+            if value is None:
+                del os.environ["CLAUDE_CONFIG_DIR"]
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+            with self.assertRaises(SystemExit) as cm:
+                self.adhoc("hello", run_id="P" + str(value is None))
+            self.assertIn("CLAUDE_CONFIG_DIR", str(cm.exception.code))
+        self.assertFalse(os.path.exists(run.TRIALS), "refused before any trial or run")
 
 
 # built at runtime so the repo's secret scan (./check) never sees a key-shaped literal

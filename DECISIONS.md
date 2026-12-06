@@ -451,6 +451,11 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - **Snapshots** of the trial before every turn and at the end go into the results folder, never the trial, where the child could read them. The trial gets `git init` with no commit, so session 2's git status doesn't point at what session 1 changed.
 - **Limits** (scenario file): `dontAsk` with `Read,Edit,Write,Glob,Grep` allowed, at most 30 turns per prompt, a per-turn budget cap, and a 900 s timeout per turn. Generous, so the harness doesn't cause an invalid run.
 - **Control arm:** `claude` started directly with `./try-plugin`'s environment and flags, minus `--plugin-dir`, with `PWD` set to the trial as `./try-plugin`'s `cd` leaves it. A unit test parses `./try-plugin` so the two can't drift apart.
+- **Seeing the plugin work, and the leak scan** (unit 5):
+  - `--include-hook-events` in both arms;
+  - an `InstructionsLoaded` observer (`cat >&2`) passed with `--settings`, because no transcript entry shows a rule loading. It uses stderr, not stdout, so nothing reaches Claude's context; the arms stay alike;
+  - the prompt note copied to `notes/turnN.json`, because the hook events don't carry the hook's input, so `prompt_id` is only visible in the saved note;
+  - the runner's own leak scan after every run. The helper's output is piped into `grep` inside one `sh`, so the "runner never reads the key" rule stands. A scan that can't run fails the run rather than reading as clean. The manual scan stays as a backstop.
 - **Known bias, kept:** Glob lists recently changed files first, so in session 2 the file session 1 edited (with its one `dispatch` call) can come up first. That only makes the control arm *easier* to pass, so a control fail still means the right helper can't be guessed.
 
 **Slice 1's build** (units 3–5). *Mine:*
