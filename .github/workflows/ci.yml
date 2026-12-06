@@ -27,5 +27,11 @@ jobs:
           curl -fsSL https://claude.ai/install.sh | bash -s 2.1.337
           "$HOME/.local/bin/claude" --version
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Install ruff (must match required-version in ruff.toml, which fails the run otherwise)
+        run: |
+          set -o pipefail  # same reason as above
+          curl -LsSf https://astral.sh/ruff/0.17.6/install.sh | env RUFF_INSTALL_DIR="$HOME/.local/bin" RUFF_NO_MODIFY_PATH=1 sh
+          "$HOME/.local/bin/ruff" version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./setup
       - run: ./test

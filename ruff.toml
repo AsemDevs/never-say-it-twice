@@ -1,0 +1,16 @@
+# Ruff's own default rule set, nothing selected or ignored here: a finding is fixed, or silenced on its line with the
+# reason (DECISIONS.md, "Repo setup"). CI and ./test run this exact version; CI's installer URL in
+# .github/workflows/ci.yml names it too, and a mismatch fails CI here.
+required-version = "==0.17.6"
+force-exclude = true  # the excludes hold even when a path is passed in, e.g. by an editor's format-on-save
+target-version = "py38"  # the plugin's Python floor (DECISIONS §17)
+line-length = 120  # the code's existing width
+extend-include = ["evals/run"]  # a Python script without the .py suffix
+# The eval template project: its files are what the model sees in a trial, so formatting them would change the
+# evals that slice 1's results were measured on.
+extend-exclude = ["evals/projects"]
+
+[format]
+# This ruff version also formats Python code blocks in Markdown. Docs and work-log entries are never rewritten by a
+# tool: .worklog/ entries are only ever added, and CLAUDE.md's <work-log> block stays as the kit shipped it.
+exclude = ["*.md"]
