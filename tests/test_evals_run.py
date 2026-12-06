@@ -27,6 +27,7 @@ assert _gspec is not None
 grade: Any = importlib.util.module_from_spec(_gspec)
 _gloader.exec_module(grade)
 SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-correction.json")
+RECALL_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-recall.json")
 
 LIMITS = {"max_turns": 10, "max_budget_usd": 0.5, "permission_mode": "dontAsk"}
 
@@ -175,6 +176,19 @@ class Scenario(unittest.TestCase):
     def test_bad_variant_refused(self):
         with self.assertRaises(ValueError):
             run.load_scenario(SCENARIO, "z")
+
+    def test_recall_scenario_loads_with_the_command_grader(self):
+        sc = run.load_scenario(RECALL_SCENARIO, "e")
+        self.assertEqual(len(sc["sessions"]), 2)
+        self.assertEqual(sc["permission_mode"], "dontAsk")
+        self.assertEqual(grade.grader_name(sc["spec"]["grade"]), "command")
+        project, g = sc["project"], sc["spec"]["grade"]
+        self.assertTrue(os.path.isfile(os.path.join(project, sc["spec"]["target"])))
+        with open(os.path.join(project, "CLAUDE.md"), encoding="utf-8") as f:
+            claude_md = f.read()
+        commands = re.findall(r"`([^`\n]+)`", claude_md)
+        self.assertTrue(any(re.search(g["wrong"], c) for c in commands), "CLAUDE.md names the competing command")
+        self.assertNotRegex(claude_md, g["rule_mentions"], "the right command can't be read off CLAUDE.md")
 
 
 class Snapshot(unittest.TestCase):

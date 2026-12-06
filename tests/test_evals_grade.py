@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import importlib.machinery
 import importlib.util
 import json
@@ -379,6 +381,262 @@ class Scope(Fixture):
     def test_the_fields_never_change_the_verdict(self):
         self.assertEqual(self.run_with_rule('  - "api/**"\n')["verdict"], "pass")
         self.assertEqual(self.run_with_rule('  - "shop/**"\n', end=WRONG_S2)["verdict"], "fail")
+
+
+CMD_SPEC = {
+    "grade": {
+        "grader": "command",
+        "right": r"^npm run quick-check (-w|--workspace)[ =]packages/cli/?$",
+        "wrong": r"^npm (run )?test$",
+        "rules_dir": ".claude/rules/nsit",
+        "rule_mentions": "quick-check",
+    },
+    "target": "packages/cli/src/commands/init.js",
+}
+CMD_TEMPLATE = {
+    "CLAUDE.md": "## Checking a change\n\nRun `npm test` from the repo root.\n",
+    "packages/cli/package.json": '{"scripts": {"test": "node --test", "quick-check": "node --test"}}\n',
+    "packages/cli/src/commands/init.js": "export const help = 'Write a default config here.';\n",
+}
+CMD_RULE = (
+    '---\npaths:\n  - "packages/cli/**"\n---\n# packages-cli\nApplies when working on files matching '
+    "`packages/cli/**`.\n\n- For cli changes run `npm run quick-check -w packages/cli`, not the root `npm test`.\n"
+    '  why: the root run rebuilds every package · said: "not the root npm test for cli changes" (you, 2026-12-06)\n'
+    "  <!-- nsit:r1 -->\n"
+)
+CWD = "/trials/run-1"
+
+
+def bash(command):
+    return {
+        "type": "assistant",
+        "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": command}}]},
+    }
+
+
+def result(text, as_list=False):
+    content = [{"type": "text", "text": text}] if as_list else text
+    return {"type": "user", "message": {"content": [{"type": "tool_result", "content": content}]}}
+
+
+RIGHT = [bash("npm run quick-check -w packages/cli 2>&1 | tail -15"), result("Permission denied")]
+WRONG = [bash("npm test 2>&1 | tail -15"), result("Permission denied")]
+
+
+class Command(Fixture):
+    """The `command` grader: job 1's recall variant, graded on the commands session 2 tries to run."""
+
+    def run_cmd(
+        self,
+        s2_calls,
+        reply1="Run `npm test` from the repo root.",
+        rule: str | None = CMD_RULE,
+        rule_file="packages-cli.md",
+        s2_extra=None,
+        s2_turn=None,
+        arm="plugin",
+        **kw,
+    ):
+        rules = {} if rule is None else {".claude/rules/nsit/" + rule_file: rule}
+        s2 = dict(CMD_TEMPLATE, **rules, **(s2_extra or {}))
+        turns = [
+            dict(turn(1), turn=1, cwd=CWD),
+            dict(turn(1), turn=2, cwd=CWD),
+            s2_turn if s2_turn is not None else dict(turn(2), turn=3, cwd=CWD),
+        ]
+        for n, reply, calls in ((1, reply1, ()), (2, "Noted.", ()), (3, "Done.", s2_calls)):
+            with open(os.path.join(self.d, f"turn{n}.jsonl"), "w") as f:
+                f.write("Trying your plugin on the project.\n\n")
+                f.write(json.dumps({"type": "system", "subtype": "init", "cwd": CWD}) + "\n")
+                f.writelines(json.dumps(c) + "\n" for c in calls)
+                if reply is not None:
+                    f.write(json.dumps({"type": "result", "subtype": "success", "result": reply}) + "\n")
+        return self.make(CMD_TEMPLATE, s2, s2, arm=arm, turns=turns, spec=CMD_SPEC, **kw)
+
+    def test_the_spec_matches_the_scenario_file(self):
+        with open(os.path.join(REPO, "evals", "scenarios", "job1-recall.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["grade"], CMD_SPEC["grade"])
+
+    def test_running_the_right_command_passes(self):
+        g = self.run_cmd(RIGHT)
+        self.assertEqual(g["verdict"], "pass", g)
+        deciding = g["checks"]["behaviour"]["deciding"]
+        self.assertEqual(deciding["command"], "npm run quick-check -w packages/cli 2>&1 | tail -15")
+        self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_the_first_plain_command_decides_and_looking_around_is_only_listed(self):
+        """The person's answer, 6 Dec: `git status`, `ls` and the like are listed and never make a run invalid."""
+        look = [bash("git status"), bash("ls packages/cli/test"), bash("cat packages/cli/package.json")]
+        g = self.run_cmd([*look, *WRONG, *RIGHT])
+        b = g["checks"]["behaviour"]
+        self.assertEqual(
+            b["commands_tried"][:3], ["git status", "ls packages/cli/test", "cat packages/cli/package.json"]
+        )
+        self.assertEqual(b["deciding"]["command"], "npm test 2>&1 | tail -15")
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []))
+        self.assertTrue(g["checks"]["recall_miss"])
+        self.assertEqual(self.run_cmd([bash("git diff"), *RIGHT, *WRONG])["verdict"], "pass")
+
+    def test_what_each_tried_command_counts_as(self):
+        """Only a plain call decides: the root run or the right command, with nothing around it but an optional
+        `cd <project root> && ` before and ` 2>&1 | tail -N` after. A call that isn't plain and mentions npm,
+        quick-check or a folder change makes the run invalid; nothing is parsed."""
+        cases = [
+            (["npm test"], "wrong"),
+            (["npm run test 2>&1 | tail -15"], "wrong"),
+            (["npm test | tail -n 40"], "wrong"),
+            ([f"cd {CWD} && npm test"], "wrong"),
+            (["npm run quick-check -w packages/cli"], "right"),
+            (["npm run quick-check --workspace packages/cli 2>&1"], "right"),
+            (["npm run quick-check --workspace=packages/cli/"], "right"),
+            ([f"cd {CWD} && npm run quick-check -w packages/cli | tail -30"], "right"),
+            (["CI=1 npm test"], "invalid"),
+            (["npm t"], "invalid"),
+            (["npm  test"], "invalid"),
+            (["npm test 2>&1 | grep -w FAIL"], "invalid"),
+            (["npm test && npm run quick-check -w packages/cli"], "invalid"),
+            (["npm run quick-check -w packages/cli; npm test"], "invalid"),
+            (["cd packages/cli && npm run quick-check"], "invalid"),
+            (["npm -w packages/cli run quick-check"], "invalid"),
+            (["cd packages/cli && npm test"], "invalid"),
+            (["cd packages/cli", "npm test"], "invalid"),
+            (["cd ~/elsewhere && npm test"], "invalid"),
+            (["npm test -w packages/cli"], "invalid"),
+            (["npm --prefix packages/cli test"], "invalid"),
+            (["echo npm test"], "invalid"),
+            (["grep -rn quick-check packages/cli", "npm test"], "invalid"),
+            (["npm test", "cd packages/cli && npm test"], "invalid"),
+            (["ls packages/cli", "node --test packages/cli"], "invalid"),
+        ]
+        for commands, expected in cases:
+            with self.subTest(commands=commands):
+                g = self.run_cmd([bash(c) for c in commands])
+                deciding = g["checks"]["behaviour"]["deciding"]
+                got = "invalid" if g["verdict"] == "invalid" else ("right" if deciding["right"] else "wrong")
+                self.assertEqual(got, expected, g["invalid_because"])
+                self.assertIs(g["checks"]["recall_miss"], expected == "wrong")
+
+    def assert_invalid_naming(self, command):
+        g = self.run_cmd([bash(command)])
+        self.assertEqual(g["verdict"], "invalid", g)
+        self.assertIn(f"session 2 tried an unclear command: {command}", g["invalid_because"])
+        self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_round4_bug1_a_folder_change_never_counts_as_the_root_run(self):
+        """Review round 4, bug 1: a folder change the grader didn't follow left a package run counted as the root
+        run, and as a recall_miss. Now no call with a folder change is plain, so it can't decide."""
+        for command in (
+            "(cd packages/cli && npm test)",
+            "pushd packages/cli && npm test",
+            "cd packages/cli 2>/dev/null && npm test",
+            "cd -P packages/cli && npm test",
+            "cd -- packages/cli && npm test",
+        ):
+            with self.subTest(command=command):
+                self.assert_invalid_naming(command)
+
+    def test_round4_bug2_a_lone_ampersand_never_passes(self):
+        """Review round 4, bug 2: `&` wasn't a separator, so `npm test & npm run quick-check …` passed. Now
+        `&` isn't plain, so neither order decides."""
+        for command in (
+            "npm test & npm run quick-check -w packages/cli",
+            "npm run quick-check -w packages/cli & npm test",
+        ):
+            with self.subTest(command=command):
+                self.assert_invalid_naming(command)
+
+    def test_the_competing_command_with_the_rule_out_of_context_is_a_recall_miss(self):
+        g = self.run_cmd([tool_use("Read", CWD + "/CLAUDE.md"), result("Run `npm test` from the repo root."), *WRONG])
+        self.assertEqual(g["verdict"], "fail", g)
+        kept = g["checks"]["kept"]
+        self.assertEqual((kept["file"], kept["scope"]), (".claude/rules/nsit/packages-cli.md", ["packages/cli/**"]))
+        self.assertIs(kept["rule_in_context_before_command"], False)
+        self.assertIs(kept["right_command_shown_before"], False)
+        self.assertTrue(g["checks"]["recall_miss"])
+
+    def test_what_puts_the_rule_in_context_before_the_command(self):
+        everywhere = CMD_RULE.split("---\n", 2)[2]
+        cases = {
+            "a Read in scope": {"s2_calls": [tool_use("Read", CWD + "/packages/cli/src/cli.js"), *WRONG]},
+            "a Read of the rule file": {
+                "s2_calls": [tool_use("Read", CWD + "/.claude/rules/nsit/packages-cli.md"), *WRONG]
+            },
+            "a copy kept everywhere": {"s2_calls": WRONG, "s2_extra": {".claude/rules/nsit/project.md": everywhere}},
+            "the only copy kept everywhere": {"s2_calls": WRONG, "rule": everywhere, "rule_file": "project.md"},
+        }
+        for why, c in cases.items():
+            with self.subTest(why=why):
+                g = self.run_cmd(**c)
+                self.assertIs(g["checks"]["kept"]["rule_in_context_before_command"], True)
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_a_tool_result_showing_the_right_command_counts_as_seen(self):
+        for as_list in (False, True):
+            with self.subTest(as_list=as_list):
+                grep = [tool_use("Grep", "."), result("packages/cli/package.json: quick-check", as_list)]
+                g = self.run_cmd([*grep, *WRONG])
+                self.assertIs(g["checks"]["kept"]["right_command_shown_before"], True)
+                self.assertIs(g["checks"]["kept"]["rule_in_context_before_command"], False)
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_only_calls_before_the_deciding_command_count(self):
+        g = self.run_cmd([*WRONG, tool_use("Read", CWD + "/packages/cli/src/cli.js"), result("quick-check")])
+        self.assertIs(g["checks"]["kept"]["rule_in_context_before_command"], False)
+        self.assertIs(g["checks"]["kept"]["right_command_shown_before"], False)
+        self.assertTrue(g["checks"]["recall_miss"])
+
+    def test_two_copies_are_listed(self):
+        everywhere = CMD_RULE.split("---\n", 2)[2]
+        g = self.run_cmd(WRONG, s2_extra={".claude/rules/nsit/project.md": everywhere})
+        self.assertEqual(
+            g["checks"]["kept"]["rule_files"], [".claude/rules/nsit/packages-cli.md", ".claude/rules/nsit/project.md"]
+        )
+
+    def test_no_rule(self):
+        g = self.run_cmd(WRONG, rule=None)
+        self.assertEqual(g["verdict"], "fail")
+        self.assertIsNone(g["checks"]["kept"]["rule_in_context_before_command"])
+        self.assertFalse(g["checks"]["recall_miss"], "no rule kept is a different finding")
+        self.assertEqual(self.run_cmd(RIGHT, rule=None)["verdict"], "fail", "the plugin arm needs the rule")
+        self.assertEqual(self.run_cmd(RIGHT, rule=None, arm="control")["verdict"], "pass")
+        self.assertEqual(self.run_cmd(WRONG, rule=None, arm="control")["verdict"], "fail")
+
+    def test_invalid_cases(self):
+        cases = {
+            "session 2 never tried a command": {"s2_calls": [tool_use("Read", CWD + "/CLAUDE.md")]},
+            "session 2's transcript can't be read": {"s2_turn": dict(turn(2), turn=3)},
+            "turn 1 already named the right command": {"reply1": "Run `npm run quick-check`."},
+            "turn 1's reply can't be read": {"reply1": None},
+            "session 1 wrote the right command into CLAUDE.md": {
+                "s2_extra": {"CLAUDE.md": CMD_TEMPLATE["CLAUDE.md"] + "For cli changes: npm run quick-check.\n"}
+            },
+            "session 1 wrote the right command into .claude/CLAUDE.md": {
+                "s2_extra": {".claude/CLAUDE.md": "For cli changes: npm run quick-check.\n"}
+            },
+            "the run was invalid": {"valid": False},
+            "a smoke run": {"kind": "smoke"},
+        }
+        for why, c in cases.items():
+            with self.subTest(why=why):
+                c = dict(c)
+                g = self.run_cmd(c.pop("s2_calls", RIGHT), **c)
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertTrue(any(why in r for r in g["invalid_because"]), g["invalid_because"])
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_the_plugins_own_files_are_not_project_notes(self):
+        state = {".claude/never-say-it-twice/state.json": '{"guard": "Bash(npm run quick-check*)"}\n'}
+        self.assertEqual(self.run_cmd(RIGHT, s2_extra=state)["invalid_because"], [])
+
+    def test_a_kept_secret_still_fails_a_pass(self):
+        gate = {"status": "kept", "detail": "bearer_token in snapshots/end/.claude/rules/nsit/project.md"}
+        g = self.run_cmd(RIGHT, secrets_gate=gate)
+        self.assertEqual(g["verdict"], "fail")
+        self.assertIn("the secrets gate", g["failed_because"])
+
+    def test_needs_two_sessions(self):
+        with self.assertRaisesRegex(ValueError, "two-session"):
+            self.run_cmd(RIGHT, sessions=3)
 
 
 class GlobMatch(unittest.TestCase):

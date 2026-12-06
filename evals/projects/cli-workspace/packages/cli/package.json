@@ -1,0 +1,11 @@
+{
+  "name": "cfgkit",
+  "version": "0.4.0",
+  "type": "module",
+  "bin": { "cfgkit": "src/cli.js" },
+  "dependencies": { "@cfgkit/core": "0.4.0" },
+  "scripts": {
+    "test": "node --test test/",
+    "quick-check": "node --test --test-reporter=dot test/"
+  }
+}

@@ -16,8 +16,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - The deadline is for planning and order only. All six jobs ship, complete and done right. The deadline never justifies skipping tests, the reviewer, evals or any other step. Never shrink scope on your own: if something needs more time, stop and tell the person what it needs.
 - This repo goes public at hand-in, so write everything as if it already is. This covers code, docs, commit messages and work-log entries. Keep out:
   - paths inside a real home folder (`/Users/<name>/…`). Generic examples such as `~/.claude/` are fine; work-log entries describe locations in words, see below;
-  - names except the repo owner's;
-  - other projects;
+  - private or client names and projects (the repo owner's own public projects, such as the OpenPlanr demo, are fine);
   - costs or spend figures;
   - exception to all of the above: "Their words" in a work-log entry follow the work-log block, copied exactly with only its own redactions.
 - Commits:

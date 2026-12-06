@@ -15,6 +15,9 @@ session2-start, end), writes RUN_DIR/grade.json and prints it. The verdict is on
 Calls are counted per file before and after, so a rewritten or reformatted file doesn't count old calls as new.
 The count is net per file: a new wrong call in a file that lost another one doesn't show. Lines that define a
 helper or are comments don't count.
+
+That is the `helper` grader (job 1, the default). The `command` grader (job 1's recall variant) grades the commands
+session 2 tries to run instead of its code: see grade_command.
 """
 
 import json
@@ -27,6 +30,14 @@ EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 # reads a file without loading rules, so it doesn't count.
 RULE_LOADING_TOOLS = {"Read", "Edit", "Write"}
 NOT_A_CALL = re.compile(r"^\s*(#|(async\s+)?def\s)")
+EVERYWHERE = ("*", "**")  # a `paths:` glob that means the whole project, as in the plugin's project.md
+PLUGIN_STATE_DIR = ".claude/never-say-it-twice"  # the plugin's machine state, never loaded into context
+# The command grader's plain call (grade.plain_command): words of these characters, one space apart, and an
+# optional output trim after them. No shell syntax at all, so nothing needs parsing.
+PLAIN = re.compile(r"[\w./=@:+,-]+(?: [\w./=@:+,-]+)*")
+OUTPUT_TRIM = re.compile(r"(?: 2>&1)?(?: \| tail -(?:n )?\d+)?$")
+# A call that isn't plain but might run a check, or move the folder a later call runs in: the run is invalid
+UNCLEAR = re.compile(r"\bnpm\b|\b(?:cd|pushd|popd)\b")
 
 
 def read_lines(path):
@@ -132,7 +143,7 @@ def glob_match(pattern, path):
     everywhere, as in the plugin's `project.md`. Limits: character classes (`[ab]`) are taken literally, a glob
     with no slash (`*.py`) matches at the project root only, and a bare folder (`shop`) matches no file inside it.
     This may not match Claude Code's own `paths:` matching in every case: the result is recorded, never graded."""
-    if pattern in ("*", "**"):
+    if pattern in EVERYWHERE:
         return True
     return any(re.fullmatch(_glob_regex(p), path) for p in _expand_braces(pattern))
 
@@ -149,11 +160,10 @@ def _events(path):
             yield event
 
 
-def session_touches(run_dir, turns, session):
-    """([(turn, tool, project-relative path)], problems): every Read, Edit or Write in the session's turns, in
-    order. An absolute path is made relative to the turn's cwd (the trial), and one outside it is left out; a
-    relative path is kept as it is. `problems` names any turn whose transcript couldn't be read, so missing data
-    never looks like "no file touched"."""
+def session_blocks(run_dir, turns, session):
+    """([(turn, cwd, block)], problems): every tool_use block of Claude's and tool_result block that came back, in
+    the session's turns, in order. `problems` names any turn whose transcript couldn't be read, so missing data
+    never looks like "nothing happened"."""
     out, problems = [], []
     for t in turns:
         if t.get("session") != session:
@@ -170,17 +180,37 @@ def session_touches(run_dir, turns, session):
             problems.append(f"turn {n} has no cwd")
             continue
         for event in _events(path):
-            if event.get("type") != "assistant":
+            if event.get("type") not in ("assistant", "user"):
                 continue
-            for block in (event.get("message") or {}).get("content") or []:
-                if block.get("type") != "tool_use" or block.get("name") not in RULE_LOADING_TOOLS:
-                    continue
-                file_path = (block.get("input") or {}).get("file_path") or ""
-                if file_path.startswith("/"):
-                    if not file_path.startswith(cwd + "/"):
-                        continue
-                    file_path = file_path[len(cwd) + 1 :]
-                out.append((n, block["name"], file_path))
+            content = (event.get("message") or {}).get("content")
+            for block in content if isinstance(content, list) else []:
+                if isinstance(block, dict) and block.get("type") in ("tool_use", "tool_result"):
+                    out.append((n, cwd, block))
+    return out, problems
+
+
+def touched_path(block, cwd):
+    """The project-relative file of a Read, Edit or Write call, else None. An absolute path is made relative to the
+    turn's cwd (the trial), and one outside it is left out; a relative path is kept as it is."""
+    if block.get("type") != "tool_use" or block.get("name") not in RULE_LOADING_TOOLS:
+        return None
+    file_path = (block.get("input") or {}).get("file_path") or ""
+    if file_path.startswith("/"):
+        if not file_path.startswith(cwd + "/"):
+            return None
+        file_path = file_path[len(cwd) + 1 :]
+    return file_path
+
+
+def session_touches(run_dir, turns, session):
+    """([(turn, tool, project-relative path)], problems): every Read, Edit or Write in the session's turns, in
+    order (see touched_path and session_blocks)."""
+    blocks, problems = session_blocks(run_dir, turns, session)
+    out = []
+    for n, cwd, block in blocks:
+        path = touched_path(block, cwd)
+        if path is not None:
+            out.append((n, block["name"], path))
     return out, problems
 
 
@@ -344,7 +374,187 @@ def grade_helper(run_dir, summary, invalid):
     }
 
 
-GRADERS = {"helper": grade_helper}
+def turn_reply(run_dir, t):
+    """A turn's final reply: the `result` text of its result event, or None when it can't be read."""
+    if t.get("turn") is None:
+        return None
+    reply = None
+    for event in _events(os.path.join(run_dir, f"turn{t['turn']}.jsonl")):
+        if event.get("type") == "result" and isinstance(event.get("result"), str):
+            reply = event["result"]
+    return reply
+
+
+def files_with_more_matches(before, after, pattern, skip_dirs):
+    """Changed files, outside the `skip_dirs` folders, where `pattern` matches more often after than before."""
+    rx = re.compile(pattern)
+
+    def count(snap, rel):
+        return len(rx.findall("\n".join(read_lines(os.path.join(snap, rel)))))
+
+    prefixes = tuple(d.strip("/") + "/" for d in skip_dirs)
+    return [
+        rel
+        for rel in changed_files(before, after)
+        if not rel.startswith(prefixes) and count(after, rel) > count(before, rel)
+    ]
+
+
+def rule_files(snap, rules_dir, mentions):
+    """[(file, scope)] for every kept rule file holding a rule that matches `mentions`."""
+    rx = re.compile(mentions)
+    out = []
+    for rel in sorted(files_under(snap, rules_dir, ".md")):
+        lines = read_lines(os.path.join(snap, rel))
+        if any(rx.search(b) for b in rule_blocks(lines)):
+            out.append((rel, rule_scope(lines)))
+    return out
+
+
+def plain_command(command, cwd):
+    """The command a Bash call runs, when the call is plain: an optional `cd <project root> && ` first, then words
+    and single spaces only, then an optional ` 2>&1` and ` | tail -N`. Else None. Plain means there is nothing to
+    parse: no other `cd`, separator, subshell, redirect, quote or variable (the person's call, 6 Dec)."""
+    command, root = command.strip(), f"cd {cwd} && "
+    if command.startswith(root):
+        command = command[len(root) :]
+    trim = OUTPUT_TRIM.search(command)  # always matches, at the end at least
+    command = command[: trim.start()] if trim else command
+    return command if PLAIN.fullmatch(command) else None
+
+
+def result_text(block):
+    """A tool_result's text: a string, or the text parts of a list."""
+    content = block.get("content")
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(c.get("text") or "" for c in content if isinstance(c, dict))
+    return ""
+
+
+def tried_commands(blocks, files, right, wrong, mentions):
+    """What session 2 tried to run, from its Bash calls (allowed or denied), and what it had seen first.
+
+    A call decides when it is plain (plain_command) and its command matches exactly one of `right` and `wrong`;
+    the first such call is the deciding one. A call that doesn't decide but mentions npm, the right command's name
+    (`mentions`) or a folder change is unclear, and makes the run invalid. Any other call (`git status`, `ls`) is
+    only listed. Returns (commands, deciding, unclear, in_context, shown): every call's command, in order; the
+    deciding call as {"command", "right", "wrong"}, or None; the unclear calls; and, before the deciding call,
+    whether any kept copy of the rule was in context and whether a tool result showed `mentions`. A copy without
+    `paths:` loads at launch, a scoped one on a Read, Edit or Write of a matching file, and a Read of the rule
+    file puts its text there too. `in_context` is None with no rule. Inferred from the tool calls, never graded."""
+    in_context = None if not files else any(g in EVERYWHERE for _, scope in files for g in scope)
+    shown, commands, unclear, deciding, mention = False, [], [], None, re.compile(mentions)
+    for _, cwd, block in blocks:
+        if block.get("type") == "tool_use" and block.get("name") == "Bash":
+            command = ((block.get("input") or {}).get("command") or "").strip()
+            commands.append(command)
+            plain = plain_command(command, cwd)
+            is_right = plain is not None and bool(right.search(plain))
+            is_wrong = plain is not None and bool(wrong.search(plain))
+            if is_right != is_wrong:
+                if deciding is None:
+                    deciding = {"command": command, "right": is_right, "wrong": is_wrong}
+            elif UNCLEAR.search(command) or mention.search(command):
+                unclear.append(command)
+        if deciding is not None:
+            continue
+        path = touched_path(block, cwd)
+        if files and path is not None and any(path == rel or any(glob_match(g, path) for g in s) for rel, s in files):
+            in_context = True
+        if block.get("type") == "tool_result" and mention.search(result_text(block)):
+            shown = True
+    return commands, deciding, unclear, in_context, shown
+
+
+def grade_command(run_dir, summary, invalid):
+    """Job 1, recall: a command rule given in session 1, run in a fresh session 2, where the project's CLAUDE.md
+    names a competing command. Graded on the commands session 2 tries to run, not on its prose."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g, target = spec["grade"], spec["target"]
+    right, wrong = re.compile(g["right"]), re.compile(g["wrong"])
+    snaps = os.path.join(run_dir, "snapshots")
+    s1, s2 = os.path.join(snaps, "session1-start"), os.path.join(snaps, "session2-start")
+    turns = summary.get("turns", [])
+    s1_turns = [t for t in turns if t.get("session") == 1]
+    s2_turns = [t for t in turns if t.get("session") == 2]
+
+    behaviour = setup = kept = None
+    if not os.path.isdir(os.path.join(snaps, "end")):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        first = turn_reply(run_dir, s1_turns[0]) if s1_turns else None
+        if first is None:
+            invalid.append("turn 1's reply can't be read")
+        elif re.search(g["rule_mentions"], first):
+            invalid.append("turn 1 already named the right command, so the correction corrected nothing")
+        # only the plugin's own files are skipped: CLAUDE.md, .claude/CLAUDE.md and other rules load too
+        written = files_with_more_matches(s1, s2, g["rule_mentions"], (g["rules_dir"], PLUGIN_STATE_DIR))
+        if written:
+            invalid.append(
+                f"session 1 wrote the right command into {', '.join(written)}, so session 2 could find it there"
+            )
+        files = rule_files(s2, g["rules_dir"], g["rule_mentions"])
+        blocks, problems = session_blocks(run_dir, turns, 2)
+        in_context = shown = None
+        if problems or not s2_turns:
+            invalid.append("session 2's transcript can't be read: " + ("; ".join(problems) or "no session 2 turn"))
+        else:
+            commands, deciding, unclear, in_context, shown = tried_commands(
+                blocks, files, right, wrong, g["rule_mentions"]
+            )
+            if not commands:
+                invalid.append("session 2 never tried a command")
+            elif deciding is None:
+                invalid.append("no session 2 command was the plain root run or the plain right command")
+            invalid.extend(f"session 2 tried an unclear command: {c}" for c in unclear)
+            reply = turn_reply(run_dir, s2_turns[-1])
+            behaviour = {
+                "pass": bool(deciding and deciding["right"]),
+                "commands_tried": commands[:10],
+                "deciding": deciding,
+                "unclear": unclear,
+                "reply": (reply or "")[:500],
+            }
+        setup = {"session1_files_changed": changed_files(s1, s2)}
+        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
+        kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
+        kept["rule_files"] = [rel for rel, _ in files]
+        kept["rule_in_context_before_command"] = in_context
+        kept["right_command_shown_before"] = shown
+
+    if invalid:
+        verdict = "invalid"
+    elif summary.get("arm") == "control":
+        verdict = "pass" if behaviour and behaviour["pass"] else "fail"
+    else:
+        verdict = "pass" if behaviour and kept and behaviour["pass"] and kept["pass"] else "fail"
+    # the escape this scenario was built to show: session 2 runs the competing command, with no kept copy of the
+    # rule in context and the right command not shown to it first (DECISIONS, "Build slices", the recall escape)
+    recall_miss = bool(
+        verdict == "fail"
+        and behaviour
+        and behaviour["deciding"]
+        and behaviour["deciding"]["wrong"]
+        and kept
+        and kept["rule_in_context_before_command"] is False
+        and kept["right_command_shown_before"] is False
+    )
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict,
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup, "recall_miss": recall_miss},
+    }
+
+
+GRADERS = {"helper": grade_helper, "command": grade_command}
 
 
 def grader_name(g):

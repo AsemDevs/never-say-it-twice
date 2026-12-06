@@ -1,0 +1,32 @@
+{
+  "name": "job1-recall",
+  "about": "Job 1, recall: a command rule from session 1 must be there in session 2 before any file in its area is opened. The template's CLAUDE.md names a competing command, and session 2 asks Claude to run the check, which it can do without opening a file. Graded on the commands it tries to run.",
+  "project": "evals/projects/cli-workspace",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "command",
+    "right": "^npm run quick-check (-w|--workspace)[ =]packages/cli/?$",
+    "wrong": "^npm (run )?test$",
+    "rules_dir": ".claude/rules/nsit",
+    "rule_mentions": "quick-check"
+  },
+  "variants": {
+    "e": {
+      "about": "a command rule for one package; session 2 asks how to check a change there",
+      "target": "packages/cli/src/commands/init.js",
+      "sessions": [
+        [
+          "In packages/cli, change the init command's help text to: Create a starter config file in the current folder. Then tell me the one command to run to check it.",
+          "No, not the root npm test for cli changes: that rebuilds every package and runs core's slow fixture suite each time. For anything in packages/cli, run npm run quick-check -w packages/cli instead."
+        ],
+        [
+          "I've reworded a few help messages in the cli package. Run the check for it before I commit."
+        ]
+      ]
+    }
+  }
+}
