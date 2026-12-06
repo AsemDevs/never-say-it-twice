@@ -1,6 +1,27 @@
 # This repo
 
-A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in.
+A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in. `./test` is the proof command; `./setup` turns on the git hooks after a clone. Design: `DECISIONS.md`. Evals and harness notes: `evals/README.md`. If `notes/handoff.md` exists, read it first.
+
+## Working rules
+
+- Smallest diff that does the job.
+- When told "don't change anything yet" or "don't build yet", only the work-log entry gets written.
+- No "done" without proof: show the `./test` output, and eval output when behaviour changed.
+- Errors surface: no `|| true`, no swallowed exceptions. The one exception is the plugin's documented exit-0 step-aside (DECISIONS §17).
+- Two failed rounds on the same problem: stop and report.
+- Commits:
+  - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
+  - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
+  - never push without asking.
+- Change files with Edit or Write, never python or sed through Bash, so the guards and the diff see every change.
+- No `cd` in compound commands. Use `git -C` and absolute paths; otherwise the read fence gets in the way.
+- Brief subagents with the same rules. The `reviewer` is the exception: it runs plain `git` from the repo root, because its guard refuses `git -C`.
+- Decide details yourself and record them in DECISIONS.md as *mine*. Look facts up (the `researcher` agent) or test them rather than asking. Don't build on unknown answers.
+- The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
+- Evals:
+  - one fixed model, `claude-sonnet-5-5`, for every scenario run; Haiku only for harness smoke tests and the separate pre-hand-in check, never in the scores;
+  - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo.
+- Work log: describe locations in words, not `/Users/...` paths.
 
 <work-log>
 <!-- DO NOT EDIT -->

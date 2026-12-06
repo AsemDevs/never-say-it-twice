@@ -12,7 +12,7 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_D
 - **Isolation.** Every run is a throwaway project under `/Users/Shared/nsit-trials/<run-id>/`, never inside this repo. A child started inside the repo loads our `CLAUDE.md` and writes to our work log; that happened once. Each turn is a `claude -p` through `./try-plugin`, so only the plugin is loaded. Later turns use `--continue`.
 - **Model.**
   - `claude-sonnet-5-5` for every scenario run, from baseline to the final round, or the numbers don't compare.
-  - `--smoke` switches to `claude-haiku-5-5`, for harness checks only. Smoke results are tagged `"kind": "smoke"`.
+  - `--smoke` switches to `claude-haiku-5-5`. It's for harness checks, and for the separate Haiku pass before hand-in, which never counts toward the scores. Smoke results are tagged `"kind": "smoke"`, so they stay out of every comparison.
   - The model is a constant in `evals/run`, and a unit test pins it.
 - **Limits.** `--max-turns` (at least 1), `--max-budget-usd` (finite, at least 0.01) and `--permission-mode` are required; the runner refuses to start without them. They apply **per turn**, so 3 prompts can spend 3 × the budget. `--timeout` (default 600 s per turn) is a wall-clock cap: a child with a bad key hangs instead of failing. On a timeout the whole process group is killed.
 - **Billing.**
@@ -37,7 +37,8 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_D
 
 - **What it is:** `permissions.blockReadsOutsideWorkingDirectories`, plus `/Users/Shared/nsit-trials` as an extra working directory. Read, Grep and Glob outside the repo and the trials folder are refused. So are Bash commands that *name* a path outside them.
 - **Best-effort against Bash.** A command that reaches outside without naming the path (a `cd` first, a variable, a script) isn't caught. There's no Bash sandbox: see probe 2.
-- **Rule that follows:** no `cd` in compound commands. Use `git -C` and absolute paths, or the fence asks every time.
+- **Rule that follows:** no `cd` in compound commands. Use `git -C` and absolute paths, or the fence refuses or prompts.
+- **Permission rules match the start of the command.** `.claude/settings.json` therefore repeats the push `ask` rule and the deny rules in a `git -C *` form.
 
 ## Probe results (6 Dec 2026, Claude Code 2.1.337)
 

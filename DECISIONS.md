@@ -365,7 +365,7 @@ We don't build around answers we don't have. For each unknown, the design works 
 | `claude -p` or interactive sessions | `-p`: every turn is its own run, async hooks are killed, acceptance comes in a later run | Interactive: several turns in one process | Use only hooks that fire in both: SessionStart, UserPromptSubmit, Pre/PostToolUse, PostToolUseFailure and Stop. Use no async hooks and no SessionEnd work. Session notes are cleaned up at the *next* session start, not at the end. |
 | Permission mode | Strict (dontAsk): Claude's Bash and Edit may be denied | Permissive: Claude can run and edit freely | Every write is done by hooks (§3). In strict mode, learning from failures only happens if commands run at all. Blocks and the Edit-diff path add nothing there, but cost nothing either. In permissive mode the guard on our own files is best-effort (§13). |
 | Is each "unseen version" a fresh copy of the project? | Fresh copy: nothing carries over between tries | Same copy: rules from earlier tries are there | Everything kept lives in the project, so each case is right by itself. The plugin data folder holds only session notes and the Python check result, never rules. |
-| Which model plays | A small model may forget the tag more often | A large model follows the reminder | One in-turn reminder and one Stop backstop. The build checks ran on Opus. A quick Haiku pass comes later. |
+| Which model plays | A small model may forget the tag more often | A large model follows the reminder | One in-turn reminder and one Stop backstop. The build checks ran on Opus. A Haiku pass comes before hand-in, as a separate check outside the scores. |
 | Does the scorer read `state.json` and `retired.md` too? | It reads only the rules | It reads everything kept | Every JSON entry carries its rule id, so the why is one lookup away, and every file is scrubbed. |
 | Is an API key set on the scoring machine? | Yes | No | Doesn't matter: the plugin makes no model calls (§18). |
 | `python3` | Present, which we count on | Missing or broken | The launcher checks it and steps aside with a notice (§17). |
@@ -379,18 +379,13 @@ We don't build around answers we don't have. For each unknown, the design works 
 
 ## For the next session
 
-### Working agreements
+The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are in [evals/README.md](evals/README.md).
 
-- **Git:** commit straight to `main` with linear history. No branches, squashes, rebases or force-pushes. Commit only when asked. Nothing is pushed yet.
-- **Ask before changing things:** when told "don't change anything yet" or "don't build yet", only the work log entry gets written.
-- **Decide, don't ask:** no more grilling rounds. Decide details yourself, record them here as *mine*, and look facts up or test them rather than asking.
-- **Don't build on unknown answers:** design so each unknown works either way (see the table above).
-- **Tests:**
-  - Run them on the same model as the session (`claude-opus-5-5`), not Haiku, unless asked.
-  - Use a throwaway project under `/Users/Shared`, and delete it afterwards.
-  - Pass the profile from the environment (`CLAUDE_CONFIG_DIR`), and never write a profile path into code.
-  - Never test inside the session scratch folder (§20).
-- **Work log:** describe locations in words. Paths like `/Users/...` trip `./check`'s privacy warning.
+### Repo setup — *agreed*
+
+- **Commit gate:** committed git hooks in `.githooks/`, switched on by `./setup` and a SessionStart hook. Plain deny rules cover the obvious `--no-verify` and `-n` forms. There is **no extra guard against disguised hook skips**: three rounds of a shell-parsing guard either missed cases or refused normal commit messages. The plugin needs the time more. CI running `./test` on push, with push asking first, is the backstop.
+- **Read fence:** the permission setting `blockReadsOutsideWorkingDirectories`, with the trials folder as a working directory. There's no Bash sandbox: it failed twice, see `evals/README.md`. The fence is best-effort against Bash.
+- **Evals:** one fixed model, `claude-sonnet-5-5`, for every scenario run from baseline to the final round. Haiku is only for harness smoke tests and the separate pre-hand-in check. Children bill to the `nsit-evals` key through a per-child `apiKeyHelper`.
 
 ### Build order
 
@@ -426,40 +421,9 @@ We don't build around answers we don't have. For each unknown, the design works 
    - re-check anchors after edits (§10, §12, §14).
 7. **Finishing:**
    - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
-   - the owner name in `.claude-plugin/marketplace.json` (still "Your name");
    - the demo video;
    - `./check` clean;
-   - a quick Haiku pass;
+   - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
    - extensions, if time allows.
 
 Deadline: Wed 9 Dec 2026, 09:00 CET.
-
-### Harness notes (learned the hard way)
-
-**Interactive runs through tmux:**
-- tmux doesn't pass `CLAUDE_CONFIG_DIR` on. Start sessions with `tmux new-session -e CLAUDE_CONFIG_DIR="$CLAUDE_CONFIG_DIR" …`.
-- A new folder shows a trust prompt (Down, Enter).
-- The hackathon profile defaults to **auto mode**. Pass `--permission-mode` explicitly; use `default` to see real diff prompts.
-- To wait for a turn to finish, have the probe's Stop hook append to a log, and poll the log for a new Stop line or the pane for "Do you want to".
-
-**`claude -p` flags:**
-- `--allowedTools` takes the values after it. Put the prompt *before* it, and pass one comma-separated value.
-- `--continue` resumes the last session, which fires `SessionStart` with `source=resume`.
-
-**Hook commands:**
-- Write them as `sh "${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" <Event>`. `claude plugin validate` warns when `${CLAUDE_PLUGIN_ROOT}` isn't quoted.
-
-**The timeout in the launcher:**
-- Run `python3 -c ''` in the background, plus a `( sleep 3; kill -9 $pid ) </dev/null >/dev/null 2>&1 &` killer, then `wait`.
-- The killer's output must go to `/dev/null`. Otherwise its leftover `sleep` holds the hook's stdout open and the hook seems to hang.
-- Silence the shell's "Killed: 9" line.
-
-**What hooks receive:**
-- **`Stop`:** `last_assistant_message`, `stop_hook_active`, `transcript_path`, `session_id`, `prompt_id`, `permission_mode`, `cwd`.
-- **`PostToolUseFailure`:** `error` (e.g. `"Exit code 1\n…"`), `tool_input`, `is_interrupt`.
-- **Denied calls:** a denied tool call fires `PreToolUse` only. Use the `PermissionDenied` event (documented, not yet tried) if denials need to be seen.
-- **Plugin data:** `$CLAUDE_PLUGIN_DATA` is set for plugin hooks, in the active profile's `plugins/data/<plugin>-inline/` when loaded with `--plugin-dir`.
-
-**Where Claude Code loads memory from:**
-- Projects under the home folder also load `~/.claude/CLAUDE.md` by walking up the folders, whichever profile is active.
-- The session scratch folder loads no project memory at all.
