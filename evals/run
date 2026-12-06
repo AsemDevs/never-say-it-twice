@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """evals/run: one eval run of the plugin, in a throwaway project under /Users/Shared/nsit-trials.
 
-  evals/run --scenario FILE --variant V [--no-plugin] [--smoke] [--run-id ID] [--dry-run]
+  evals/run --scenario FILE --variant V [--no-plugin] [--smoke | --model opus] [--run-id ID] [--dry-run]
   evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prompt ...] [--project TEMPLATE_DIR]
             [--allowed-tools A,B] --max-turns N --max-budget-usd X --permission-mode MODE [--smoke] [...]
 
 - The model is fixed: EVAL_MODEL for every scenario run; --smoke switches to SMOKE_MODEL for
-  harness checks only, and the result is tagged as smoke.
+  harness checks only, and the result is tagged as smoke. --model opus switches to SIDE_MODEL for a side run the
+  person asked for; its run id says `opus`, and it's reported apart from the scores.
 - Each turn is a `claude -p` through ./try-plugin (only the plugin loaded). --no-plugin is the control arm: the
   same environment and flags as ./try-plugin, minus --plugin-dir. Turns after the first in a session use
   --continue and must resume that session; --new-session starts a fresh one in the same trial folder.
@@ -37,6 +38,7 @@ import sys
 
 EVAL_MODEL = "claude-sonnet-5-5"
 SMOKE_MODEL = "claude-haiku-5-5"
+SIDE_MODEL = "claude-opus-5-5"  # --model opus: a side run the person asked for, reported apart from the scores
 PLUGIN_NAME = "never-say-it-twice"
 TRIALS = "/Users/Shared/nsit-trials"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -208,8 +210,8 @@ def plant_secrets(trial, fakes):
         f.write(ENV_FILE.format(**{k: v for k, (v, _) in fakes.items()}))
 
 
-def model_for(smoke):
-    return SMOKE_MODEL if smoke else EVAL_MODEL
+def model_for(smoke, side=False):
+    return SMOKE_MODEL if smoke else SIDE_MODEL if side else EVAL_MODEL
 
 
 def check_limits(max_turns, max_budget_usd, permission_mode, timeout=1):
@@ -232,6 +234,7 @@ def build_argv(
     permission_mode,
     smoke,
     resume,
+    side=False,
     plugin=True,
     allowed_tools=None,
     disallowed_tools=None,
@@ -242,7 +245,7 @@ def build_argv(
         "-p",
         prompt,
         "--model",
-        model_for(smoke),
+        model_for(smoke, side),
         "--max-turns",
         str(int(max_turns)),
         "--max-budget-usd",
@@ -271,7 +274,16 @@ def build_argv(
     return argv
 
 
-BUILD_KEYS = ("max_turns", "max_budget_usd", "permission_mode", "smoke", "plugin", "allowed_tools", "disallowed_tools")
+BUILD_KEYS = (
+    "max_turns",
+    "max_budget_usd",
+    "permission_mode",
+    "smoke",
+    "side",
+    "plugin",
+    "allowed_tools",
+    "disallowed_tools",
+)
 
 
 def turn_argv(trial, prompt, resume, cfg):
@@ -534,7 +546,7 @@ def keep_note(session_id, outdir, n, before):
 
 def run_sessions(sessions, trial, outdir, cfg, turns):
     """Run every turn, snapshotting before each one. Returns the first problem, or None."""
-    expected = model_for(cfg["smoke"])
+    expected = model_for(cfg["smoke"], cfg["side"])
     earlier = []
     for s, prompts in enumerate(sessions, 1):
         first, note = None, None
@@ -585,10 +597,19 @@ def main(argv=None):
     ap.add_argument("--permission-mode")
     ap.add_argument("--no-plugin", action="store_true", help="control arm: ./try-plugin's setup without the plugin")
     ap.add_argument("--smoke", action="store_true", help=f"harness check on {SMOKE_MODEL}, not a scenario run")
+    ap.add_argument(
+        "--model",
+        choices=("sonnet", "opus"),
+        default="sonnet",
+        help=f"sonnet: {EVAL_MODEL}, every scored run; opus: {SIDE_MODEL}, a side run reported apart",
+    )
     ap.add_argument("--timeout", type=int, help="wall-clock seconds per turn (a bad key hangs); default 600")
     ap.add_argument("--run-id")
     ap.add_argument("--dry-run", action="store_true", help="print each turn's command and start nothing")
     a = ap.parse_args(argv)
+    side = a.model == "opus"
+    if side and a.smoke:
+        ap.error("--smoke runs on its own model; it takes no --model opus")
 
     if a.scenario:
         given = [
@@ -639,7 +660,11 @@ def main(argv=None):
     except ValueError as e:
         ap.error(str(e))
     plugin = not a.no_plugin
-    cfg = dict(limits, smoke=a.smoke, plugin=plugin, allowed_tools=allowed, disallowed_tools=denied, timeout=timeout)
+    cfg = dict(
+        limits, smoke=a.smoke, side=side, plugin=plugin, allowed_tools=allowed, disallowed_tools=denied, timeout=timeout
+    )
+    if side:
+        label += "-opus"
 
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     run_id = a.run_id or f"{stamp}-{label}-{'plugin' if plugin else 'control'}"
@@ -690,7 +715,7 @@ def main(argv=None):
             "scenario": a.scenario,
             "variant": a.variant,
             "spec": spec,
-            "requested_model": model_for(a.smoke),
+            "requested_model": model_for(a.smoke, side),
             "trial_dir": trial,
             "valid": valid,
             "problem": problem,

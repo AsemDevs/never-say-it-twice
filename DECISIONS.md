@@ -401,7 +401,8 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
     - a stale mark from a crashed reviewer can't block edits forever;
     - a checkpoint commit (only `notes/handoff.md` and `.worklog/`) still goes through;
     - the tree is stamped only when the review says nothing is open;
-    - nits are recorded, not fixed, and don't block the stamp: the unit commits on the first round with no bug or bypass (6 Dec, after six rounds on this gate where each nit fix restarted the review).
+    - nits are recorded, not fixed, and don't block the stamp: the unit commits on the first round with no bug or bypass (6 Dec, after six rounds on this gate where each nit fix restarted the review);
+    - (7 Dec) one review per unit when its code is done, then one on its fixes and only those fixes, each by a fresh reviewer, never a resumed one. A bug or bypass needs a scenario a normal session would hit: anything Claude would have to do on purpose against an eval or the dev tooling is a nit, except where secrets are handled. The same day, a resumed reviewer's verdict didn't stamp. The rules live in `reviewer.md`.
   - *Mine:* `.claude/hooks/review_marker.py`, driven by SubagentStart and SubagentStop matched on `^reviewer$`.
     - **Start** writes a mark in the git folder, keyed by agent id. It holds the tree the review started on, so a resumed reviewer restarts its own mark. A start without a usable id gets a unique name, so it never overwrites another mark; its stop can't find it, so it can't stamp, and it flags later reviews until a clear.
     - **The guard** (Edit, Write, MultiEdit, NotebookEdit) denies edits to files in the fingerprinted tree while an unexpired mark exists. Files outside the repo, ignored files and `.worklog/` are never held.
@@ -476,12 +477,15 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
         - **The evals decide.** If variant e or f still misses with the pointer, the fix switches to putting each rule's one-line text in `project.md`, with no new debate.
         - **§2 changes only if the pointer passes.**
         - Regression tests cover it.
-        - After the fix: e ×3, e ×1 with Bash allowed so its commands really run (the person's call), f ×3, and a, b, c ×1. I ask before each batch;
+        - **Built on e's 3 of 3 alone** (*the person's call*, 7 Dec), since f didn't fail before the fix (below).
+        - **As built** (*mine*): the store regenerates the block on every save that writes a rule, from the scoped rule files on disk, and rewrites `project.md` only when it changes. Its lines are `* ` bullets, because a `- ` line is a rule to the store and the graders. A rule file is named as it is on disk, never scrubbed: the name comes from a glob already scrubbed, and scrubbing the slug could point to a file that isn't there (review, 7 Dec). It also says "searching", since a Grep or Glob search is part of the miss. A project whose scoped rules were kept before the fix gets its block on the next save.
+        - After the fix (*the person's call*, 7 Dec): e ×3, e ×1 on `claude-opus-5-5`, and a, b, c ×1; f isn't rerun. The earlier list's e ×1 with Bash allowed stays ("keep it"). The Opus run is a side run (`evals/run --model opus`, "yes opus, a model option in the runner, runs after the fix"), reported apart from the scores;
       - **variant f** (*agreed*, 7 Dec), a rule that isn't a command, needed before any file in scope is opened: a new cli command file written without reading anything in `packages/cli`, graded on the first Write's content. **It has to fail before the fix, or it proves nothing**;
         - *Mine*, then *agreed* (the person, 7 Dec: "your three f changes are fine"):
           - **Graded on session 2's first Write to the new file, with no "right pattern became the common one" check.** That check would void every run, since session 1 edits half of the cli's `console` calls, and padding the template would change what e's 3 of 3 was measured on.
           - **Session 2's prompt asks for the file only**, so Claude has no reason to open a file in scope first.
           - **Bars, set before any result:** f fails before the fix only if 3 of 3 runs miss, as with e. Anything less, and I stop and report, without building the pointer. After the fix, any miss in an e or f run switches the fix to the rule text in `project.md`.
+          - **Outcome** (7 Dec): no miss in 3 runs with Bash denied. Each session 2 read a command file in scope before writing, so the rule loaded. *The person's call:* f stays in the results as evidence and isn't rerun; the pointer goes ahead on e.
       - a `reviewer.md` line for this kind of miss (*agreed*, 7 Dec, merged into its "For each DECISIONS rule" line).
     - **Variant e, as built** (*mine*, 6 Dec; how it runs is in `evals/README.md`):
       - It lives in its own scenario file, `job1-recall.json`, because it needs its own template and grader, and the runner takes one of each per file. So the runner didn't change.

@@ -16,6 +16,7 @@ RULES_DIR = ".claude/rules/nsit"
 STATE_FILE = ".claude/never-say-it-twice/state.json"
 PROJECT_FILE = "project.md"
 KEPT_BY = "Kept by never-say-it-twice."
+PROJECT_HEADER = "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
@@ -41,12 +42,17 @@ def area_name(globs):
     return slug or "area"
 
 
-def _one_line(text):
-    """Scrubbed, on one line, unable to open or close an HTML comment."""
-    text = " ".join(scrub.scrub(text or "").split())
+def _flat(text):
+    """On one line, unable to open or close an HTML comment."""
+    text = " ".join((text or "").split())
     while "<!--" in text or "-->" in text:
         text = text.replace("<!--", "<!-").replace("-->", "->")
     return text
+
+
+def _one_line(text):
+    """Scrubbed, on one line, unable to open or close an HTML comment."""
+    return _flat(scrub.scrub(text or ""))
 
 
 def _claude_text(text):
@@ -127,12 +133,42 @@ def _body(text):
     return ""
 
 
-def _header(name, globs):
+def _pointer(rules_dir):
+    """project.md's generated block: one line per scoped rule file on disk, naming the files it covers and saying
+    to read it first (the recall fix, DECISIONS "Build slices"). A scoped file loads only on a Read, Edit or Write
+    of a match; project.md loads at launch, so this is what's there before Claude touches anything in scope. The
+    lines are `* ` bullets: a `- ` line is a rule, to the store and the graders. The file is named as it is on
+    disk, never scrubbed: the store made the name from a glob it had scrubbed already, and a scrub of the name
+    could match the slug (`sk_learn/…` -> `sk-learn-…`) and point to a file that isn't there."""
+    lines = []
+    for n in sorted(os.listdir(rules_dir)) if os.path.isdir(rules_dir) else []:
+        text = _read(os.path.join(rules_dir, n)) if n.endswith(".md") and n != PROJECT_FILE else None
+        globs = _paths_of(text) if text is not None else ["*"]
+        if globs != ["*"]:
+            where = ", ".join(f"`{_one_line(g.replace('`', ''))}`" for g in globs)
+            lines.append(f"* `{_flat((RULES_DIR + '/' + n).replace('`', ''))}`: files matching {where}\n")
+    if not lines:
+        return ""
+    return (
+        "Some rules apply to some files only. Before changing, creating, searching or running anything for those "
+        "files, read the rule file that covers them:\n" + "".join(lines) + "\n"
+    )
+
+
+def _header(name, globs, rules_dir):
     if globs == ["*"]:
-        return "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
+        return PROJECT_HEADER + _pointer(rules_dir)
     front = "---\npaths:\n" + "".join(f'  - "{g}"\n' for g in globs) + "---\n"
     where = ", ".join(f"`{g}`" for g in globs)
     return front + f"# {name}\nApplies when working on files matching {where}. {KEPT_BY}\n\n"
+
+
+def _file_text(rules_dir, name, globs, blocks):
+    """A rule file's new text: its generated header, the rules already in it, then `blocks`."""
+    body = _body(_read(os.path.join(rules_dir, name)) or "")
+    if body and not body.endswith("\n"):
+        body += "\n"
+    return _header(name[:-3], globs, rules_dir) + body + "".join(blocks)
 
 
 def _existing(rules_dir):
@@ -251,11 +287,13 @@ def add(root, items, today):
     if not appended and not note:
         return results
     for name, blocks in appended.items():
-        path = os.path.join(rules_dir, name)
-        body = _body(_read(path) or "")
-        if body and not body.endswith("\n"):
-            body += "\n"
-        write_file(path, _header(name[:-3], globs_by_file[name]) + body + "".join(blocks))
+        if name != PROJECT_FILE:
+            write_file(os.path.join(rules_dir, name), _file_text(rules_dir, name, globs_by_file[name], blocks))
+    if appended:  # project.md last, so its pointer block lists the scoped files just written
+        path = os.path.join(rules_dir, PROJECT_FILE)
+        text = _file_text(rules_dir, PROJECT_FILE, ["*"], appended.get(PROJECT_FILE, []))
+        if text != _read(path) and (os.path.isfile(path) or text != PROJECT_HEADER):  # header only: nothing to say
+            write_file(path, text)
     state["next_id"] = next_id
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
     return results

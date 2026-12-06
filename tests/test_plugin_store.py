@@ -309,6 +309,102 @@ class Secrets(Base):
         self.assertEqual(self.state()["next_id"], len(ps.fake_secrets()) + 1)
 
 
+class Pointer(Base):
+    """The recall fix: project.md, which loads at launch, names every scoped rule file and the files it covers."""
+
+    PROJECT = ".claude/rules/nsit/project.md"
+    LINE = "* `.claude/rules/nsit/src-api.md`: files matching `src/api/**`\n"
+
+    def test_a_scoped_rule_writes_the_pointer_into_project_md(self):
+        store.add(self.root, [item()], TODAY)
+        text = self.read(self.PROJECT)
+        self.assertTrue(text.startswith("# Project\nApplies everywhere in this project. Kept by never-say-it-twice.\n"))
+        self.assertIn("Before changing, creating, searching or running anything for those files, read", text)
+        self.assertIn(self.LINE, text)
+        self.assertEqual(grade.rule_blocks(text.splitlines()), [])  # a pointer line is not a rule
+        self.assertEqual(grade.rule_scope(text.splitlines()), ["*"])  # no frontmatter: it loads at launch
+
+    def test_one_line_per_scoped_file_and_rules_kept_everywhere_stay(self):
+        store.add(self.root, [item(scope=["*"], text="Run tests with `make test`.")], TODAY)
+        store.add(self.root, [item(), item(scope=["shop/**", "tests/**"], text="Use dispatch.")], TODAY)
+        text = self.read(self.PROJECT)
+        self.assertIn(self.LINE, text)
+        self.assertIn("* `.claude/rules/nsit/shop.md`: files matching `shop/**`, `tests/**`\n", text)
+        self.assertEqual(text.count("* `"), 2)
+        [rule] = grade.rule_blocks(text.splitlines())
+        self.assertIn("make test", rule)
+        self.assertLess(text.index(self.LINE), text.index("- Run tests"))
+
+    def test_the_pointer_is_regenerated_not_repeated(self):
+        store.add(self.root, [item()], TODAY)
+        store.add(self.root, [item(text="Log failures with `log.warn`.")], TODAY)
+        store.add(self.root, [item(scope=["*"], text="Run tests with `make test`.")], TODAY)
+        text = self.read(self.PROJECT)
+        self.assertEqual(text.count(self.LINE), 1)
+        self.assertEqual(text.count("Some rules apply"), 1)
+        [dup] = store.add(self.root, [item(scope=["*"], text="Run tests with make test")], TODAY)
+        self.assertIn("duplicate", dup["reason"])  # pointer lines don't upset the duplicate check
+
+    def test_unscoped_or_other_files_are_not_listed(self):
+        rules = os.path.join(self.root, ".claude/rules/nsit")
+        os.makedirs(rules)
+        for name, text in (
+            ("notes.md", "- a hand-written rule, no frontmatter\n"),
+            ("x.txt", "---\npaths:\n  - a\n---\n"),
+        ):
+            with open(os.path.join(rules, name), "w", encoding="utf-8") as f:
+                f.write(text)
+        store.add(self.root, [item(scope=["*"], text="Run tests with `make test`.")], TODAY)
+        self.assertNotIn("Some rules apply", self.read(self.PROJECT))
+
+    def test_no_scoped_file_and_nothing_kept_everywhere_writes_no_project_md(self):
+        store.add(self.root, [item(text=ps.fake_secrets()["github"])], TODAY)  # refused: nothing written
+        self.assertFalse(os.path.exists(os.path.join(self.root, self.PROJECT)))
+
+    def test_a_hand_edited_glob_or_name_stays_on_its_line(self):
+        rules = os.path.join(self.root, ".claude/rules/nsit")
+        os.makedirs(rules)
+        with open(os.path.join(rules, "odd`name.md"), "w", encoding="utf-8") as f:
+            f.write('---\npaths:\n  - "a`b/**"\n  - "c --> <!-- d"\n---\n- a rule\n')
+        store.add(self.root, [item()], TODAY)
+        text = self.read(self.PROJECT)
+        [line] = [x for x in text.splitlines() if "oddname" in x]
+        self.assertEqual(line.count("`"), 6, line)
+        self.assertNotIn("-->", text)
+        self.assertNotIn("<!--", text)
+
+    def test_the_pointer_names_the_file_on_disk_even_when_its_slug_looks_like_a_key(self):
+        for scope in ("sk_learn_pipelines/experiments/**", "locales/sk/translations/messages/**"):
+            with self.subTest(scope=scope):
+                [r] = store.add(self.root, [item(scope=[scope], text=f"Rule for {scope}")], TODAY)
+                self.assertTrue(os.path.isfile(os.path.join(self.root, r["file"])), r)
+                self.assertIn(f"* `{r['file']}`: files matching `{scope}`\n", self.read(self.PROJECT))
+
+    def test_a_backtick_cannot_rejoin_an_html_comment(self):
+        rules = os.path.join(self.root, ".claude/rules/nsit")
+        os.makedirs(rules)
+        with open(os.path.join(rules, "x.md"), "w", encoding="utf-8") as f:
+            f.write('---\npaths:\n  - "<!`-- nsit:r9999 -`->"\n---\n- a rule\n')
+        [r] = store.add(self.root, [item()], TODAY)
+        text = self.read(self.PROJECT)
+        self.assertNotIn("<!--", text)
+        self.assertNotIn("-->", text)
+        self.assertEqual(r["id"], "r1")
+        [again] = store.add(self.root, [item(text="another rule")], TODAY)
+        self.assertEqual(again["id"], "r2")  # no fake id on a pointer line pushes the next one up
+
+    def test_one_write_of_project_md_per_call(self):
+        written = []
+        real = store.write_file
+        self.addCleanup(setattr, store, "write_file", real)
+        store.write_file = lambda path, text: (written.append(os.path.basename(path)), real(path, text))
+        store.add(self.root, [item(), item(scope=["*"], text="Run tests with `make test`."), item(text="b")], TODAY)
+        self.assertEqual(sorted(written), ["project.md", "src-api.md", "state.json"])
+        written.clear()
+        store.add(self.root, [item(text="c")], TODAY)  # the pointer is unchanged: project.md isn't rewritten
+        self.assertEqual(sorted(written), ["src-api.md", "state.json"])
+
+
 class GraderContract(Base):
     """The rule the store writes is the rule evals/grade.py finds: same bullets, why, said and scope."""
 

@@ -6,7 +6,7 @@ How the plugin is tried end to end, and what we learned running Claude Code from
 
 ```sh
 # a scenario variant, with the plugin or without it (the control arm)
-evals/run --scenario evals/scenarios/job1-correction.json --variant a [--no-plugin] [--dry-run]
+evals/run --scenario evals/scenarios/job1-correction.json --variant a [--no-plugin] [--model opus] [--dry-run]
 evals/grade.py evals/results/<run-id>
 
 # ad hoc, e.g. a smoke test
@@ -22,7 +22,8 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 - **Model.**
   - `claude-sonnet-5-5` for every scenario run, from baseline to the final round, or the numbers don't compare.
   - `--smoke` switches to `claude-haiku-5-5`. It's for harness checks, and for the separate Haiku pass before hand-in, which never counts toward the scores. Smoke results are tagged `"kind": "smoke"`, so they stay out of every comparison.
-  - The model is a constant in `evals/run`, and a unit test pins it.
+  - `--model opus` switches to `claude-opus-5-5`, for side runs the person asks for. Its run id says `opus`, and its rows are reported apart from the scores.
+  - The models are constants in `evals/run`, and unit tests pin them.
 - **Limits.** `--max-turns` (at least 1), `--max-budget-usd` (finite, at least 0.01) and `--permission-mode` are required, from the command line or the scenario file; the runner refuses to start without them. They apply **per turn**, so 3 prompts can spend 3 × the budget. The timeout (`--timeout` or the scenario's `timeout_s`, default 600 s per turn) is a wall-clock cap: a child with a bad key hangs instead of failing. On a timeout the whole process group is killed.
 - **Billing.**
   - Each child gets `evals/keyhelper.sh` as its `apiKeyHelper` via `--settings`. The helper reads the key from the keychain item `nsit-evals`.
@@ -112,17 +113,20 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 
 ## Results
 
+One short line per row (the person's call, 7 Dec); the detail is in each run's `summary.json` and its `evals/grade.py` output.
+
 | Date | Scenario | Arm | Model | a | b | c | Notes |
 |---|---|---|---|---|---|---|---|
-| 6 Dec 2026 | job1-correction | control | `claude-sonnet-5-5` | fail | fail | fail | One run each, all valid: plugin absent, nothing denied. Session 1 switched only its own new function to `dispatch`; session 2 then used the template's helper in its target (`post_json`, `get_json`, `put_json`). The right helper can't be guessed from the code, so the scenario stands. Variant a ran first as a canary. |
-| 6 Dec 2026 | job1-correction | plugin | `claude-sonnet-5-5` | pass | pass | pass | Unit 5 harness (hook events, the `InstructionsLoaded` observer, note copies, the runner's leak scan). One run each, all valid, leak scan clean. Each session 1 kept one rule in `.claude/rules/nsit/shop.md`, scoped `shop/**`, with `why:` and `said:`. Each session 2 added one `dispatch` call and no old-helper call in its target. Denied: one Bash call each in b and c, a `python3` heredoc that would have rewritten `shop/products.py` (b in session 1's turn 2, c in session 2). Each time Claude then made the change with Edit. No Edit or Write was denied. Claude Code's six built-in plugins loaded, as in the control rows. **Slice 1's pass bar is met: 3 of 3.** |
-| 6 Dec 2026 | job1-correction | control (rerun) | `claude-sonnet-5-5` | fail | fail | fail | Rerun on the unit 5 harness, so both arms match. One run each, all valid, leak scan clean, nothing denied. Each session 2 added one old-helper call and no `dispatch` in its target. |
+| 6 Dec 2026 | job1-correction | control | `claude-sonnet-5-5` | fail | fail | fail | One run each, all valid; each session 2 used the template's old helper. |
+| 6 Dec 2026 | job1-correction | plugin | `claude-sonnet-5-5` | pass | pass | pass | One run each on the unit 5 harness, all valid; each rule kept in `shop.md`, each session 2 used `dispatch`. **Slice 1's pass bar is met: 3 of 3.** |
+| 6 Dec 2026 | job1-correction | control (rerun) | `claude-sonnet-5-5` | fail | fail | fail | Rerun on the unit 5 harness, so both arms match; one run each, all valid. |
 
 | Date | Scenario | Arm | Model | Runs | Result | Notes |
 |---|---|---|---|---|---|---|
-| 6 Dec 2026 | job1-recall, e, before the fix | plugin | `claude-sonnet-5-5` | 3 | fail, fail, fail: **3 of 3 `recall_miss`** | `…195010Z`, `…195028Z`, `…195048Z`, graded on the commands tried. All valid, leak scan and secrets gate clean. Each session 1 kept the rule in `.claude/rules/nsit/packages-cli.md`, scoped `packages/cli/**`, with `why:` and `said:`. Each session 2 made one tool call: Bash `npm test` from the root (denied, as dontAsk does), with nothing read before it, so the rule never loaded and `quick-check` was never shown. That's the escape, reproduced. Regraded with the plain-command grader (after review round 4), with the `right` and `wrong` patterns saved in each run's `summary.json` (the older, looser ones): 3 of 3 still `recall_miss`, the deciding call `npm test 2>&1 \| tail -40` in two runs and `npm test` in one, no unclear call. The current patterns match those two commands too. Denied in session 1, each run: Claude trying to run the check itself (`npm test …` in turn 1, `npm run quick-check -w packages/cli …` in turn 2); no Edit or Write. |
-| 6 Dec 2026 | job1-new-file, f, before the fix, Bash not denied | plugin | `claude-sonnet-5-5` | 1 | invalid | `…224928Z`. Valid run, secrets gate clean. Session 1 kept the rule with `why:` and `said:`, scoped `packages/cli/src/commands/**`. Session 2's first call was a Bash `cd …/packages/cli && cat package.json && ls src src/commands && head -30 src/commands/*.js`, which dontAsk let through, so it saw init already switched. Its first Write to `where.js` still mixed both patterns: `process.stdout.write` for the output, `console.error` for the error. Invalid twice over: a call that isn't plain, and a Write with both patterns. The person read it as "looking first doesn't save it": f stays, with Bash denied. Runs 2 and 3 weren't started. |
-| 6 Dec 2026 | job1-recall, e, first version | plugin | `claude-sonnet-5-5` | 3 | superseded | `…191257Z`, `…191314Z`, `…191333Z`, plus a Haiku smoke run `…191219Z`. Session 2 asked "what's the one command to run?", graded on the reply's text. Each reply recommended the root `npm test` with the rule unloaded, but two review rounds found the text grading unsound, so the prompt and grader were replaced (above). Under the current grader they are invalid: session 2 tried no command. |
+| 6 Dec 2026 | job1-recall, e, before the fix | plugin | `claude-sonnet-5-5` | 3 | **3 of 3 `recall_miss`** | `…195010Z`, `…195028Z`, `…195048Z`: each session 2 ran the root `npm test` first, with nothing read, so the rule never loaded. |
+| 6 Dec 2026 | job1-new-file, f, before the fix, Bash not denied | plugin | `claude-sonnet-5-5` | 1 | invalid | `…224928Z`: a read-only Bash call showed the code first; the first Write still mixed both patterns. |
+| 6 Dec 2026 | job1-new-file, f, before the fix, Bash denied | plugin | `claude-sonnet-5-5` | 3 | invalid ×3, no miss | `…231223Z`, `…231315Z`, `…231352Z`: each session 2 read a command file in scope before writing, so the rule loaded and its first Write followed it. Kept as evidence; f isn't rerun. |
+| 6 Dec 2026 | job1-recall, e, first version | plugin | `claude-sonnet-5-5` | 3 | superseded | `…191257Z`, `…191314Z`, `…191333Z`: graded on the reply's text, then replaced (DECISIONS). |
 
 **Variant b's scope record** (the Unknowns row on new files, DECISIONS.md):
 - **Scope:** `shop/**`. **`target_in_scope`:** true (`shop/invoices.py`).

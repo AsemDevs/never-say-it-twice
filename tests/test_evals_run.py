@@ -48,6 +48,10 @@ class BuildArgv(unittest.TestCase):
         argv = run.build_argv("/t", "hi", smoke=True, resume=False, **LIMITS)
         self.assertEqual(flag(argv, "--model"), "claude-haiku-5-5")
 
+    def test_a_side_run_uses_opus(self):
+        argv = run.build_argv("/t", "hi", smoke=False, side=True, resume=False, **LIMITS)
+        self.assertEqual(flag(argv, "--model"), "claude-opus-5-5")
+
     def test_every_run_has_turn_budget_and_mode_limits(self):
         argv = run.build_argv("/t", "hi", smoke=False, resume=True, **LIMITS)
         self.assertEqual(flag(argv, "--max-turns"), "10")
@@ -445,6 +449,27 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(g["verdict"], "fail", "no rule file kept, so the plugin arm fails")
         self.assertFalse(g["checks"]["kept"]["pass"])
         self.assertTrue(g["checks"]["behaviour"]["pass"])
+
+    def test_a_side_run_on_opus_says_so_and_checks_every_turn_for_it(self):
+        code, summary = self.go(
+            "--scenario",
+            self.scenario("y = dispatch('POST', '/c')"),
+            "--variant",
+            "x",
+            "--no-plugin",
+            "--model",
+            "opus",
+        )
+        self.assertEqual(code, 0, summary["problem"])
+        self.assertTrue(summary["valid"], summary["problem"])
+        self.assertEqual(summary["requested_model"], "claude-opus-5-5")
+        self.assertEqual({t["model"] for t in summary["turns"]}, {"claude-opus-5-5"})
+        self.assertTrue(summary["run_id"].endswith("-x-opus-control"), summary["run_id"])
+        self.assertEqual({flag(c["argv"], "--model") for c in self.calls()}, {"claude-opus-5-5"})
+
+    def test_smoke_takes_no_model_option(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            run.main(["--scenario", self.scenario("x"), "--variant", "x", "--smoke", "--model", "opus"])
 
     def test_dry_run_starts_nothing(self):
         out = io.StringIO()

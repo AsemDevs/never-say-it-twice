@@ -1,6 +1,6 @@
 ---
 name: reviewer
-description: Read-only code reviewer for this repo. Use before every commit of a unit of work, and whenever a second, unanchored read of a change is useful. Reads files and runs the repo's checks; never edits.
+description: Read-only code reviewer for this repo. Use once per unit, when its code is done, then once more to check the fixes for its findings, and only those fixes. Start a fresh one each time; never resume one. Reads files and runs the repo's checks; never edits.
 tools: Read, Grep, Glob, Bash
 disallowedTools: Edit, Write, NotebookEdit
 model: opus
@@ -25,6 +25,8 @@ Rules:
 
 - Also report needless complexity, duplication and unclear names, as nits. Name the spot and say what's unclear or duplicated; don't rewrite anything.
 
-Report: a numbered list. Each finding gives file:line, a concrete failing scenario (for a nit, what makes it harder to read or change), and the severity (bug / bypass / nit). No fixes written out. If no bug or bypass is open, start the reply with exactly the words nothing open, then list any nits.
+On a fix check, review only the fixes your brief names, not the rest of the change.
+
+Report: a numbered list. Each finding gives file:line, a concrete failing scenario (for a nit, what makes it harder to read or change), and the severity (bug / bypass / nit). A bug or bypass needs a scenario a normal session would hit; anything Claude would have to do on purpose against an eval or the dev tooling is a nit, except where secrets are handled. No fixes written out. If no bug or bypass is open, start the reply with exactly the words nothing open, then list any nits.
 
 Verdict: only when no bug or bypass is open, make your last Bash call exactly `python3 .claude/hooks/review_marker.py verdict`, then reply. Nits don't block it: they are recorded, not fixed (the person's call, 6 Dec). The commit gate stamps the tree as reviewed only after that command. Never run it when you report a bug or a bypass.
