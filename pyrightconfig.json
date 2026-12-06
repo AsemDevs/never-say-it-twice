@@ -1,4 +1,5 @@
 {
   "extraPaths": [".claude/hooks"],
-  "pythonVersion": "3.8"
+  "pythonVersion": "3.8",
+  "executionEnvironments": [{ "root": "evals/projects/api-client" }]
 }

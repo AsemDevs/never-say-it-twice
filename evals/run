@@ -1,16 +1,20 @@
 #!/usr/bin/env python3
 """evals/run: one eval run of the plugin, in a throwaway project under /Users/Shared/nsit-trials.
 
-  evals/run --prompt "first turn" [--prompt "second turn" ...] [--project TEMPLATE_DIR]
-            --max-turns N --max-budget-usd X --permission-mode MODE [--smoke] [--timeout SECONDS]
+  evals/run --scenario FILE --variant V [--no-plugin] [--smoke] [--run-id ID] [--dry-run]
+  evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prompt ...] [--project TEMPLATE_DIR]
+            [--allowed-tools A,B] --max-turns N --max-budget-usd X --permission-mode MODE [--smoke] [...]
 
 - The model is fixed: EVAL_MODEL for every scenario run; --smoke switches to SMOKE_MODEL for
   harness checks only, and the result is tagged as smoke.
-- Each turn is a `claude -p` through ./try-plugin (only the plugin loaded). Turns after the first
-  use --continue and must resume the same session.
+- Each turn is a `claude -p` through ./try-plugin (only the plugin loaded). --no-plugin is the control arm: the
+  same environment and flags as ./try-plugin, minus --plugin-dir. Turns after the first in a session use
+  --continue and must resume that session; --new-session starts a fresh one in the same trial folder.
+- A scenario file (evals/scenarios/) gives the template project, the sessions, the limits, the allowed tools
+  and what evals/grade.py checks. The trial folder is snapshotted before every turn and at the end.
 - Billing: each child gets evals/keyhelper.sh as its apiKeyHelper via --settings. The runner never
   reads the key. A run is valid only if every turn reports apiKeySource=apiKeyHelper, the expected
-  model, the same session, and a successful result.
+  model, the right session, the plugin loaded (or not, in the control arm), and a successful result.
 - Output goes to evals/results/<run-id>/ (gitignored); key-shaped strings are redacted on write.
 """
 import argparse
@@ -26,6 +30,7 @@ import sys
 
 EVAL_MODEL = "claude-sonnet-5-5"
 SMOKE_MODEL = "claude-haiku-5-5"
+PLUGIN_NAME = "never-say-it-twice"
 TRIALS = "/Users/Shared/nsit-trials"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY_HELPER = os.path.join(REPO, "evals", "keyhelper.sh")
@@ -35,6 +40,10 @@ RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # Anything that could send the helper's key elsewhere or switch credentials
 ENV_DROP = re.compile(r"^(ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|AWS_BEARER_TOKEN_BEDROCK)")
 TEMPLATE_RISK = re.compile(r"ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|apiKeyHelper")
+# The control arm is ./try-plugin without --plugin-dir. A unit test checks these against that script.
+CONTROL_UNSET = ("CLAUDE_CODE_PLUGIN_DIRS",)
+CONTROL_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
+CONTROL_FLAGS = ("--setting-sources", "project,local")
 
 
 def model_for(smoke):
@@ -52,57 +61,132 @@ def check_limits(max_turns, max_budget_usd, permission_mode, timeout=1):
         raise ValueError("--timeout must be positive")
 
 
-def build_argv(trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode, smoke, resume):
+def build_argv(trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode, smoke, resume, plugin=True,
+               allowed_tools=None):
     check_limits(max_turns, max_budget_usd, permission_mode)
-    argv = [os.path.join(REPO, "try-plugin"), trial_dir, "-p", prompt,
-            "--model", model_for(smoke),
-            "--max-turns", str(int(max_turns)),
-            "--max-budget-usd", f"{float(max_budget_usd):.2f}",
-            "--permission-mode", permission_mode,
-            "--output-format", "stream-json", "--verbose",
-            # the helper runs through a shell: quote the path in case it has spaces
-            "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"})]
+    launcher = [os.path.join(REPO, "try-plugin"), trial_dir] if plugin else ["claude", *CONTROL_FLAGS]
+    argv = launcher + ["-p", prompt,
+                       "--model", model_for(smoke),
+                       "--max-turns", str(int(max_turns)),
+                       "--max-budget-usd", f"{float(max_budget_usd):.2f}",
+                       "--permission-mode", permission_mode,
+                       "--output-format", "stream-json", "--verbose",
+                       # the helper runs through a shell: quote the path in case it has spaces
+                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"})]
     if resume:
         argv.append("--continue")
+    if allowed_tools:
+        # it takes every value after it, so it goes last, as one comma-separated value
+        argv += ["--allowedTools", ",".join(allowed_tools)]
     return argv
 
 
-def child_env():
-    return {k: v for k, v in os.environ.items() if not ENV_DROP.match(k)}
+BUILD_KEYS = ("max_turns", "max_budget_usd", "permission_mode", "smoke", "plugin", "allowed_tools")
+
+
+def turn_argv(trial, prompt, resume, cfg):
+    return build_argv(trial, prompt, resume=resume, **{k: cfg[k] for k in BUILD_KEYS})
+
+
+def child_env(plugin=True, cwd=None):
+    env = {k: v for k, v in os.environ.items() if not ENV_DROP.match(k)}
+    if cwd:
+        env["PWD"] = cwd  # as after ./try-plugin's `cd`; otherwise it would still name the runner's folder
+    if not plugin:  # ./try-plugin does this itself for the plugin arm
+        for k in CONTROL_UNSET:
+            env.pop(k, None)
+        env.update(CONTROL_ENV)
+    return env
 
 
 def redact(text):
     return KEY_SHAPED.sub("[redacted-key]", text)
 
 
+def denial(d):
+    tool_input = d.get("tool_input") if isinstance(d.get("tool_input"), dict) else {}
+    out = {"tool_name": d.get("tool_name"), "file_path": tool_input.get("file_path"),
+           "command": (tool_input.get("command") or "")[:200] or None}
+    if out["tool_name"] is None:
+        out["keys"] = sorted(d)  # an unknown shape: keep enough to see what it was
+    return out
+
+
 def summarize(lines):
-    out = {"apiKeySource": None, "model": None, "session_id": None, "result": None, "is_error": None,
-           "num_turns": None, "total_cost_usd": None}
+    out = {"apiKeySource": None, "model": None, "session_id": None, "cwd": None, "plugins": None, "result": None,
+           "is_error": None, "num_turns": None, "total_cost_usd": None, "permission_denials": None}
     for line in lines:
         try:
             d = json.loads(line)
         except ValueError:
             continue  # try-plugin's preamble and anything else that isn't an event
         if d.get("type") == "system" and d.get("subtype") == "init":
-            out.update(apiKeySource=d.get("apiKeySource"), model=d.get("model"), session_id=d.get("session_id"))
+            out.update(apiKeySource=d.get("apiKeySource"), model=d.get("model"), session_id=d.get("session_id"),
+                       cwd=d.get("cwd"), plugins=[p.get("name") for p in d.get("plugins") or []])
         elif d.get("type") == "result":
             out.update(result=d.get("subtype"), is_error=d.get("is_error"), num_turns=d.get("num_turns"),
-                       total_cost_usd=d.get("total_cost_usd"))
+                       total_cost_usd=d.get("total_cost_usd"),
+                       permission_denials=[denial(x) for x in d.get("permission_denials") or []])
     return out
 
 
-def turn_problem(t, expected_model, first_session):
+def turn_problem(t, expected_model, resumes=None, plugin=True, earlier=(), trial=None):
+    """resumes: the session id a --continue turn must keep; None for a session's first turn, which must
+    instead get an id that none of the `earlier` sessions had. trial: the folder the child must run in."""
     if t["exit_code"] is None:
         return "timed out"
     if t["apiKeySource"] != "apiKeyHelper":
         return f"billed through {t['apiKeySource']!r}, not the eval key"
     if t["model"] != expected_model:
         return f"ran on {t['model']!r}, expected {expected_model}"
-    if first_session and t["session_id"] != first_session:
-        return "--continue didn't resume the first turn's session"
-    if t["result"] is None or t["is_error"]:
-        return f"turn ended with {t['result']!r}"
+    if not t["session_id"]:
+        return "no session id in the init event"
+    if resumes and t["session_id"] != resumes:
+        return "--continue didn't resume this session's first turn"
+    if not resumes and t["session_id"] in earlier:
+        return "--new-session resumed an earlier session"
+    if trial and os.path.realpath(t.get("cwd") or "") != os.path.realpath(trial):
+        return f"ran in {t.get('cwd')!r}, not the trial folder"
+    loaded = PLUGIN_NAME in (t.get("plugins") or [])
+    if plugin and not loaded:
+        return f"{PLUGIN_NAME} wasn't loaded"
+    if not plugin and loaded:
+        return f"{PLUGIN_NAME} was loaded in the control arm"
+    if t["result"] != "success" or t["is_error"]:
+        return f"turn ended with {t['result']!r}"  # error_max_turns and the like: cut short, not finished
     return None
+
+
+def sessions_from_steps(steps):
+    """--prompt values and --new-session markers (None), in order, to a list of sessions of prompts."""
+    sessions = [[]]
+    for s in steps:
+        if s is None:
+            sessions.append([])
+        else:
+            sessions[-1].append(s)
+    if not all(sessions):
+        raise ValueError("every session needs at least one --prompt (check --new-session)")
+    return sessions
+
+
+def load_scenario(path, variant):
+    with open(path, encoding="utf-8") as f:
+        sc = json.load(f)
+    variants = sc.get("variants") or {}
+    if variant not in variants:
+        raise ValueError(f"{path} has no variant {variant!r}; it has {sorted(variants)}")
+    v = variants[variant]
+    sessions = v.get("sessions")
+    if not sessions or not all(s and all(isinstance(p, str) and p for p in s) for s in sessions):
+        raise ValueError(f"variant {variant!r}: sessions must be non-empty lists of prompts")
+    project = os.path.join(REPO, sc["project"])
+    if not os.path.isdir(project):
+        raise ValueError(f"template project {sc['project']} not found")
+    return {"name": sc["name"], "sessions": sessions, "project": project,
+            "permission_mode": sc["permission_mode"], "allowed_tools": sc.get("allowed_tools"),
+            "max_turns": sc["max_turns"], "max_budget_usd": float(sc["max_budget_usd"]), "timeout": sc["timeout_s"],
+            "spec": {"grade": sc["grade"], "target": v["target"]}}
 
 
 def preflight(template):
@@ -132,9 +216,17 @@ def make_trial(run_id, template):
     return trial
 
 
-def run_turn(cmd, timeout):
+def snapshot(trial, outdir, name):
+    """Copy the trial folder, untracked files and .claude/ included, minus .git, for evals/grade.py.
+
+    It goes into the results folder, never into the trial, where the child could read it."""
+    shutil.copytree(trial, os.path.join(outdir, "snapshots", name), symlinks=True,
+                    ignore=shutil.ignore_patterns(".git"))
+
+
+def run_turn(cmd, timeout, env, cwd):
     # own process group, so a timeout also kills the child's tools, hooks and MCP servers
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=child_env(),
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd,
                          start_new_session=True)
     try:
         out, err = p.communicate(timeout=timeout)
@@ -147,59 +239,127 @@ def run_turn(cmd, timeout):
     return out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), code
 
 
+def run_sessions(sessions, trial, outdir, cfg, turns):
+    """Run every turn, snapshotting before each one. Returns the first problem, or None."""
+    expected = model_for(cfg["smoke"])
+    earlier = []
+    for s, prompts in enumerate(sessions, 1):
+        first = None
+        for j, prompt in enumerate(prompts):
+            snapshot(trial, outdir, f"session{s}-start" if j == 0 else f"session{s}-turn{j + 1}-start")
+            stdout, stderr, code = run_turn(turn_argv(trial, prompt, j > 0, cfg), cfg["timeout"],
+                                            child_env(cfg["plugin"], trial), trial)
+            stdout, stderr = redact(stdout), redact(stderr)
+            n = len(turns) + 1
+            with open(os.path.join(outdir, f"turn{n}.jsonl"), "w", encoding="utf-8") as f:
+                f.write(stdout)
+            t = summarize(stdout.splitlines())
+            t.update(turn=n, session=s, exit_code=code, stderr_tail=stderr[-500:])
+            turns.append(t)
+            problem = turn_problem(t, expected, first, plugin=cfg["plugin"], earlier=earlier, trial=trial)
+            if problem:
+                return f"turn {n} (session {s}): {problem}"
+            if j == 0:
+                first = t["session_id"]
+        earlier.append(first)
+    return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--prompt", action="append", required=True)
+    ap.add_argument("--scenario", help="scenario file (evals/scenarios/); needs --variant")
+    ap.add_argument("--variant")
+    ap.add_argument("--prompt", action="append", dest="steps")
+    ap.add_argument("--new-session", action="append_const", const=None, dest="steps",
+                    help="the prompts after this run in a fresh session in the same trial folder")
     ap.add_argument("--project", help="template project copied into the trial folder")
-    ap.add_argument("--max-turns", type=int, required=True)
-    ap.add_argument("--max-budget-usd", type=float, required=True)
-    ap.add_argument("--permission-mode", required=True)
+    ap.add_argument("--allowed-tools", help="comma-separated, passed to claude as --allowedTools")
+    ap.add_argument("--max-turns", type=int)
+    ap.add_argument("--max-budget-usd", type=float)
+    ap.add_argument("--permission-mode")
+    ap.add_argument("--no-plugin", action="store_true", help="control arm: ./try-plugin's setup without the plugin")
     ap.add_argument("--smoke", action="store_true", help=f"harness check on {SMOKE_MODEL}, not a scenario run")
-    ap.add_argument("--timeout", type=int, default=600, help="wall-clock seconds per turn (a bad key hangs)")
+    ap.add_argument("--timeout", type=int, help="wall-clock seconds per turn (a bad key hangs); default 600")
     ap.add_argument("--run-id")
+    ap.add_argument("--dry-run", action="store_true", help="print each turn's command and start nothing")
     a = ap.parse_args(argv)
 
+    if a.scenario:
+        given = [f for f, v in (("--prompt/--new-session", a.steps), ("--project", a.project),
+                                ("--allowed-tools", a.allowed_tools), ("--max-turns", a.max_turns),
+                                ("--max-budget-usd", a.max_budget_usd), ("--permission-mode", a.permission_mode),
+                                ("--timeout", a.timeout))
+                 if v is not None]
+        if given:
+            ap.error(f"--scenario sets {', '.join(given)} itself")
+        if not a.variant:
+            ap.error("--scenario needs --variant")
+        try:
+            sc = load_scenario(a.scenario, a.variant)
+        except (OSError, ValueError, KeyError) as e:
+            ap.error(f"bad scenario: {e!r}")
+        sessions, project, spec = sc["sessions"], sc["project"], sc["spec"]
+        limits = {k: sc[k] for k in ("max_turns", "max_budget_usd", "permission_mode")}
+        allowed, timeout = sc["allowed_tools"], sc["timeout"]
+        label = f"{sc['name']}-{a.variant}"
+    else:
+        if a.variant:
+            ap.error("--variant needs --scenario")
+        try:
+            sessions = sessions_from_steps(a.steps or [])
+        except ValueError as e:
+            ap.error(str(e))
+        project, spec = a.project, None
+        limits = {"max_turns": a.max_turns, "max_budget_usd": a.max_budget_usd, "permission_mode": a.permission_mode}
+        allowed = [x for x in (a.allowed_tools or "").split(",") if x] or None
+        timeout = 600 if a.timeout is None else a.timeout
+        label = "smoke" if a.smoke else "eval"
     try:
-        check_limits(a.max_turns, a.max_budget_usd, a.permission_mode, a.timeout)
+        check_limits(limits["max_turns"], limits["max_budget_usd"], limits["permission_mode"], timeout)
     except ValueError as e:
         ap.error(str(e))
+    plugin = not a.no_plugin
+    cfg = dict(limits, smoke=a.smoke, plugin=plugin, allowed_tools=allowed, timeout=timeout)
+
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_id = a.run_id or f"{stamp}-{'smoke' if a.smoke else 'eval'}"
+    run_id = a.run_id or f"{stamp}-{label}-{'plugin' if plugin else 'control'}"
     if not RUN_ID.match(run_id):
         ap.error("--run-id may use letters, digits, '.', '_' and '-' only")
     outdir = os.path.join(RESULTS, run_id)
     if os.path.exists(outdir) or os.path.exists(os.path.join(TRIALS, run_id)):
         ap.error(f"run id {run_id} already used; pick another")
-    preflight(a.project)
 
-    trial = make_trial(run_id, a.project)
+    if a.dry_run:
+        trial = os.path.join(TRIALS, run_id)
+        env = child_env(plugin, trial)
+        changed = sorted(k for k in env if os.environ.get(k) != env[k])
+        dropped = sorted(k for k in os.environ if k not in env)
+        for s, prompts in enumerate(sessions, 1):
+            for j, prompt in enumerate(prompts):
+                print(json.dumps({"session": s, "cwd": trial, "env_set": changed, "env_dropped": dropped,
+                                  "timeout_s": timeout, "argv": turn_argv(trial, prompt, j > 0, cfg)}))
+        return 0
+
+    preflight(project)
+    trial = make_trial(run_id, project)
     os.makedirs(outdir)
-    expected = model_for(a.smoke)
     turns, problem = [], None
     try:
-        for i, prompt in enumerate(a.prompt):
-            cmd = build_argv(trial, prompt, max_turns=a.max_turns, max_budget_usd=a.max_budget_usd,
-                             permission_mode=a.permission_mode, smoke=a.smoke, resume=i > 0)
-            stdout, stderr, code = run_turn(cmd, a.timeout)
-            stdout, stderr = redact(stdout), redact(stderr)
-            with open(os.path.join(outdir, f"turn{i + 1}.jsonl"), "w", encoding="utf-8") as f:
-                f.write(stdout)
-            t = summarize(stdout.splitlines())
-            t.update(turn=i + 1, exit_code=code, stderr_tail=stderr[-500:])
-            turns.append(t)
-            problem = turn_problem(t, expected, turns[0]["session_id"] if i > 0 else None)
-            if problem:
-                problem = f"turn {i + 1}: {problem}"
-                break
+        problem = run_sessions(sessions, trial, outdir, cfg, turns)
+        snapshot(trial, outdir, "end")
     except BaseException as e:  # still write what we have, then re-raise
         problem = problem or f"runner stopped: {type(e).__name__}: {e}"
         raise
     finally:
-        valid = problem is None and len(turns) == len(a.prompt)
-        summary = {"run_id": run_id, "kind": "smoke" if a.smoke else "scenario", "requested_model": expected,
-                   "trial_dir": trial, "valid": valid, "problem": problem, "turns": turns,
-                   "limits_per_turn": {"max_turns": a.max_turns, "max_budget_usd": round(a.max_budget_usd, 2),
-                                       "permission_mode": a.permission_mode, "timeout_s": a.timeout}}
+        valid = problem is None and len(turns) == sum(len(s) for s in sessions)
+        summary = {"run_id": run_id, "kind": "smoke" if a.smoke else "scenario",
+                   "arm": "plugin" if plugin else "control", "scenario": a.scenario, "variant": a.variant,
+                   "spec": spec, "requested_model": model_for(a.smoke), "trial_dir": trial, "valid": valid,
+                   "problem": problem, "sessions": len(sessions), "turns": turns,
+                   "limits_per_turn": {"max_turns": limits["max_turns"],
+                                       "max_budget_usd": round(limits["max_budget_usd"], 2),
+                                       "permission_mode": limits["permission_mode"], "timeout_s": timeout,
+                                       "allowed_tools": allowed}}
         with open(os.path.join(outdir, "summary.json"), "w", encoding="utf-8") as f:
             json.dump(summary, f, indent=2)
     print(json.dumps(summary, indent=2))

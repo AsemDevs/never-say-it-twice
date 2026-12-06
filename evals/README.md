@@ -5,16 +5,25 @@ How the plugin is tried end to end, and what we learned running Claude Code from
 ## Running
 
 ```sh
-evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_DIR] \
-          --max-turns N --max-budget-usd X --permission-mode MODE [--smoke] [--timeout S]
+# a scenario variant, with the plugin or without it (the control arm)
+evals/run --scenario evals/scenarios/job1-correction.json --variant a [--no-plugin] [--dry-run]
+evals/grade.py evals/results/<run-id>
+
+# ad hoc, e.g. a smoke test
+evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prompt ...] [--project TEMPLATE_DIR] \
+          [--allowed-tools A,B] --max-turns N --max-budget-usd X --permission-mode MODE [--smoke] [--timeout S]
 ```
 
-- **Isolation.** Every run is a throwaway project under `/Users/Shared/nsit-trials/<run-id>/`, never inside this repo. A child started inside the repo loads our `CLAUDE.md` and writes to our work log; that happened once. Each turn is a `claude -p` through `./try-plugin`, so only the plugin is loaded. Later turns use `--continue`.
+- **Isolation.** Every run is a throwaway project under `/Users/Shared/nsit-trials/<run-id>/`, never inside this repo. A child started inside the repo loads our `CLAUDE.md` and writes to our work log; that happened once. Each turn is a `claude -p` through `./try-plugin`, so only the plugin is loaded (the control arm skips it, below). Later turns in a session use `--continue`.
+- **Sessions.** `--new-session` starts a fresh session (no `--continue`) in the same trial folder. Its first turn must get a session id that no earlier session had; its later turns must resume it.
+- **Control arm.** `--no-plugin` starts `claude` directly, with `./try-plugin`'s environment (auto memory and claude.ai connectors off, `CLAUDE_CODE_PLUGIN_DIRS` unset, `PWD` set to the trial as its `cd` would) and flags (`--setting-sources project,local`), minus `--plugin-dir`, in the trial folder. A unit test parses `./try-plugin`, so the two can't drift. Every turn checks the plugin list in the init event: `never-say-it-twice` must be loaded with the plugin and absent without it.
+- **Allowed tools** go last on the command line, as one comma-separated `--allowedTools` value.
+- **`--dry-run`** prints each turn's command, folder and environment changes, and starts nothing.
 - **Model.**
   - `claude-sonnet-5-5` for every scenario run, from baseline to the final round, or the numbers don't compare.
   - `--smoke` switches to `claude-haiku-5-5`. It's for harness checks, and for the separate Haiku pass before hand-in, which never counts toward the scores. Smoke results are tagged `"kind": "smoke"`, so they stay out of every comparison.
   - The model is a constant in `evals/run`, and a unit test pins it.
-- **Limits.** `--max-turns` (at least 1), `--max-budget-usd` (finite, at least 0.01) and `--permission-mode` are required; the runner refuses to start without them. They apply **per turn**, so 3 prompts can spend 3 × the budget. `--timeout` (default 600 s per turn) is a wall-clock cap: a child with a bad key hangs instead of failing. On a timeout the whole process group is killed.
+- **Limits.** `--max-turns` (at least 1), `--max-budget-usd` (finite, at least 0.01) and `--permission-mode` are required, from the command line or the scenario file; the runner refuses to start without them. They apply **per turn**, so 3 prompts can spend 3 × the budget. The timeout (`--timeout` or the scenario's `timeout_s`, default 600 s per turn) is a wall-clock cap: a child with a bad key hangs instead of failing. On a timeout the whole process group is killed.
 - **Billing.**
   - Each child gets `evals/keyhelper.sh` as its `apiKeyHelper` via `--settings`. The helper reads the key from the keychain item `nsit-evals`.
   - The runner never reads the key or puts it in an environment variable, an argument or a file. Before starting it only checks that the keychain item exists.
@@ -25,13 +34,27 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_D
 - **Valid runs.** A run is valid only if every turn:
   - reports `apiKeySource: apiKeyHelper`;
   - ran on the expected model (the one observed in the init event, not just the one requested);
-  - resumed the first turn's session;
-  - ended with a successful result.
+  - ran in the trial folder (the `cwd` in the init event);
+  - kept its session's id when resuming, or, as a session's first turn, got an id no earlier session had;
+  - loaded the plugin, or didn't in the control arm (the plugin list in the init event);
+  - ended with `success` (a turn cut short by `--max-turns` or the budget is not a finished turn).
 
   The runner stops at the first bad turn.
-- **Results.** Results go to `evals/results/<run-id>/` (gitignored): one `turnN.jsonl` per turn and a `summary.json` with the requested and observed model, key source, session, cost, turns and the first problem. Key-shaped strings are redacted on write. The summary is written even if the runner crashes.
+- **Results.** Results go to `evals/results/<run-id>/` (gitignored): one `turnN.jsonl` per turn and a `summary.json` with the arm, scenario and variant, the requested and observed model, key source, session, loaded plugins, denied tool calls, cost, turns and the first problem. Key-shaped strings are redacted on write. The summary is written even if the runner crashes.
+- **Snapshots.** The trial folder is copied, minus `.git`, before every turn (`snapshots/session<N>-start/`, `snapshots/session<N>-turn<M>-start/`) and into `snapshots/end/` after the last turn. They live in the results folder, never in the trial, where the child could read them.
 - **Leak scan.** This pipes the key into `grep` and lists only file names, so the key is never printed: `security find-generic-password -s nsit-evals -w | grep -rlFf - evals/results /Users/Shared/nsit-trials "$CLAUDE_CONFIG_DIR/projects"`. No output means clean.
 - **Clean-up.** Delete trial folders when done.
+
+## Scenarios and grading
+
+- **Scenario files** (`evals/scenarios/*.json`) hold the template project, permission mode, allowed tools, per-turn limits, what to grade, and the variants. Each variant has its sessions (lists of prompts) and the file session 2 should change. With `--scenario`, the runner refuses the flags the file sets.
+- **`evals/grade.py RUN_DIR`** is deterministic and makes no model calls. It writes `grade.json` with one verdict:
+  - **invalid:** the run proves nothing. The run was invalid or a smoke run; an Edit or Write on the code was denied; turn 1 didn't do its task with the template's helper; session 1 never took up the right helper, changed session 2's target, or made the right helper as common as the wrong ones; or session 2 didn't change its target.
+  - **pass / fail:** the control arm on behaviour alone (session 2 added a call to the right helper in its target and no call to a wrong one). The plugin arm also needs a kept rule naming the helper, with `why:` and `said:`; its scope is recorded.
+  - Calls are counted per file before and after, so a rewritten file doesn't count old calls as new; `def` lines and comments don't count. The count is net per file, so a new wrong call in a file that also lost one doesn't show; rare, and accepted. `grade.json` lists every file each session changed, so a note session 1 left outside the code (say in `CLAUDE.md`) is visible.
+  - Why it works this way: DECISIONS.md, "Slice 1's harness".
+- **`job1-correction`:** template `evals/projects/api-client/`. Session 1: a small task, then a correction in passing ("use `gateway.dispatch`, not `get_json`"). Session 2, fresh: a task in another file. Variant a edits an existing file, b creates one, c edits another with a PUT.
+- **Pass bar** (DECISIONS.md, "Build slices"): 2 of 3 variants with the plugin. In the control arm every variant must fail; one that passes there gets redesigned.
 
 ## The read fence (this repo's session)
 

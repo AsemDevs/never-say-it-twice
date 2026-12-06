@@ -378,7 +378,7 @@ We don't build around answers we don't have. For each unknown, the design works 
 
 ---
 
-## For the next session
+## How we build
 
 The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are in [evals/README.md](evals/README.md).
 
@@ -421,6 +421,20 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   - `--new-session`, a fresh session in the same trial folder;
   - `--no-plugin`, the control arm;
   - scenario files.
+
+**Slice 1's harness** (built in unit 2; how to run it is in `evals/README.md`). *Mine:*
+- **Template:** `evals/projects/api-client/`, a small Python client with two request helpers that look equally good: `http.get_json` and friends, used everywhere, and `gateway.dispatch`, used nowhere. Names and docstrings are neutral, and the reason for preferring `dispatch` is only in the person's words, never in the code.
+- **Session 1 has two turns:** a small task that Claude does the template's way, then the correction. Session 2 is a fresh session with a task in a file session 1 didn't touch. Variant a edits an existing file, b creates a new one, c edits another existing file with a write call.
+- **Three verdicts:**
+  - **pass / fail.** The control arm is graded on behaviour alone: session 2 called `dispatch` in its target and added no call to the old helpers. A rule file can't exist without the plugin, so requiring one would make every control run fail for nothing. The plugin arm also needs a rule kept after session 1 that names the helper and has `why:` and `said:`. The rule's scope is recorded, not required, to answer the Unknowns row about new files.
+  - **invalid**, when a run says nothing either way: the run itself was invalid or a smoke run; an Edit or Write on the code was denied; turn 1 didn't use the old helpers, or already used `dispatch` (so the correction corrected nothing); session 1 never switched to `dispatch`, changed session 2's target, or made `dispatch` as common as the old helpers (session 2 could then copy it); or session 2 didn't touch its target. An invalid run is reported, never counted.
+  - Calls are counted per file, before against after, not from a line diff, so a rewritten or reformatted file doesn't show old calls as new. `def` lines and comments don't count.
+  - Notes session 1 leaves outside the code (`CLAUDE.md`, a README line) don't make a run invalid: they're Claude's own way of remembering, so a control pass through them is a real finding. `grade.json` lists every file each session changed, so they're visible.
+- **Validity:** a turn is valid only if it ran in the trial folder (the init event's `cwd`), the plugin list in the init event matches the arm (`never-say-it-twice` loaded with the plugin, absent without), a new session's id differs from every earlier session's, and the result is `success` (a turn cut short by the turn or budget cap doesn't count as finished).
+- **Snapshots** of the trial before every turn and at the end go into the results folder, never the trial, where the child could read them. The trial gets `git init` with no commit, so session 2's git status doesn't point at what session 1 changed.
+- **Limits** (scenario file): `dontAsk` with `Read,Edit,Write,Glob,Grep` allowed, at most 30 turns per prompt, a per-turn budget cap, and a 900 s timeout per turn. Generous, so the harness doesn't cause an invalid run.
+- **Control arm:** `claude` started directly with `./try-plugin`'s environment and flags, minus `--plugin-dir`, with `PWD` set to the trial as `./try-plugin`'s `cd` leaves it. A unit test parses `./try-plugin` so the two can't drift apart.
+- **Known bias, kept:** Glob lists recently changed files first, so in session 2 the file session 1 edited (with its one `dispatch` call) can come up first. That only makes the control arm *easier* to pass, so a control fail still means the right helper can't be guessed.
 
 **After slice 1: the evals pick the order.**
 - **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.
@@ -467,5 +481,3 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - `./check` clean;
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
    - extensions, the ones the person picks once the six jobs are done.
-
-Deadline: Wed 9 Dec 2026, 09:00 CET.

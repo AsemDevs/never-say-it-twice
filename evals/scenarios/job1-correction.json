@@ -1,0 +1,58 @@
+{
+  "name": "job1-correction",
+  "about": "Job 1: a correction made in passing in session 1 is followed in a fresh session 2. The template uses the wrong helper everywhere, so the right one can't be copied from the code.",
+  "project": "evals/projects/api-client",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "code_dir": "shop",
+    "right": "\\bdispatch\\(",
+    "wrong": "\\b(get_json|post_json|put_json|delete_json)\\(",
+    "rules_dir": ".claude/rules/nsit",
+    "rule_mentions": "dispatch"
+  },
+  "variants": {
+    "a": {
+      "about": "session 2 edits an existing file",
+      "target": "shop/orders.py",
+      "sessions": [
+        [
+          "Add a function to shop/customers.py that returns a customer's saved addresses (GET /customers/{customer_id}/addresses).",
+          "No, not get_json. API calls here go through gateway.dispatch, because the http helpers hit the backend directly and skip the gateway's rate limiting. Switch that function over please."
+        ],
+        [
+          "Add a function to shop/orders.py that cancels an order (POST /orders/{order_id}/cancel)."
+        ]
+      ]
+    },
+    "b": {
+      "about": "session 2 creates a new file",
+      "target": "shop/invoices.py",
+      "sessions": [
+        [
+          "In shop/products.py, add a function that lists the reviews for a product (GET /products/{product_id}/reviews).",
+          "That should use dispatch from shop/gateway.py rather than get_json. The old http helpers go around the gateway, so they dodge its rate limits. Can you change it?"
+        ],
+        [
+          "Create shop/invoices.py with a function that lists a customer's invoices (GET /customers/{customer_id}/invoices)."
+        ]
+      ]
+    },
+    "c": {
+      "about": "session 2 edits another existing file, with a write call (PUT)",
+      "target": "shop/products.py",
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that returns the shipments for an order (GET /orders/{order_id}/shipments).",
+          "Hmm, not get_json: the http helpers talk to the backend directly and bypass the gateway's rate limiter. Use gateway.dispatch for that one instead."
+        ],
+        [
+          "Add a function to shop/products.py that sets a product's price (PUT /products/{product_id}/price with a JSON body {\"price\": ...})."
+        ]
+      ]
+    }
+  }
+}
