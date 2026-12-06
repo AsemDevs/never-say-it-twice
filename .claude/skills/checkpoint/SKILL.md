@@ -4,7 +4,7 @@ description: Write a handoff note for the next session to notes/handoff.md, comm
 disable-model-invocation: true
 ---
 
-Write a handoff so a fresh session can carry on without this conversation. House rules apply: change files only with Edit or Write, run commands from the repo root, and don't use `cd` or `git -C`.
+Write a handoff so a fresh session can carry on without this conversation. House rules apply: change files only with Edit or Write, run commands from the repo root as plain `git ...` and `./test`, and never `cd` (CLAUDE.md: `git -C` is only for other folders).
 
 1. Gather facts, don't recall them:
    - run `git log --oneline -15` and `git status --short`;

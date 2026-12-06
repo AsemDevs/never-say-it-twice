@@ -4,7 +4,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 
 ## Working rules
 
-- Smallest diff that does the job.
+- Smallest diff that does the job cleanly. If the code you touch needs tidying for the change, do that first as its own `refactor:` commit, with tests passing before and after.
 - When told "don't change anything yet" or "don't build yet", only the work-log entry gets written.
 - No "done" without proof: show the `./test` output, and eval output when behaviour changed.
 - Errors surface: no `|| true`, no swallowed exceptions. The one exception is the plugin's documented exit-0 step-aside (DECISIONS §17).
@@ -14,8 +14,8 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
   - never push without asking.
 - Change files with Edit or Write, never python or sed through Bash, so the guards and the diff see every change.
-- No `cd` in compound commands. Use `git -C` and absolute paths; otherwise the read fence gets in the way.
-- Brief subagents with the same rules. The `reviewer` is the exception: it runs plain `git` from the repo root, because its guard refuses `git -C`.
+- Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
+- Brief subagents with the same rules.
 - Decide details yourself and record them in DECISIONS.md as *mine*. Look facts up (the `researcher` agent) or test them rather than asking. Don't build on unknown answers.
 - The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
 - Evals:

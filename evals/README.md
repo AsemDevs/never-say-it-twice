@@ -37,8 +37,8 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_D
 
 - **What it is:** `permissions.blockReadsOutsideWorkingDirectories`, plus `/Users/Shared/nsit-trials` as an extra working directory. Read, Grep and Glob outside the repo and the trials folder are refused. So are Bash commands that *name* a path outside them.
 - **Best-effort against Bash.** A command that reaches outside without naming the path (a `cd` first, a variable, a script) isn't caught. There's no Bash sandbox: see probe 2.
-- **Rule that follows:** no `cd` in compound commands. Use `git -C` and absolute paths, or the fence refuses or prompts.
-- **Permission rules match the start of the command.** `.claude/settings.json` therefore repeats the push `ask` rule and the deny rules in a `git -C *` form.
+- **Rule that follows:** never `cd`. Run commands from the repo root, and use `git -C` and absolute paths only for other folders, such as trial projects. Otherwise the fence refuses or prompts.
+- **Permission rules match the start of the command.** So the push `ask` rule also has a `git * push *` form, which catches `git -C <dir> push`, `git --no-pager push` and the like. A false match, such as a message containing "push", only costs a prompt. The deny rules cover only the plain, obvious forms; see DECISIONS.md, "Repo setup".
 
 ## Probe results (6 Dec 2026, Claude Code 2.1.337)
 

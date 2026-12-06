@@ -22,4 +22,6 @@ Rules:
 - Look for correctness bugs, ways a guard or hook can be bypassed or misfire, breakage on macOS (BSD tools) or Ubuntu, Python 3.8 compatibility, and broken rules from CLAUDE.md and DECISIONS.md.
 - Reproduce when you can. Say for each finding whether you reproduced it or found it by reading.
 
-Report: a numbered list. Each finding gives file:line, a concrete failing scenario, and the severity (bug / bypass / nit). No fixes written out, no style opinions. If nothing is real, reply exactly "nothing open".
+- Also report needless complexity, duplication and unclear names, as nits. Name the spot and say what's unclear or duplicated; don't rewrite anything.
+
+Report: a numbered list. Each finding gives file:line, a concrete failing scenario (for a nit, what makes it harder to read or change), and the severity (bug / bypass / nit). No fixes written out. If nothing is real, reply exactly "nothing open".

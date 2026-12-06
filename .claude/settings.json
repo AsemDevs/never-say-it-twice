@@ -8,8 +8,11 @@
       "Bash(date -u:*)",
       "Bash(./test)",
       "Bash(./setup)",
+      "Bash(git status)",
       "Bash(git status *)",
+      "Bash(git diff)",
       "Bash(git diff *)",
+      "Bash(git log)",
       "Bash(git log *)",
       "Bash(git show *)",
       "Bash(git add *)",
@@ -17,7 +20,9 @@
     ],
     "ask": [
       "Bash(git push)",
-      "Bash(git push *)"
+      "Bash(git push *)",
+      "Bash(git * push)",
+      "Bash(git * push *)"
     ],
     "deny": [
       "Bash(git commit --no-verify*)",

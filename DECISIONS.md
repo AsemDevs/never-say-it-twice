@@ -385,6 +385,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
 - **Commit gate:** committed git hooks in `.githooks/`, switched on by `./setup` and a SessionStart hook. Plain deny rules cover the obvious `--no-verify` and `-n` forms. There is **no extra guard against disguised hook skips**: three rounds of a shell-parsing guard either missed cases or refused normal commit messages. The plugin needs the time more. CI running `./test` on push, with push asking first, is the backstop.
 - **Read fence:** the permission setting `blockReadsOutsideWorkingDirectories`, with the trials folder as a working directory. There's no Bash sandbox: it failed twice, see `evals/README.md`. The fence is best-effort against Bash.
+- **No separate code-improver agent.** Quality is covered three ways: as a rule for the builder (CLAUDE.md: smallest clean diff, tidy first in its own refactor commit), as a finding for the reviewer (complexity, duplication and unclear names reported as nits), and as one `/simplify` pass on `solution/` before hand-in. A fourth agent would only overlap with those.
 - **Evals:** one fixed model, `claude-sonnet-5-5`, for every scenario run from baseline to the final round. Haiku is only for harness smoke tests and the separate pre-hand-in check. Children bill to the `nsit-evals` key through a per-child `apiKeyHelper`.
 
 ### Build order
@@ -421,6 +422,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - re-check anchors after edits (§10, §12, §14).
 7. **Finishing:**
    - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
+   - one `/simplify` pass on `solution/`, then the reviewer, then `./test`;
    - the demo video;
    - `./check` clean;
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
