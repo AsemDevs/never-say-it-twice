@@ -478,6 +478,6 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
    - one `/simplify` pass on `solution/`, then the reviewer, then `./test`;
    - the demo video;
-   - `./check` clean;
+   - `./check` clean, then `continue-on-error` removed from CI's `check` job (set until then at the person's ask, 6 Dec, so a run's result is `test`'s alone);
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
    - extensions, the ones the person picks once the six jobs are done.

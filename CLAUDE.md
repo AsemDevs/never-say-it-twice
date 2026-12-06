@@ -19,7 +19,8 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - Commits:
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
-  - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push.
+  - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push;
+  - each unit's report ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings and the number of fix rounds. A unit is done only when every leg of CI's `test` job on the pushed head is green (`gh run`, which prompts).
 - Files go through the file tools: Read to look, Grep to search (plain `grep` when the session has no Grep tool), Edit or Write to change, even the same change in many places. Never sed, awk or inline python: they hit the read fence and stop the run until the person approves, and they hide changes from the guards and the diff. A check that needs python goes in a script in the repo.
 - Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
 - Brief subagents with the same rules.
