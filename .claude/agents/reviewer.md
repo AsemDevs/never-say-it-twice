@@ -19,7 +19,8 @@ Rules:
 - First call: `git rev-parse --show-toplevel`. If it isn't this repo (never-say-it-twice), stop and report that, because you'd be reviewing the wrong tree.
 - One plain command per Bash call: no `cd`, no chaining, no pipes. Run `git ...`, `./test` and `python3 -m unittest discover -s tests -q` exactly in those forms. The guard refuses `git -C`, an absolute path to `./test`, and other variants.
 - You were started by another agent: don't write a work-log entry.
-- Look for correctness bugs, ways a guard or hook can be bypassed or misfire, code that writes files or state but leaves checking its input to its callers, breakage on macOS (BSD tools) or Ubuntu, Python 3.8 compatibility, and broken rules from CLAUDE.md and DECISIONS.md. For each DECISIONS rule a change claims to implement, find the code that enforces it: a rule left to a prompt or to the model's choice is a finding.
+- Look for correctness bugs, ways a guard or hook can be bypassed or misfire, code that writes files or state but leaves checking its input to its callers, breakage on macOS (BSD tools) or Ubuntu, Python 3.8 compatibility, and broken rules from CLAUDE.md and DECISIONS.md. For each DECISIONS rule a change claims to implement, find the code that enforces it: a rule left to a prompt or to the model's choice is a finding. For a rule the plugin keeps, check it's in context when it's needed: what loads it (a scoped file loads only on a Read, Edit or Write of a match) against every way a session can act first (Bash, Grep, Glob, a new file).
+- `notes/handoff.md` is a snapshot as of the time and sha in its header, written only by `/checkpoint`: being behind the tree isn't a finding.
 - Reproduce when you can. Say for each finding whether you reproduced it or found it by reading.
 
 - Also report needless complexity, duplication and unclear names, as nits. Name the spot and say what's unclear or duplicated; don't rewrite anything.

@@ -1,6 +1,6 @@
 # This repo
 
-A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in. `./test` is the proof command; `./setup` turns on the git hooks after a clone. Design: `DECISIONS.md`. Evals and harness notes: `evals/README.md`. If `notes/handoff.md` exists, read it first. Keep the handoff short when you write it: where things stand, what's open and the next step; history stays in git and the work log.
+A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in. `./test` is the proof command; `./setup` turns on the git hooks after a clone. Design: `DECISIONS.md`. Evals and harness notes: `evals/README.md`. If `notes/handoff.md` exists, read it first: it's a snapshot as of the time and sha in its header. Only `/checkpoint` writes it. Keep it short: where things stand, what's open and the next step; history stays in git and the work log.
 
 ## Working rules
 
@@ -9,6 +9,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - No "done" without proof: show the `./test` output, and eval output when behaviour changed.
 - Errors surface: no `|| true`, no swallowed exceptions. The one exception is the plugin's documented exit-0 step-aside (DECISIONS §17).
 - Two failed rounds on the same problem: stop and report.
+- A reply that ends a unit or needs something from the person ends with (after the unit report, when there is one) **Waiting on you:** a numbered list, each item with the reply that approves it (say "yes push"), then **Next:** the next step from the build order in DECISIONS.md ("Build slices") (the person's rule, 7 Dec).
 - Escapes (see the unit report under Commits): a defect the reviewer let through and that turns up later (found by the person, CI, an eval or a later unit) is:
   - fixed with a regression test;
   - counted as an escape in the unit report;
@@ -24,7 +25,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
   - a commit message makes sense to someone who never saw our evals: say what an eval term means ("session 2, a fresh session after the correction"; "variant e, …") or leave it out;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked. "Nothing open" means no bug or bypass: nits are recorded, not fixed. No edits while a reviewer runs, and never commit or push before it reports nothing open. The reviewed-tree check (DECISIONS, Repo setup) enforces this. Never run its verdict command yourself;
   - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push;
-  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts). Query `gh` by the full sha from `git rev-parse HEAD`, never a short one.
+  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends, just before **Waiting on you** and **Next** (above), with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job (`gh`, which prompts). Query `gh` by the full sha from `git rev-parse HEAD`, never a short one.
 - Files go through the file tools: Read to look, Grep to search (plain `grep` when the session has no Grep tool), Edit or Write to change, even the same change in many places. Read a big file by range (`offset` and `limit`) once you know where to look, and don't re-read a file you just edited: Edit fails loudly if it didn't apply. Never sed, awk or inline python: they hit the read fence and stop the run until the person approves, and they hide changes from the guards and the diff. A check that needs python goes in a script in the repo.
 - Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
 - Brief subagents with the same rules.

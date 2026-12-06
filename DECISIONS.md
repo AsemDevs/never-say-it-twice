@@ -469,8 +469,15 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
     - My three reproductions (two `-p` on `claude-sonnet-5-5`, one interactive on Opus 5.5 with the person's prompts) all kept the rule scoped the same way. Each session 2 happened to read a file in the package's folder, so the rule loaded and was followed.
     - **Approved:**
       - job 1 variant e, a command rule needed before any file in scope is touched, shown to fail three times on `claude-sonnet-5-5` before the fix. Like variant d, it is reported apart from the 2-of-3 pass bar, because it proves a failure rather than scoring the job;
-      - the fix: the store routes command rules to `project.md` whatever the tag's scope, the reminder asks for that, and a regression test covers it;
-      - a `reviewer.md` line for this kind of miss.
+      - ~~the fix: the store routes command rules to `project.md` whatever the tag's scope~~, replaced by the next bullet;
+      - **the fix, revised** (*agreed*, the person's call, 7 Dec, after I weighed a command word list against a pointer). The miss isn't only about commands: any rule needed before Claude opens a file in scope can miss, such as a command, a Grep or Glob search, or a new file written blind.
+        - **The pointer:** the store keeps a generated block in `project.md`'s header, one line per scoped rule file, saying which files it covers and to read it before changing, creating or running anything for them. `project.md` loads at launch.
+        - **The evals decide.** If variant e or f still misses with the pointer, the fix switches to putting each rule's one-line text in `project.md`, with no new debate.
+        - **§2 changes only if the pointer passes.**
+        - Regression tests cover it.
+        - After the fix: e ×3, e ×1 with Bash allowed so its commands really run (the person's call), f ×3, and a, b, c ×1. I ask before each batch;
+      - **variant f** (*agreed*, 7 Dec), a rule that isn't a command, needed before any file in scope is opened: a new cli command file written without reading anything in `packages/cli`, graded on the first Write's content. **It has to fail before the fix, or it proves nothing**;
+      - a `reviewer.md` line for this kind of miss (*agreed*, 7 Dec, merged into its "For each DECISIONS rule" line).
     - **Variant e, as built** (*mine*, 6 Dec; how it runs is in `evals/README.md`):
       - It lives in its own scenario file, `job1-recall.json`, because it needs its own template and grader, and the runner takes one of each per file. So the runner didn't change.
       - **Template:** `evals/projects/cli-workspace/`, a tiny npm-workspaces project. Its `CLAUDE.md` says to check a change with `npm test` from the root. The cli package has `test` and `quick-check` scripts that look equally plain, and the reason to prefer `quick-check` is only in the person's words. a, b and c's template is untouched, so their results still stand.
