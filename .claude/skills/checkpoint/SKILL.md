@@ -9,10 +9,13 @@ Write a handoff so a fresh session can carry on without this conversation. House
 1. Gather facts, don't recall them:
    - run `git log --oneline -15` and `git status --short`;
    - note whether DECISIONS.md already has uncommitted edits before you touch it;
-   - read the latest `evals/results/*/summary.json` run ids, if any;
-   - read the "Build order" in DECISIONS.md.
+   - read the latest `evals/results/*/summary.json` run ids, and any `grade.json` next to them;
+   - read "Build slices" in DECISIONS.md.
 2. Overwrite `notes/handoff.md` with the Write tool. Keep it short and factual:
-   - **Where we are:** each build-order step marked done, in progress or not started.
+   - **Where we are:**
+     - each slice built so far, marked done or in progress, with its scenario's latest graded result (from `evals/results/*/grade.json`, if any);
+     - the candidate for the next slice, if the eval set has run;
+     - the state of each Finishing item.
    - **Done since the last checkpoint, with proof:** commits and eval run ids with model and outcome.
    - **Open:** unfinished work, unresolved reviewer findings, failing or skipped checks, and questions waiting for the person.
    - **Decisions taken:** for each, say whether it is recorded in DECISIONS.md. If one isn't, add it there now (marked *mine* or *agreed*), but only if DECISIONS.md had no uncommitted edits before; otherwise list it in the handoff for the person.

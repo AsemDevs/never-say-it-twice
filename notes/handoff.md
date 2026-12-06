@@ -1,10 +1,10 @@
 # Handoff
 
-Written by /checkpoint on 6 Dec 2026, after the repo setup session.
+Written by /checkpoint on 6 Dec 2026, after the repo setup session. Edited by hand later that day for the switch to vertical slices.
 
 ## Where we are
 
-Repo setup is **done**. The plugin build order (DECISIONS.md, "Build order") has **not started**:
+Repo setup is **done**. The plugin hasn't started. On 6 Dec the layered build order below became a backlog: we now build vertical slices, and after slice 1 the evals pick the order (DECISIONS.md, "Build slices"). The old table, kept for reference:
 
 | Step | State |
 |---|---|
@@ -38,7 +38,7 @@ Eval runs (both harness smoke runs, not scenario runs):
 
 - **CI annotation:** `actions/checkout@v4` and `actions/setup-python@v5` target the deprecated Node.js 20 (forced onto 24 for now).
 - **`./check` is red, as expected:**
-  - README is still the brief, and `solution/` is empty (build order step 7);
+  - README is still the brief, and `solution/` holds only `plugin.json` (Finishing, and the slices);
   - WARN: three old work-log entries contain a shared-folder path, which can't be edited;
   - `claude plugin validate` warns about a missing LICENSE (directory check only, it doesn't fail).
 - **Known and accepted (recorded in DECISIONS.md "Repo setup" or `evals/README.md`):**
@@ -56,14 +56,21 @@ Eval runs (both harness smoke runs, not scenario runs):
   - one fixed eval model `claude-sonnet-5-5`;
   - Haiku only for smoke tests and the separate pre-hand-in check;
   - no code-improver agent, with the `/simplify` pass in Finishing.
+- **In DECISIONS.md "Build slices"** (6 Dec): vertical slices, slice 1 = one correction remembered end to end, then the evals pick the order; pass bar, slice-1 scope and known gaps marked *mine*.
 - **Working rules in CLAUDE.md:**
-  - commit per unit, after `./test` and the reviewer;
+  - commit per unit, after `./test` and the reviewer, then a push the person approves (6 Dec);
   - Edit/Write only;
   - never `cd`, `git -C` only for other folders;
   - eval children only in throwaway projects under the shared trials folder.
 
 ## Next step
 
-Start build order step 1, the shared core, beginning with the `sh` launcher (DECISIONS §17, plus the launcher notes in `evals/README.md`). Write tests for it under `tests/` first.
+Slice 1's eval-harness unit (DECISIONS.md, "Build slices"):
+- in `evals/run`: `--new-session` and `--no-plugin`;
+- scenario files;
+- `evals/grade.py`;
+- the api-client template;
+- the job-1 scenario.
+Then run its control arm once: it must fail.
 
 First command: `./test`, to confirm the tree is green before starting.

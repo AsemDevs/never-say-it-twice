@@ -12,7 +12,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - Commits:
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
-  - never push without asking.
+  - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). The push prompts, and it only goes when the person approves. Never push in any other way, or without that approval. A `/checkpoint` commit stays local until the next unit's push.
 - Change files with Edit or Write, never python or sed through Bash, so the guards and the diff see every change.
 - Never `cd`. Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence.
 - Brief subagents with the same rules.

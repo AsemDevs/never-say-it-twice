@@ -369,6 +369,7 @@ We don't build around answers we don't have. For each unknown, the design works 
 | Does the scorer read `state.json` and `retired.md` too? | It reads only the rules | It reads everything kept | Every JSON entry carries its rule id, so the why is one lookup away, and every file is scrubbed. |
 | Is an API key set on the scoring machine? | Yes | No | Doesn't matter: the plugin makes no model calls (§18). |
 | `python3` | Present, which we count on | Missing or broken | The launcher checks it and steps aside with a notice (§17). |
+| Does a scoped rule load before Claude *creates* a new matching file? (untested: §1 only tested a Read of an existing file) | It loads on the Write, before the content is decided | It loads after, so the first new file misses the rule | Slice 1's eval has one variant that edits an existing file and one that creates a new one, and records the scope Claude chose. If the new-file variant fails, that's a design finding for a later slice, for example widening the scope or adding it through `UserPromptSubmit` context. |
 
 ## Deferred
 
@@ -388,7 +389,46 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - **No separate code-improver agent.** Quality is covered three ways: as a rule for the builder (CLAUDE.md: smallest clean diff, tidy first in its own refactor commit), as a finding for the reviewer (complexity, duplication and unclear names reported as nits), and as one `/simplify` pass on `solution/` before hand-in. A fourth agent would only overlap with those.
 - **Evals:** one fixed model, `claude-sonnet-5-5`, for every scenario run from baseline to the final round. Haiku is only for harness smoke tests and the separate pre-hand-in check. Children bill to the `nsit-evals` key through a per-child `apiKeyHelper`.
 
-### Build order
+### Build slices (6 Dec)
+
+**Agreed with the person:**
+- We build vertical slices, not layers. Each slice is one behaviour that works end to end, from what the person says to what the next session does, and takes only the thin piece of each layer it needs.
+- Slice 1 is one correction remembered end to end.
+- After slice 1, the evals pick what comes next.
+- Job 6 and the secrets gate are never cut from the eval set.
+- Fake secrets are built at runtime.
+- Every unit ends with a push that the person approves (CLAUDE.md, Commits).
+
+**Mine:** everything else in this section.
+- **Pass bar:** a scenario passes when at least 2 of its 3 variants pass, one run each, and any miss is explained. In the control arm (no plugin), **every** variant must fail. A variant that passes without the plugin can be guessed from the code, so it gets redesigned. A slice is done when its scenario passes, `./test` is green and the reviewer has nothing open.
+
+**Slice 1: a correction, remembered next session.** Its scenario is the job-1 scenario of the eval set.
+- **What it does:** session 1, the person corrects Claude in passing. Claude closes its reply with an `<nsit add>` tag, and the Stop hook writes the rule with why, source and scope. Session 2 is a fresh session: the rule loads by itself and Claude follows it.
+- **What it takes:**
+  - `hooks.json` with `UserPromptSubmit` and `Stop` only;
+  - the launcher with the timed `python3 -c ''` check, uncached (§17);
+  - the entry point that never blocks;
+  - an excerpt saved on every prompt, with the reminder line on a word hit (§5, §6, §11);
+  - Stop parsing `add` tags and writing the §8 format, once per turn;
+  - `state.json` storing `until`, `anchor` and `guard` raw, unchecked and unused until a later slice needs them;
+  - the full scrubber (§15);
+  - an exact-duplicate refusal on normalised text.
+- **Left out on purpose:** the Stop backstop, `replace`/`end`, caps and overlap dedupe, expiry and anchors, guards and blocking, failure pairing, proposals, SessionStart and the cached python check. The evals show which of these matter first.
+- **Known gaps until SessionStart lands** (departures from §17 and the Unknowns table):
+  - a missing or broken `python3` makes the plugin step aside silently, with no notice;
+  - session notes in the plugin data folder aren't cleaned up.
+- **Its proof:** a two-session eval scenario on a template project, where the right helper can't be guessed from the code, run with the plugin and without it (a control arm that must fail). A deterministic grader checks the rule file and the code session 2 wrote. It needs three runner changes, recorded in `evals/README.md` when they're built:
+  - `--new-session`, a fresh session in the same trial folder;
+  - `--no-plugin`, the control arm;
+  - scenario files.
+
+**After slice 1: the evals pick the order.**
+- **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.
+- **Timebox:** 4 hours, starting when the eval-set unit starts. Within it, job 6 ("stop a rule being broken again") and the secrets gate are built first. When the time is up, the baseline runs with whatever scenarios exist.
+- **Choosing the next slice:** the failing scenario with the best score at stake for its effort. A failing secrets gate always comes first. Each slice turns one scenario green with no regressions, and the full set runs again after it.
+- **Fake secrets:** tests, graders and scenarios build them at runtime from harmless pieces. No file in the repo holds a key-shaped literal, because `./check`'s secret scan has already failed on one.
+
+**The backlog.** These are the former build order, now the pieces slices draw from. Items 1–6 come in whatever order the evals pick. Item 7, Finishing, always comes last.
 
 1. **Shared core** (Python standard library):
    - the `sh` launcher (§17);

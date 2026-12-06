@@ -5,7 +5,7 @@ on:
   pull_request:
 
 # Two separate jobs: `test` is the clean green signal; `check` stays red until the README and solution/
-# are done (build order step 7). Neither is allowed to fail quietly.
+# are done (Finishing, in DECISIONS.md "Build slices"). Neither is allowed to fail quietly.
 jobs:
   test:
     runs-on: ${{ matrix.os }}
