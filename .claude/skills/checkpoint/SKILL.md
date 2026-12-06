@@ -1,0 +1,23 @@
+---
+name: checkpoint
+description: Write a handoff note for the next session to notes/handoff.md, commit it, and tell the person to /clear. Only the person starts this.
+disable-model-invocation: true
+---
+
+Write a handoff so a fresh session can carry on without this conversation. House rules apply: change files only with Edit or Write, run commands from the repo root, and don't use `cd` or `git -C`.
+
+1. Gather facts, don't recall them:
+   - run `git log --oneline -15` and `git status --short`;
+   - note whether DECISIONS.md already has uncommitted edits before you touch it;
+   - read the latest `evals/results/*/summary.json` run ids, if any;
+   - read the "Build order" in DECISIONS.md.
+2. Overwrite `notes/handoff.md` with the Write tool. Keep it short and factual:
+   - **Where we are:** each build-order step marked done, in progress or not started.
+   - **Done since the last checkpoint, with proof:** commits and eval run ids with model and outcome.
+   - **Open:** unfinished work, unresolved reviewer findings, failing or skipped checks, and questions waiting for the person.
+   - **Decisions taken:** for each, say whether it is recorded in DECISIONS.md. If one isn't, add it there now (marked *mine* or *agreed*), but only if DECISIONS.md had no uncommitted edits before; otherwise list it in the handoff for the person.
+   - **Next step:** the exact next thing to do, and the first command to run.
+3. Run `./test` now, after the writes, so its result covers exactly what will be committed. Add that result to the handoff only if you edit nothing else afterwards.
+4. Run `git status --short` again. Commit (`git add -A`, then `git commit -m "docs: checkpoint handoff"`) only if `./test` passed and the only changes are `notes/handoff.md`, your own DECISIONS.md addition and `.worklog/` entries. Otherwise don't commit, and say in the reply what is uncommitted and why.
+5. Write this reply's work-log entry last, saying what actually happened, including the commit hash or why there was none. It stays untracked until the next commit, which is fine: the stop hook ignores `.worklog/`.
+6. End the reply with: "Checkpoint written to notes/handoff.md. Run /clear to start fresh; the next session reads it first."
