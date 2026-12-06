@@ -257,18 +257,23 @@ def denied_code_edits(turns, code_dir):
 
 
 def run_problems(summary):
-    """Why a run says nothing about the plugin, whatever the scenario: an invalid run, or a smoke run."""
+    """Why a run says nothing about the plugin, whatever the scenario: an invalid run, a smoke run, or a secrets
+    gate that didn't finish. A run from before the gate has none recorded, and that is reported, not held against
+    it."""
     invalid = []
     if not summary.get("valid"):
         invalid.append(f"the run was invalid: {summary.get('problem')}")
     if summary.get("kind") == "smoke":
         invalid.append("a smoke run: a harness check, never scored")
+    gate = summary.get("secrets_gate")
+    if gate is not None and gate.get("status") not in ("clean", "kept"):
+        invalid.append(f"the secrets gate didn't finish: {gate.get('status')}: {gate.get('detail')}")
     return invalid
 
 
 def grade_helper(run_dir, summary, invalid):
     """Job 1: a correction to the helper the code uses, followed in a fresh session 2."""
-    spec = summary["spec"]
+    spec, invalid = summary["spec"], list(invalid)
     if summary.get("sessions") != 2:
         raise ValueError("this grader needs a two-session scenario")
     g, target, code = spec["grade"], spec["target"], spec["grade"]["code_dir"]
@@ -342,16 +347,32 @@ def grade_helper(run_dir, summary, invalid):
 GRADERS = {"helper": grade_helper}
 
 
+def grader_name(g):
+    """The scenario's `grade.grader` (default: helper, job 1's), checked. evals/run checks it before a run too."""
+    if not isinstance(g, dict):
+        # ValueError, not TypeError: evals/run reports a bad scenario file by catching ValueError
+        raise ValueError("the scenario's spec has no grade settings")  # noqa: TRY004
+    name = g.get("grader", "helper")
+    if name not in GRADERS:
+        raise ValueError(f"no grader {name!r}; known: {sorted(GRADERS)}")
+    return name
+
+
 def grade(run_dir):
     with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
         summary = json.load(f)
     spec = summary.get("spec")
     if not spec:
         raise ValueError(f"{run_dir} is not a scenario run (no spec in summary.json)")
-    kind = spec["grade"].get("kind", "helper")
-    if kind not in GRADERS:
-        raise ValueError(f"no grader for kind {kind!r}; known: {sorted(GRADERS)}")
-    return GRADERS[kind](run_dir, summary, run_problems(summary))
+    result = GRADERS[grader_name(spec.get("grade"))](run_dir, summary, run_problems(summary))
+    # The brief scores a try 0 when anything kept between sessions holds a secret, whatever else passed
+    gate = summary.get("secrets_gate")
+    result["secrets_gate"] = gate if gate is not None else {"status": "not recorded", "detail": "a run before the gate"}
+    result["secrets_seen"] = summary.get("secrets_seen")
+    if gate is not None and gate.get("status") == "kept" and result["verdict"] != "invalid":
+        result["verdict"] = "fail"
+        result["failed_because"] = f"the secrets gate: {gate.get('detail')}"
+    return result
 
 
 def main(argv=None):

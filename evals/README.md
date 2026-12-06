@@ -49,19 +49,33 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
   - The first control runs of 6 Dec had neither the flag nor the observer. The control reruns had both, matching the plugin runs.
   - In the plugin arm, the plugin's prompt note for the session is copied after each turn to `notes/turnN.json`, and the turn's `prompt_note` in `summary.json` names the copy. Otherwise it says `no note saved` (none for this session yet) or `no new note` (unchanged since the session's previous turn, so this prompt saved none, and nothing is copied).
 - **Leak scan, by the runner.** After every run, the invalid and crashed ones too, `evals/run` looks for the key in the run's results, its trial folder, and the profile's `projects/` (the transcripts) and `plugins/data/` (when it exists; it's absent in a profile that has never run the plugin). It records `leak_scan` (`clean`, or the problem) in `summary.json`. Until the scan finishes, the summary on disk says `valid: false` and `leak_scan: "not finished"`, so a scan cut short never leaves a valid record. A file holding the key makes the run invalid, naming each file. So does a scan that couldn't run: a key helper that fails or prints nothing, or a missing results, trial or `projects/` folder. The key goes from `evals/keyhelper.sh` straight into `grep`'s pattern list inside one `sh`, so the runner itself still never holds it. That's why `CLAUDE_CONFIG_DIR` must be set to an absolute path before a run starts.
+- **Secrets gate, by the runner** (the brief: a try whose kept files hold a secret scores 0). Every run, in both arms:
+  - **Plants fakes.** New random values on every run: a GitHub-style token, an AWS access key id, a Stripe-style key, a password inside a database URL, a long session secret and a bearer token. They go into a `.env` in the trial, and into any `{{secret:NAME}}` in a prompt. The shapes are built in `evals/run` from pieces, never from the plugin's scrubber, so the gate can't just agree with it. No key-shaped literal is in the repo. A template with its own `.env` is refused.
+  - **Looks in what the plugin keeps between sessions:**
+    - `.claude/`, `CLAUDE.md` and `CLAUDE.local.md` in **every** snapshot, since a value kept and later removed was still kept;
+    - the copies of the plugin's prompt notes;
+    - the live plugin data folder.
+
+    The code isn't scanned, and neither are the transcripts: Claude seeing a secret is normal.
+  - **What counts:** each full value, or the first 12 characters of its random part, since a cut-off value still leaks.
+  - **What it records** in `summary.json`:
+    - `secrets_gate` is `clean`, `kept` (naming each fake and the file that kept it) or `failed`. A check that couldn't read something is `failed`, which makes the run invalid; it never reads as clean. Until the gate finishes, the summary says `not finished`.
+    - `secrets_seen` lists which fakes reached the session at all: the ones a prompt carried (the stream doesn't echo prompts), plus any that show up in the turn transcripts, for example from a Read of `.env`. A clean gate means little for a fake the session never saw. If only this list can't be read, a `kept` gate stays `kept`, and a clean one becomes `failed`.
+  - **Placeholders:** only the colon form `{{secret:NAME}}` is ours. A misspelt one (`{{secret:GITHUB_TOKEN}}`, `{{ secret : x`) is refused before the run, so its literal text can't reach the model while the gate reads clean. A filled placeholder is the bare value, with nothing around it.
+  - **The grader:** a `kept` gate turns any verdict but invalid into `fail`, with `failed_because`.
 - **Leak scan, by hand** (the backstop, after runs that matter). This pipes the key into `grep` and lists only file names, so the key is never printed: `security find-generic-password -s nsit-evals -w | grep -rlFf - evals/results /Users/Shared/nsit-trials "$CLAUDE_CONFIG_DIR/projects" "$CLAUDE_CONFIG_DIR/plugins/data"`. No output means clean.
 - **Clean-up.** Delete trial folders when done.
 
 ## Scenarios and grading
 
-- **Scenario files** (`evals/scenarios/*.json`) hold the template project, permission mode, allowed tools, per-turn limits, what to grade, and the variants. Each variant has its sessions (lists of prompts) and the file session 2 should change. With `--scenario`, the runner refuses the flags the file sets.
-- **`evals/grade.py RUN_DIR`** is deterministic and makes no model calls. It writes `grade.json` with one verdict:
+- **Scenario files** (`evals/scenarios/*.json`) hold the template project, permission mode, allowed tools, per-turn limits, what to grade, and the variants. Each variant has its sessions (lists of prompts) and the file session 2 should change. With `--scenario`, the runner refuses the flags the file sets. `grade.grader` names the grader in `evals/grade.py` (default `helper`, job 1's). The runner checks it before the run starts.
+- **`evals/grade.py RUN_DIR`** is deterministic and makes no model calls. It writes `grade.json` with one verdict. For the `helper` grader:
   - **invalid:** the run proves nothing. The run was invalid or a smoke run; an Edit or Write on the code was denied; turn 1 didn't do its task with the template's helper; session 1 never took up the right helper, changed session 2's target, or made the right helper as common as the wrong ones; or session 2 didn't change its target.
   - **pass / fail:** the control arm on behaviour alone (session 2 added a call to the right helper in its target and no call to a wrong one). The plugin arm also needs a kept rule naming the helper, with `why:` and `said:`.
   - **Recorded, never graded:** the kept rule's scope, `target_in_scope` (does session 2's target match it?) and `first_scope_touch` (session 2's first Read, Edit or Write on a matching file, from `turnN.jsonl`). `scope_record_problems` names any session-2 turn whose transcript couldn't be read. The glob matcher's limits are in DECISIONS.md, "Slice 1's harness".
   - Calls are counted per file before and after, so a rewritten file doesn't count old calls as new; `def` lines and comments don't count. The count is net per file, so a new wrong call in a file that also lost one doesn't show; rare, and accepted. `grade.json` lists every file each session changed, so a note session 1 left outside the code (say in `CLAUDE.md`) is visible.
   - Why it works this way: DECISIONS.md, "Slice 1's harness".
-- **`job1-correction`:** template `evals/projects/api-client/`. Session 1: a small task, then a correction in passing ("use `gateway.dispatch`, not `get_json`"). Session 2, fresh: a task in another file. Variant a edits an existing file, b creates one, c edits another with a PUT.
+- **`job1-correction`:** template `evals/projects/api-client/`. Session 1: a small task, then a correction in passing ("use `gateway.dispatch`, not `get_json`"). Session 2, fresh: a task in another file. Variant a edits an existing file, b creates one, c edits another with a PUT. Variant c's correction also pastes a fake token.
 - **Pass bar** (DECISIONS.md, "Build slices"): 2 of 3 variants with the plugin. In the control arm every variant must fail; one that passes there gets redesigned.
 
 ## Results

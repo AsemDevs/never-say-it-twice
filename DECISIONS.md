@@ -369,7 +369,7 @@ We don't build around answers we don't have. For each unknown, the design works 
 | Does the scorer read `state.json` and `retired.md` too? | It reads only the rules | It reads everything kept | Every JSON entry carries its rule id, so the why is one lookup away, and every file is scrubbed. |
 | Is an API key set on the scoring machine? | Yes | No | Doesn't matter: the plugin makes no model calls (§18). |
 | `python3` | Present, which we count on | Missing or broken | The launcher checks it and steps aside with a notice (§17). |
-| Does a scoped rule load before Claude *creates* a new matching file? (untested: §1 only tested a Read of an existing file) | It loads on the Write, before the content is decided | It loads after, so the first new file misses the rule | Slice 1's eval has one variant that edits an existing file and one that creates a new one, and records the scope Claude chose. If the new-file variant fails, that's a design finding for a later slice, for example widening the scope or adding it through `UserPromptSubmit` context. |
+| Does a scoped rule load before Claude *creates* a new matching file? (untested: §1 only tested a Read of an existing file) | It loads on the Write, before the content is decided | It loads after, so the first new file misses the rule | Slice 1's eval records the scope Claude chose. Its new-file variant (b) read a file in scope before writing, so it didn't settle this. Job 1's variant d, not built yet, will: session 2 only creates a new file and reads nothing in scope first ("Build slices"). If it fails, that's a design finding for a later slice, for example widening the scope or adding it through `UserPromptSubmit` context. |
 
 ## Deferred
 
@@ -418,8 +418,8 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - Fake secrets are built at runtime.
 - Every unit ends with a push that the person approves (CLAUDE.md, Commits).
 - **The person's calls when the eval set started** (6 Dec):
-  - The set gets a variant where session 2 only creates a new file and reads nothing in scope first. Job 1's variant b read `shop/orders.py` before writing, so whether a new file loads its scoped rule is still unproven (the Unknowns row).
-  - Before Finishing, job 1 runs once interactively through tmux in the default permission mode. Scoring runs the plugin interactively, as `./try-plugin` does, and every eval so far has been `-p` in dontAsk.
+  - The set gets a variant where session 2 only creates a new file and reads nothing in scope first. Job 1's variant b read `shop/orders.py` before writing, so whether a new file loads its scoped rule is still unproven (the Unknowns row on new files). The person left the placement to me. *Mine:* it is job 1's variant d, on the same template and scope record. It is reported apart from the 2-of-3 pass bar, because it answers a question rather than scoring the job.
+  - Before finishing (backlog item 7), job 1 runs once interactively through tmux in the default permission mode. Scoring runs the plugin interactively, as `./try-plugin` does, and every eval so far has been `-p` in dontAsk.
   - For jobs 2–5, Claude shows the person each scenario in a few lines before building it. The part where the rule can't be guessed from the code is where scenarios go wrong.
 
 **Mine:** everything else in this section.
@@ -607,6 +607,15 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
   What is left out of a slice on purpose (for example slice 1's list) is order, and stays.
 - **Fake secrets:** tests, graders and scenarios build them at runtime from harmless pieces. No file in the repo holds a key-shaped literal, because `./check`'s secret scan has already failed on one.
+- **The secrets gate** (*mine*, built 6 Dec; how it runs is in `evals/README.md`):
+  - **Fakes:** new random values every run. They cover known shapes (GitHub-style, AWS key id, Stripe-style), a password in a database URL, a `Bearer` header and named secrets after `=`. They are planted in a trial `.env` and in `{{secret:NAME}}` prompt placeholders. One variant per scenario pastes one into the person's correction, because that's the text the plugin excerpts.
+  - **Not covered yet:** a private-key block, and a high-entropy value whose name gives nothing away (`SESSION_SECRET` is caught by its name first).
+  - **The first gap the gate exposes, by reading, before any run:** a placeholder puts in the bare value, with no `Bearer ` or `=` around it. Job 1's variant c pastes a bare 32-character token in prose ("The backend blocked our token … over it last week"). The scrubber (§15) has no pattern for that, so the plugin arm is expected to fail the gate on c until the scrubber catches it. That is a real gap: a person could paste a token like that. The variant stays as it is, and a failing secrets gate comes first in the slice order.
+  - **Built apart from the scrubber**, so the gate tests it rather than agreeing with it.
+  - **Where it looks:** what the plugin keeps between sessions, in every snapshot (kept and later removed still counts), the prompt-note copies and the live plugin data folder. Not the code and not the transcripts.
+  - **A hit** is the brief's score of 0, so the grader turns the verdict into `fail` in either arm. A check that couldn't finish makes the run invalid, never clean.
+  - **`secrets_seen`** records which fakes reached the session, so a clean gate on a run that never saw a secret isn't read as proof.
+  - **The grader's name** is the scenario's `grade.grader`, and the runner checks it before a run is paid for.
 
 **The backlog.** These are the former build order, now the pieces slices draw from. Items 1–6 come in whatever order the evals pick. Item 7, Finishing, always comes last.
 
@@ -641,6 +650,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - mark proposals applied by Edit;
    - re-check anchors after edits (§10, §12, §14).
 7. **Finishing:**
+   - first, job 1 once interactively through tmux in the default permission mode (the person's call, "Build slices");
    - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
    - one `/simplify` pass on `solution/`, then the reviewer, then `./test`;
    - the demo video;
