@@ -424,7 +424,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
 **After slice 1: the evals pick the order.**
 - **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.
-- **Timebox:** 4 hours, starting when the eval-set unit starts. Within it, job 6 ("stop a rule being broken again") and the secrets gate are built first. When the time is up, the baseline runs with whatever scenarios exist.
+- **Timebox:** 4 hours, starting when the eval-set unit starts. Within it, job 6 ("stop a rule being broken again") and the secrets gate are built first. If the set won't fit in that time, I stop and ask the person what to cut, per CLAUDE.md. A smaller baseline is one option to offer.
 - **Choosing the next slice:** the failing scenario with the best score at stake for its effort. A failing secrets gate always comes first. Each slice turns one scenario green with no regressions, and the full set runs again after it.
 - **Fake secrets:** tests, graders and scenarios build them at runtime from harmless pieces. No file in the repo holds a key-shaped literal, because `./check`'s secret scan has already failed on one.
 
@@ -466,6 +466,6 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - the demo video;
    - `./check` clean;
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
-   - extensions, if time allows.
+   - extensions, the ones the person picks once the six jobs are done.
 
 Deadline: Wed 9 Dec 2026, 09:00 CET.

@@ -9,6 +9,13 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - No "done" without proof: show the `./test` output, and eval output when behaviour changed.
 - Errors surface: no `|| true`, no swallowed exceptions. The one exception is the plugin's documented exit-0 step-aside (DECISIONS §17).
 - Two failed rounds on the same problem: stop and report.
+- The deadline is only for scoping. It never justifies skipping tests, the reviewer, evals or any other step. If something won't fit, stop and ask the person what to cut.
+- This repo goes public at hand-in, so write everything as if it already is. This covers code, docs, commit messages and work-log entries. Keep out:
+  - paths inside a real home folder (`/Users/<name>/…`). Generic examples such as `~/.claude/` are fine; work-log entries describe locations in words, see below;
+  - names except the repo owner's;
+  - other projects;
+  - costs or spend figures;
+  - exception to all of the above: "Their words" in a work-log entry follow the work-log block, copied exactly with only its own redactions.
 - Commits:
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked;
