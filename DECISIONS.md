@@ -385,6 +385,15 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 ### Repo setup — *agreed*
 
 - **Commit gate:** committed git hooks in `.githooks/`, switched on by `./setup` and a SessionStart hook. Plain deny rules cover the obvious `--no-verify` and `-n` forms. There is **no extra guard against disguised hook skips**: three rounds of a shell-parsing guard either missed cases or refused normal commit messages. The plugin needs the time more. CI running `./test` on push, with push asking first, is the backstop.
+- **File-tools guard** (6 Dec). `.claude/hooks/file_tools_guard.py`, a PreToolUse hook on Bash, for the main session and every subagent here. It denies, with a pointer to Read, Grep, Edit and Write:
+  - `sed` and `awk`;
+  - inline python (`-c`, or a program fed on stdin by `-`, a heredoc, a redirect or a pipe);
+  - `perl -e`/`-p`/`-i`;
+  - shell variables (`$NAME`, `${…}`, `$1`, `$?` and the like).
+  
+  *The person's:* the guard exists, after the file-tools rule was broken four times on 6 Dec and each break stopped the run on a prompt. It **fails open**: it's a nudge, so a crash prints one line to stderr and allows, and it can never block `./test` or git. The other two guards stay fail closed.
+  
+  *Mine:* it matches the first word of each simple command, never a substring, so commit messages and `grep -n sed file` pass. That is the lesson of the dropped shell-parsing guard above. It's a nudge, not a boundary: misses are accepted, and a false positive costs one retry. It does check the commands inside `$(…)`, backticks, `sh -c` strings and a heredoc fed to a shell. These don't count as shell variables: `$(…)`, `$((…))`, `NAME=value cmd`, single-quoted text and quoted heredoc bodies. Eval children never load it, because they run in their trial folder with that project's settings (`try-plugin`).
 - **Read fence:** the permission setting `blockReadsOutsideWorkingDirectories`, with the trials folder as a working directory. There's no Bash sandbox: it failed twice, see `evals/README.md`. The fence is best-effort against Bash.
 - **No separate code-improver agent.** Quality is covered three ways: as a rule for the builder (CLAUDE.md: smallest clean diff, tidy first in its own refactor commit), as a finding for the reviewer (complexity, duplication and unclear names reported as nits), and as one `/simplify` pass on `solution/` before hand-in. A fourth agent would only overlap with those.
 - **Evals:** one fixed model, `claude-sonnet-5-5`, for every scenario run from baseline to the final round. Haiku is only for harness smoke tests and the separate pre-hand-in check. Children bill to the `nsit-evals` key through a per-child `apiKeyHelper`.
