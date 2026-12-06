@@ -60,16 +60,13 @@ class BuildArgv(unittest.TestCase):
     def test_key_never_in_argv_only_the_helper_path(self):
         argv = run.build_argv("/t", "hi", smoke=False, resume=False, **LIMITS)
         settings = json.loads(flag(argv, "--settings"))
-        self.assertEqual(settings, {"apiKeyHelper": "'" + run.KEY_HELPER + "'", "hooks": run.OBSERVER_HOOKS})
+        self.assertEqual(settings, {"apiKeyHelper": "'" + run.KEY_HELPER + "'"})
         self.assertFalse(any("sk-ant" in a for a in argv))
 
-    def test_hook_events_and_the_instructions_observer(self):
+    def test_hook_events_in_the_stream(self):
         argv = run.build_argv("/t", "hi", max_turns=1, max_budget_usd=0.1, permission_mode="dontAsk", smoke=False,
                               resume=False)
         self.assertIn("--include-hook-events", argv)
-        hooks = json.loads(flag(argv, "--settings"))["hooks"]
-        self.assertEqual(list(hooks), ["InstructionsLoaded"], "an observer only: nothing that adds context")
-        self.assertEqual(hooks["InstructionsLoaded"][0]["hooks"][0]["command"], "cat >&2")
 
     def test_bad_limits_refused(self):
         for bad in (dict(max_turns=0), dict(max_budget_usd=float("inf")), dict(max_budget_usd=float("nan")),

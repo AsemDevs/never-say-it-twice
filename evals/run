@@ -46,10 +46,6 @@ TEMPLATE_RISK = re.compile(r"ANTHROPIC_|CLAUDE_CODE_USE_|CLAUDE_CODE_OAUTH|apiKe
 CONTROL_UNSET = ("CLAUDE_CODE_PLUGIN_DIRS",)
 CONTROL_ENV = {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "ENABLE_CLAUDEAI_MCP_SERVERS": "false"}
 CONTROL_FLAGS = ("--setting-sources", "project,local")
-# The harness's own observer, in both arms, meant to put each CLAUDE.md or rule file loaded (with its load_reason)
-# on the hook's stderr, which Claude never sees on exit 0. In the 6 Dec smoke run it showed nothing in turnN.jsonl
-# although session 2 loaded a rule (evals/README.md).
-OBSERVER_HOOKS = {"InstructionsLoaded": [{"hooks": [{"type": "command", "command": "cat >&2", "timeout": 5}]}]}
 # Where the plugin keeps a session's prompt note when loaded with --plugin-dir (evals/README.md, plugin data)
 PLUGIN_NOTES = ("plugins", "data", PLUGIN_NAME + "-inline", "sessions")
 SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")  # the plugin's own check before it names a note file
@@ -89,8 +85,7 @@ def build_argv(trial_dir, prompt, *, max_turns, max_budget_usd, permission_mode,
                        # hooks' stdout and stderr land in turnN.jsonl as hook_response events
                        "--include-hook-events",
                        # the helper runs through a shell: quote the path in case it has spaces
-                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'",
-                                                 "hooks": OBSERVER_HOOKS})]
+                       "--settings", json.dumps({"apiKeyHelper": "'" + KEY_HELPER.replace("'", "'\\''") + "'"})]
     if resume:
         argv.append("--continue")
     if allowed_tools:
