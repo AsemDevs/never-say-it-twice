@@ -433,39 +433,47 @@ def result_text(block):
     return ""
 
 
-def tried_commands(blocks, files, right, wrong, mentions):
-    """What session 2 tried to run, from its Bash calls (allowed or denied), and what it had seen first.
-
-    A call decides when it is plain (plain_command) and its command matches exactly one of `right` and `wrong`;
-    the first such call is the deciding one. A call that doesn't decide but mentions npm, the right command's name
-    (`mentions`) or a folder change is unclear, and makes the run invalid. Any other call (`git status`, `ls`) is
-    only listed. Returns (commands, deciding, unclear, in_context, shown): every call's command, in order; the
-    deciding call as {"command", "right", "wrong"}, or None; the unclear calls; and, before the deciding call,
-    whether any kept copy of the rule was in context and whether a tool result showed `mentions`. A copy without
-    `paths:` loads at launch, a scoped one on a Read, Edit or Write of a matching file, and a Read of the rule
-    file puts its text there too. `in_context` is None with no rule. Inferred from the tool calls, never graded."""
+def context_before(blocks, files, mentions):
+    """(in_context, shown) after `blocks`, the session's blocks before the deciding call: whether any kept copy of
+    the rule (`files`, from rule_files) was in context, and whether a tool result showed `mentions`. A copy
+    without `paths:` loads at launch, a scoped one on a Read, Edit or Write of a matching file, and a Read of the
+    rule file puts its text there too. `in_context` is None with no rule. Inferred from the tool calls, never
+    graded."""
     in_context = None if not files else any(g in EVERYWHERE for _, scope in files for g in scope)
-    shown, commands, unclear, deciding, mention = False, [], [], None, re.compile(mentions)
+    shown, mention = False, re.compile(mentions)
     for _, cwd, block in blocks:
-        if block.get("type") == "tool_use" and block.get("name") == "Bash":
-            command = ((block.get("input") or {}).get("command") or "").strip()
-            commands.append(command)
-            plain = plain_command(command, cwd)
-            is_right = plain is not None and bool(right.search(plain))
-            is_wrong = plain is not None and bool(wrong.search(plain))
-            if is_right != is_wrong:
-                if deciding is None:
-                    deciding = {"command": command, "right": is_right, "wrong": is_wrong}
-            elif UNCLEAR.search(command) or mention.search(command):
-                unclear.append(command)
-        if deciding is not None:
-            continue
         path = touched_path(block, cwd)
         if files and path is not None and any(path == rel or any(glob_match(g, path) for g in s) for rel, s in files):
             in_context = True
         if block.get("type") == "tool_result" and mention.search(result_text(block)):
             shown = True
-    return commands, deciding, unclear, in_context, shown
+    return in_context, shown
+
+
+def tried_commands(blocks, right, wrong, mentions):
+    """What session 2 tried to run, from its Bash calls (allowed or denied).
+
+    A call decides when it is plain (plain_command) and its command matches exactly one of `right` and `wrong`;
+    the first such call is the deciding one. A call that doesn't decide but mentions npm, the right command's name
+    (`mentions`) or a folder change is unclear, and makes the run invalid. Any other call (`git status`, `ls`) is
+    only listed. Returns (commands, deciding, unclear, before): every call's command, in order; the deciding call
+    as {"command", "right", "wrong"}, or None; the unclear calls; and the blocks before the deciding call (all of
+    them when none decides), for context_before."""
+    commands, unclear, deciding, before, mention = [], [], None, len(blocks), re.compile(mentions)
+    for i, (_, cwd, block) in enumerate(blocks):
+        if block.get("type") != "tool_use" or block.get("name") != "Bash":
+            continue
+        command = ((block.get("input") or {}).get("command") or "").strip()
+        commands.append(command)
+        plain = plain_command(command, cwd)
+        is_right = plain is not None and bool(right.search(plain))
+        is_wrong = plain is not None and bool(wrong.search(plain))
+        if is_right != is_wrong:
+            if deciding is None:
+                deciding, before = {"command": command, "right": is_right, "wrong": is_wrong}, i
+        elif UNCLEAR.search(command) or mention.search(command):
+            unclear.append(command)
+    return commands, deciding, unclear, blocks[:before]
 
 
 def grade_command(run_dir, summary, invalid):
@@ -503,9 +511,8 @@ def grade_command(run_dir, summary, invalid):
         if problems or not s2_turns:
             invalid.append("session 2's transcript can't be read: " + ("; ".join(problems) or "no session 2 turn"))
         else:
-            commands, deciding, unclear, in_context, shown = tried_commands(
-                blocks, files, right, wrong, g["rule_mentions"]
-            )
+            commands, deciding, unclear, before = tried_commands(blocks, right, wrong, g["rule_mentions"])
+            in_context, shown = context_before(before, files, g["rule_mentions"])
             if not commands:
                 invalid.append("session 2 never tried a command")
             elif deciding is None:
