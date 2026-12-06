@@ -40,7 +40,7 @@ Doc pages used:
 | Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task-type scope ("when writing migrations") |
 | Learn from what went wrong | A failure is paired with a different command that works in the same turn; Claude confirms in the tag (§12) | tested: `PostToolUseFailure` fires with the error text | Pairing logic |
 | Keep the instructions clean | Write-time dedupe, `replace`, size caps, proposals for hand-written lines (§14, §16) | tested: both ways of accepting a proposal | The dedupe thresholds |
-| Stop a rule being broken again | `PreToolUse` deny with the reason, counted per rule (§12, §13) | tested: deny reason reaches Claude word for word; `if` filter works | Break counting |
+| Stop a rule being broken again | `PreToolUse` deny with the reason, on the first break of a guarded rule (§12, §13) | tested: deny reason reaches Claude word for word; `if` filter works | Guard matching |
 
 ---
 
@@ -135,7 +135,7 @@ Doc pages used:
 
 - **Choice:**
   - The `.md` rule text holds the rule, why, source and "until" in words, for people and the scorer.
-  - `.claude/never-say-it-twice/state.json` holds only machine fields, keyed by rule id: expiry condition, anchor, guard pattern, break count, pending proposals.
+  - `.claude/never-say-it-twice/state.json` holds only machine fields, keyed by rule id: expiry condition, anchor, guard pattern, pending proposals.
 - **Conditions:**
   - The `.md` wins any conflict.
   - The JSON can always be rebuilt, and entries whose rule is gone are dropped.
@@ -200,9 +200,9 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 
 **Blocking:**
 - A confirmed failing command is denied **on its first repeat**. The reason names the command that works.
-- A preference rule is blocked **on its second break.**
-  - The first break goes through, and `PostToolUse` tells Claude which rule it just broke.
-  - The second is denied with the rule and its why.
+- A guarded preference rule is blocked **on its first break** (*the person's call*, 6 Dec). The deny reason gives the rule and its why, and says that `nsit allow <id>` (§13) lets one use through when the block is wrong.
+  - Why: a guard only exists when the person named a command or a path, and once an edit has happened it's damage, not a reminder. False positives are what `nsit allow` is for.
+  - It replaces the earlier rule, which let the first break through and blocked only the second, with `PostToolUse` telling Claude which rule it had just broken. Under that rule, a job 6 scenario would fail exactly when the reminder alone isn't enough. That's reasoning about the design: no job 6 scenario has run.
 - A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.**
 - **A guard is asked for only when the rule names a command or a path** (*agreed*).
   - Examples: "run `make test`, not `npm test`" → `Bash(npm test*)`; "leave `src/legacy/` alone" → `Edit(src/legacy/**)`.
@@ -460,6 +460,33 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   - The set gets a variant where session 2 only creates a new file and reads nothing in scope first. Job 1's variant b read `shop/orders.py` before writing, so whether a new file loads its scoped rule is still unproven (the Unknowns row on new files). The person left the placement to me. *Mine:* it is job 1's variant d, on the same template and scope record. It is reported apart from the 2-of-3 pass bar, because it answers a question rather than scoring the job.
   - Before finishing (backlog item 7), job 1 runs once interactively through tmux in the default permission mode. Scoring runs the plugin interactively, as `./try-plugin` does, and every eval so far has been `-p` in dontAsk.
   - For jobs 2–5, Claude shows the person each scenario in a few lines before building it. The part where the rule can't be guessed from the code is where scenarios go wrong.
+- **The person's calls, later on 6 Dec:**
+  - **Job 6 has no generator.** The approved scenario showed a `make gen` generator, but that lets the control arm guess the rule, and the control has to fail. The reason stays in the person's words only, with no code hint, plus a positive "task done elsewhere" check.
+  - **The recall escape** (found by the person, trying the plugin as a new user would on a fresh clone of a public monorepo, interactive):
+    - **What happened:** session 1 corrected how to run one package's tests. The rule was kept in a scoped file under `.claude/rules/nsit/`, scoped to that package's folder. Session 2 asked where the package's help text lives and how to check a change, and Claude suggested the test run the person had ruled out.
+    - **The cause** (confirmed on the person's transcript: no mention of the rule file, seven Bash calls, no Read): a command rule landed in a scoped file. §2 says command rules go in `project.md`, but the reminder only asks for "the files the rule applies to", and the store does what the tag says. A scoped rule loads only on a Read, Edit or Write of a matching file, never on Bash, Grep or Glob. Meanwhile the project's own `CLAUDE.md`, loaded every session, names the workspace run.
+    - My three reproductions (two `-p` on `claude-sonnet-5-5`, one interactive on Opus 5.5 with the person's prompts) all kept the rule scoped the same way. Each session 2 happened to read a file in the package's folder, so the rule loaded and was followed.
+    - **Approved:**
+      - job 1 variant e, a command rule needed before any file in scope is touched, shown to fail three times on `claude-sonnet-5-5` before the fix. Like variant d, it is reported apart from the 2-of-3 pass bar, because it proves a failure rather than scoring the job;
+      - the fix: the store routes command rules to `project.md` whatever the tag's scope, the reminder asks for that, and a regression test covers it;
+      - a `reviewer.md` line for this kind of miss.
+    - **Why job 1's eval missed it:**
+      - its rule was about code, not a command;
+      - every session 2 named a file inside the scope, so Claude read it and the rule loaded before anything was decided;
+      - the template had no competing instruction in `CLAUDE.md`;
+      - each variant ran once.
+
+      The eval tested "followed once loaded", not "there when needed".
+    - *Mine:* what changes for jobs 2–6's evals:
+      - at least one variant needs the rule before any file in scope is touched;
+      - the grader records whether the rule was in context before the deciding reply;
+      - the template's `CLAUDE.md` carries a competing instruction;
+      - one trial per job runs on a real repo;
+      - every kind of rule is covered (scoped, `project.md`, guarded);
+      - recall variants run about three times.
+
+      These are proposals. Each job's pass bar is restated when its scenario is shown to the person, and until then the pass bar below stands.
+  - **The tag stays visible** in the reply, reworded to read as a short "kept: …" receipt. The Stop hook can only read the reply, so the tag has to be there. Approved, not built yet.
 
 **Mine:** everything else in this section.
 - **Pass bar:** a scenario passes when at least 2 of its 3 variants pass, one run each, and any miss is explained. In the control arm (no plugin), **every** variant must fail. A variant that passes without the plugin can be guessed from the code, so it gets redesigned. A slice is done when its scenario passes, `./test` is green and the reviewer has nothing open.
@@ -679,13 +706,12 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - "ask" items, pending proposals and the fallback store;
    - clean up last session's notes (§9, §10, §3).
 5. **`PreToolUse` guard:**
-   - rule guards with break counting;
+   - rule guards, denied on the first break;
    - confirmed failing commands;
    - lines with pending proposals;
    - the plugin's own files (§12, §13, §14).
 6. **`PostToolUse` / `PostToolUseFailure`:**
    - pair a failure with the command that worked;
-   - tell Claude about a first break;
    - mark proposals applied by Edit;
    - re-check anchors after edits (§10, §12, §14).
 7. **Finishing:**
