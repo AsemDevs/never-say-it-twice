@@ -50,7 +50,7 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--project TEMPLATE_D
 | 3 | `claude -p` child reaching its login, config and keychain | **Works** without the sandbox (the smoke runs). It would not work inside the sandbox above. |
 | 4 | Key route | **`apiKeyHelper` via `--settings` beats the login** in `-p`: init shows `apiKeySource: apiKeyHelper`. A deliberately bad key also shows `apiKeyHelper` and then **hangs** (killed after 5+ min). It never falls back to the login. |
 | 5 | Agent-level `hooks` in a subagent file | **Fires** in this trusted interactive session: the reviewer's guard refused one of its Bash calls with "PreToolUse:Bash hook error: Reviewer is read-only…". Per the docs, those hooks are skipped in untrusted folders and in `-p` sessions. |
-| 6 | `ask` rule on `git push` in auto mode | Pending: checked in a fresh session. |
+| 6 | `ask` rule on `git push` in auto mode | **Works** (fresh session, auto mode active): `git push --dry-run origin main` and the same through `git -C <repo>` each brought up a permission prompt, as did the real push. Claude couldn't see the prompts itself; the person confirmed them. |
 
 ## Testing rules
 

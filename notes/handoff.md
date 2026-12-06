@@ -25,8 +25,9 @@ Each commit went in through the pre-commit gate (`./test` passed) after the `rev
 - `73cc1ed` commit gate: `.githooks/` (pre-commit, commit-msg), `./setup`, `./test`, worklog_guard, untested_stop, read fence, push asks. **Proof:** a fresh clone refused a failing test, a non-conventional message, a work-log block edit and a changed old entry, and accepted a good commit.
 - `633f88f` `reviewer` (Opus, Bash guard) and `researcher` (Sonnet) agents. **Proof:** the reviewer's guard refused one of its own commands (probe 5).
 - `643a551` eval runner `evals/run` and keyhelper.
-- `7857d2d` CI: separate `test` and `check` jobs, Ubuntu, macOS and Python 3.8. **Not run yet** (nothing pushed).
+- `7857d2d` CI: separate `test` and `check` jobs, Ubuntu, macOS and Python 3.8. First run on the push of `a3d8f0c` (6 Dec): all three `test` jobs green; both `check` jobs red only for the expected reasons below.
 - `98f820f` `/checkpoint`. **Proof:** Claude Code refused when Claude tried to call it.
+- Fresh-session checks (6 Dec), with the person watching: pushed with their OK; probe 6 passed (push and `git -C` push both prompted in auto mode, the person confirmed); the reviewer's guard refused `echo guard-probe`; `/checkpoint` refused Claude's call.
 - `82fd89e`, `abba515` docs: rules in CLAUDE.md, harness notes and probe results in `evals/README.md`, Repo setup decisions in DECISIONS.md, owner name set.
 
 Eval runs (both harness smoke runs, not scenario runs):
@@ -35,8 +36,7 @@ Eval runs (both harness smoke runs, not scenario runs):
 
 ## Open
 
-- **Push (needs the person's OK):** CI has never run, and probe 6 is unchecked: does `git push` prompt in the profile's default auto mode? The `evals/README.md` probe table still says "pending" for 6.
-- **Fresh session:** confirm the project settings, hooks and agents load cleanly.
+- **CI annotation:** `actions/checkout@v4` and `actions/setup-python@v5` target the deprecated Node.js 20 (forced onto 24 for now).
 - **`./check` is red, as expected:**
   - README is still the brief, and `solution/` is empty (build order step 7);
   - WARN: three old work-log entries contain a shared-folder path, which can't be edited;
