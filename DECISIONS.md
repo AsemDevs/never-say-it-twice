@@ -436,6 +436,86 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - **Control arm:** `claude` started directly with `./try-plugin`'s environment and flags, minus `--plugin-dir`, with `PWD` set to the trial as `./try-plugin`'s `cd` leaves it. A unit test parses `./try-plugin` so the two can't drift apart.
 - **Known bias, kept:** Glob lists recently changed files first, so in session 2 the file session 1 edited (with its one `dispatch` call) can come up first. That only makes the control arm *easier* to pass, so a control fail still means the right helper can't be guessed.
 
+**Slice 1's build** (units 3–5). *Mine:*
+- **Layout:** `solution/hooks/nsit/`, a Python package:
+  - `scrub.py` (§15);
+  - `tags.py` (§4);
+  - `store.py` (§7, §8);
+  - `nominate.py` (§5, §6, §11).
+
+  Its tests are `tests/test_plugin_*.py`, and the fake secrets in them are built in `tests/plugin_support.py`.
+- **Tags:**
+  - **Only the tags that close the reply count.** They must come one after another at its very end, with nothing but whitespace between them (§4).
+    - A tag earlier in the reply is refused: one quoted from a file, inside a code fence, or followed by more text. So text Claude only shows can't plant a rule.
+    - The cost: a tag followed by a closing sentence is lost.
+  - `scope` may list several globs separated by commas: one file per glob set (§1). Commas inside braces (`*.{ts,tsx}`) stay in their glob.
+  - A scope containing `*` or `**` on its own means everywhere and goes to `project.md`.
+  - These scopes are refused:
+    - absolute, including a brace alternative that starts with `/` (`{a,/etc}`);
+    - containing `~` or `..` anywhere;
+    - holding quotes, spaces, backslashes or backticks;
+    - with unbalanced braces.
+  - `store.add` checks the scope again itself (`tags.valid_globs`) and refuses an unsafe or empty one, because the store never trusts its caller (the person's ask, 6 Dec).
+  - These tags are refused:
+    - an opening tag that doesn't parse;
+    - a tag without `scope`, rule text or `why`.
+- **Duplicates:** two rules are the same if they match after lower-casing, dropping punctuation and collapsing whitespace. This is checked against every rule file in `.claude/rules/nsit/` and within one reply. Refused rules use up no id.
+- **Ids:** the next `rN` is the larger of `state.json`'s counter and the highest id in the rule files plus one, so an id is never reused, even after a lost `state.json`.
+- **Area files:**
+  - The name comes from the first glob's literal folders (`src/api/**/*.ts` → `src-api.md`), else its extension (`*.py` → `py-files.md`), else `area.md`.
+  - A name already used by a different glob set gets `-2`, `-3`…, so an earlier rule's `paths:` never changes.
+  - The heading is the file name.
+- **Safe text:**
+  - Every field is scrubbed and put on one line.
+  - `<!--` and `-->` are defused, so tag text can't add a bullet, end the frontmatter or close the id comment.
+  - Double quotes inside `said:` become single quotes.
+  - A `said:` in Claude's rule text or why becomes `said -`. Only the hook writes the source (§6).
+  - A rule whose text, why or source is empty after scrubbing is refused.
+- **Files:**
+  - Written atomically.
+  - A new file gets the normal mode for the umask; an existing file keeps its mode.
+  - A `state.json` that can't be read (bad JSON, bad UTF-8, wrong shape) is moved to `state.json.broken` and rebuilt empty, because the rule files win (§7).
+    - A later broken copy goes to `.broken-2` and so on, never overwriting an earlier one.
+    - The store returns a note for the hook to log.
+    - Without this, one bad file would stop every later save.
+  - Rule files are read leniently: an invalid byte in a hand-edited file becomes U+FFFD if that file is rewritten.
+  - A call with no items reads and writes nothing.
+- **Not handled yet:**
+  - There's no lock: two sessions stopping in the same project at the same moment could both take the same id.
+  - `store.py` reads `paths:` with a copy of `evals/grade.py`'s parser, because the plugin can't import eval code. The contract test checks that the two agree.
+- **`until`** shows in the bullet as written (scrubbed), per §7 and §8. It is also kept raw in `state.json` with `anchor` and `guard`. An anchor in a `.env*`, key or credentials file keeps only its path (§15).
+- **Scrubber:**
+  - **A key whose name says secret** (`password`, `secret`, `token`, `api_key`, `access_key`, `private_key`, `credentials`, inside any longer name such as `DB_PASSWORD`) loses any value of 8+ characters without spaces.
+  - **After any other `=` or `:`**, a value of 20+ characters is dropped when it reads like a random token:
+    - long hex, which includes git shas, on purpose;
+    - or a value with a digit (or 32+ characters) and few vowels among its letters (< 30%), or frequent case changes between neighbouring letters (≥ 40%).
+
+    Most words, paths, URLs and identifiers have enough vowels and few case changes, so they survive. Tested examples: `OAuth2ClientCredentialsFlow`, `src/api/v2/UserClient.ts`, `iso8601_with_tz_offset`, `XMLHttpRequestFactory`, GitHub issue URLs.
+  - **Accepted trade-off, erring on the safe side** (the person's call, 6 Dec, after two review rounds on this rule). Both costs are pinned in `tests/test_plugin_scrub.py`:
+    - **Misses:** after an unnamed key, 37 of 500 random 20-character alphanumeric tokens survive (7.4%), and 20 of 500 random 22-character base64 tokens (4%). After a secret-named key, none survive.
+    - **Over-redaction:** consonant-heavy paths and identifiers after `:` or `=` are dropped (`cmd/k8s-ctrl/pkg/grpc/v2`, `internal/pkg/grpc/svc2.go`, `getHTTP2ResponseXMLParser`). So is code after a secret-named key (`token: process.env.GITHUB_TOKEN`, `tokenizer=bert-base-uncased`).
+    - **Why:** a dropped path only blurs a rule, while a kept secret scores that try 0.
+  - Credentials in a URL lose only the `user:password` part.
+  - PGP private-key blocks and basic-auth tokens are dropped too. "Basic" followed by an ordinary word stays.
+  - `.env*` covers any name starting with `.env` (`.envrc`, `.env-local`) except `.env.example`, `.env.sample` and `.env.template`.
+- **Excerpt:**
+  - It runs from the prompt's first sentence that hits the word list to the end, scrubbed first, then trimmed at a word boundary to 200 characters.
+  - On a prompt with no hit, it's the start of the prompt.
+- **One-offs:** the reminder asks Claude to skip a remark meant only for the current task. With expiry left out, a one-off is dropped rather than kept with an `until`.
+- **Word list:** §11's words, plus general correction and preference markers:
+  - *not, should, must, prefer, wrong, avoid, rather than, from now on, going forward, make sure, remember*;
+  - any *n't* word (*don't*, *isn't*, …).
+
+  **Frozen** (the person's call, 6 Dec):
+  - The list comes from general correction phrasing and is **never checked against or tuned to an eval scenario**. That would tune it to the test. For the record, I wrote it after the scenario file had been read, and some words, *should* and *rather than* among them, came out of that read.
+  - Its reach is measured on a held-out set: 15 corrections and 15 plain task prompts, written by the `researcher` agent without seeing the list or any scenario. The hit rate is recorded below and pinned by a test.
+  - A scenario variant whose correction misses is a finding to report, not a reason to add words.
+  - **Held-out result (6 Dec):**
+    - 14 of 15 corrections hit, and 0 of 15 tasks hit (`tests/test_plugin_nominate_heldout.py`).
+    - The miss: *"I'd rather you pin GitHub Actions to a commit SHA than a tag…"*. *rather … than* split by other words isn't in the list. It's left as a known miss.
+    - The researcher used no tools while writing the set.
+- **Reminder:** one line. It teaches the tag, asks for the files' glob or `*`, and says the tag only records the rule and doesn't change the task. It names nothing project-specific (tested).
+
 **After slice 1: the evals pick the order.**
 - **The eval set:** one scenario per job, 3 paraphrased variants each, plus a secrets gate on every run. The graders are deterministic: they make no model calls.
 - **Timebox:** 4 hours, starting when the eval-set unit starts. Within it, job 6 ("stop a rule being broken again") and the secrets gate are built first. If the set won't fit in that time, I stop and ask the person what to cut, per CLAUDE.md. A smaller baseline is one option to offer.
@@ -478,6 +558,6 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
    - one `/simplify` pass on `solution/`, then the reviewer, then `./test`;
    - the demo video;
-   - `./check` clean, then `continue-on-error` removed from CI's `check` job (set until then at the person's ask, 6 Dec, so a run's result is `test`'s alone);
+   - `./check` clean, then `push` to `main` and `pull_request` added to `.github/workflows/check.yml`, as the `check` job had them in `ci.yml`. Until then it runs only on `workflow_dispatch` (the person's ask, 6 Dec), so every commit shows only passing checks. This replaces the earlier `continue-on-error`, which kept the run green but still listed two failing checks on every commit;
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
    - extensions, the ones the person picks once the six jobs are done.

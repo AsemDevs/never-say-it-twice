@@ -4,9 +4,8 @@ on:
     branches: [main]
   pull_request:
 
-# Two separate jobs: `test` is the clean green signal; `check` stays red until the README and solution/
-# are done (Finishing, in DECISIONS.md "Build slices"). Until then `check` is continue-on-error, so the run's
-# result is `test`'s alone; the `check` jobs themselves still show as failed. Finishing removes continue-on-error.
+# `test` is the clean green signal on every commit. `./check` lives in check.yml, which runs only by hand until
+# Finishing (DECISIONS.md, "Build slices"), because it stays red by design until the README and solution/ are done.
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -30,24 +29,3 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - run: ./setup
       - run: ./test
-
-  check:
-    continue-on-error: true  # until Finishing, see the note above
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-      - name: Install Claude Code (for claude plugin validate)
-        run: |
-          set -o pipefail  # a failed download must fail the step, not feed bash an empty script
-          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.337
-          "$HOME/.local/bin/claude" --version
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      - run: ./setup
-      - run: ./check

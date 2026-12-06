@@ -1,0 +1,27 @@
+name: check
+# By hand only (Actions tab, or `gh workflow run check`) until Finishing: `./check` is red by design until the
+# README and solution/ are done, and a red check on every commit hides real failures. Finishing adds `push` to
+# `main` back here (DECISIONS.md, "Build slices", Finishing).
+on:
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - name: Install Claude Code (for claude plugin validate)
+        run: |
+          set -o pipefail  # a failed download must fail the step, not feed bash an empty script
+          curl -fsSL https://claude.ai/install.sh | bash -s 2.1.337
+          "$HOME/.local/bin/claude" --version
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: ./setup
+      - run: ./check

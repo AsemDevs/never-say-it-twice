@@ -1,0 +1,249 @@
+"""The rule store (DECISIONS §1, §7, §8): rule files in `.claude/rules/nsit/`, machine fields in
+`.claude/never-say-it-twice/state.json`. Only hook scripts write here (§3).
+
+Slice 1: `add` only, refusing exact duplicates on normalised text. `until`, `anchor` and `guard` are stored raw
+(scrubbed) and unused until a later slice needs them.
+"""
+import json
+import os
+import re
+import tempfile
+
+from . import scrub, tags
+
+RULES_DIR = ".claude/rules/nsit"
+STATE_FILE = ".claude/never-say-it-twice/state.json"
+PROJECT_FILE = "project.md"
+KEPT_BY = "Kept by never-say-it-twice."
+
+_ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
+_GLOB_CHARS = re.compile(r"[*?\[\]{}]")
+_SAID = re.compile(r"\bsaid\s*:", re.I)
+
+
+def normalise(text):
+    """Lower case, punctuation dropped, whitespace collapsed: two rules equal under this are duplicates."""
+    return " ".join(re.sub(r"[^\w\s]", " ", text.lower()).split())
+
+
+def area_name(globs):
+    """A file name for a glob set, from the first glob's literal folders (`src/api/**/*.ts` -> `src-api`), else
+    its extension (`*.py` -> `py-files`), else `area`."""
+    parts = globs[0].split("/")
+    words = [p for p in parts if p and not _GLOB_CHARS.search(p)]
+    name = "-".join(words)
+    if not name:
+        ext = _GLOB_CHARS.sub("", parts[-1]).strip(".")
+        name = ext + "-files" if ext else ""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60].strip("-")
+    return slug or "area"
+
+
+def _one_line(text):
+    """Scrubbed, on one line, unable to open or close an HTML comment."""
+    text = " ".join(scrub.scrub(text or "").split())
+    while "<!--" in text or "-->" in text:
+        text = text.replace("<!--", "<!-").replace("-->", "->")
+    return text
+
+
+def _claude_text(text):
+    """Text Claude wrote (rule, why): one line, and unable to pose as the source, which only the hook writes (§6)."""
+    return _SAID.sub("said -", _one_line(text))
+
+
+def _empty(text):
+    return not re.search(r"\w", text.replace(scrub.REDACTED, ""))
+
+
+def _read(path, errors="replace"):
+    """A file's text, or None if it doesn't exist. Rule files are read leniently: a stray invalid byte in a
+    hand-edited file must not stop every save (it becomes U+FFFD if that file is rewritten)."""
+    if not os.path.isfile(path):
+        return None
+    with open(path, encoding="utf-8", errors=errors) as f:
+        return f.read()
+
+
+def _set_aside(path):
+    """Move a broken file to `<name>.broken` (or `.broken-2`, …): earlier copies are never overwritten."""
+    n, target = 1, path + ".broken"
+    while os.path.exists(target):
+        n += 1
+        target = "%s.broken-%d" % (path, n)
+    os.replace(path, target)
+    return os.path.basename(target)
+
+
+def _new_file_mode():
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def _write(path, text):
+    """Write atomically, so a crash never leaves half a rule file. Keeps an existing file's mode; a new file gets
+    the normal mode for the umask (mkstemp alone would make it owner-only)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else _new_file_mode()
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".nsit-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _paths_of(text):
+    """The `paths:` globs of a rule file, ["*"] without frontmatter."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return ["*"]
+    paths, in_paths = [], False
+    for line in lines[1:]:
+        if line.strip() == "---":
+            break
+        if line.startswith("paths:"):
+            in_paths = True
+        elif in_paths and line.strip().startswith("- "):
+            paths.append(line.strip()[2:].strip().strip("'\""))
+        elif line.strip():
+            in_paths = False
+    return paths or ["*"]
+
+
+def _body(text):
+    """The rules part of a rule file: from the first bullet on."""
+    lines = text.splitlines(True)
+    for i, line in enumerate(lines):
+        if line.startswith("- "):
+            return "".join(lines[i:])
+    return ""
+
+
+def _header(name, globs):
+    if globs == ["*"]:
+        return "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
+    front = "---\npaths:\n" + "".join('  - "%s"\n' % g for g in globs) + "---\n"
+    where = ", ".join("`%s`" % g for g in globs)
+    return front + "# %s\nApplies when working on files matching %s. %s\n\n" % (name, where, KEPT_BY)
+
+
+def _existing(rules_dir):
+    """{normalised rule text: id} for every kept rule, and the highest id number seen."""
+    seen, top = {}, 0
+    if not os.path.isdir(rules_dir):
+        return seen, top
+    for n in sorted(os.listdir(rules_dir)):
+        if not n.endswith(".md"):
+            continue
+        current = None
+        for line in (_read(os.path.join(rules_dir, n)) or "").splitlines():
+            if line.startswith("- "):
+                current = normalise(line[2:])
+                seen.setdefault(current, None)
+            m = _ID.search(line)
+            if m:
+                top = max(top, int(m.group(2)))
+                if current is not None and seen.get(current) is None:
+                    seen[current] = m.group(1)
+    return seen, top
+
+
+def _file_for(rules_dir, globs, globs_by_file):
+    """The rule file for a glob set: project.md for everywhere, else an area file. A name already used by a
+    different glob set gets a numeric suffix, so an earlier rule's scope never changes. `globs_by_file` holds the
+    files chosen so far in this call, which may not exist on disk yet."""
+    if globs == ["*"]:
+        globs_by_file[PROJECT_FILE] = globs
+        return PROJECT_FILE
+    base, n = area_name(globs), 1
+    while True:
+        name = base + (".md" if n == 1 else "-%d.md" % n)
+        if name != PROJECT_FILE:
+            text = _read(os.path.join(rules_dir, name))
+            file_globs = globs_by_file.get(name) or (_paths_of(text) if text is not None else None)
+            if file_globs is None or file_globs == globs:
+                globs_by_file[name] = globs
+                return name
+        n += 1
+
+
+def _load_state(root):
+    """(state, note). A state.json that can't be read is set aside (`_set_aside`) and rebuilt empty: the rule
+    files win (§7), and ids carry on from them. The note says so, for the caller to log."""
+    path = os.path.join(root, STATE_FILE)
+    note = None
+    try:
+        text = _read(path, errors="strict")
+        state = json.loads(text) if text else {}
+        if not isinstance(state, dict) or not isinstance(state.get("rules", {}), dict):
+            raise ValueError("not a state object")
+        int(state.get("next_id", 1))
+    # bad JSON and bad UTF-8 are ValueErrors; a null next_id is a TypeError, an infinite one an OverflowError
+    except (ValueError, TypeError, OverflowError) as e:
+        kept = _set_aside(path)
+        state, note = {}, "state.json was unreadable (%s); moved to %s and rebuilt" % (type(e).__name__, kept)
+    state.setdefault("version", 1)
+    state.setdefault("next_id", 1)
+    state.setdefault("rules", {})
+    return state, note
+
+
+def add(root, items, today):
+    """Keep each item (scope list, text, why, said, until, anchor, guard). Returns one result per item, in order:
+    {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call (§8).
+    `note` is set on the first result when state.json had to be rebuilt. No items: nothing is read or written."""
+    if not items:
+        return []
+    rules_dir = os.path.join(root, RULES_DIR)
+    seen, top = _existing(rules_dir)
+    state, note = _load_state(root)
+    next_id = max(int(state["next_id"]), top + 1)
+    globs_by_file, appended, results = {}, {}, []
+    for it in items:
+        text, why, said = _claude_text(it.get("text")), _claude_text(it.get("why")), _one_line(it.get("said"))
+        globs = tags.valid_globs(it.get("scope"))  # checked here too: the store never trusts its caller
+        reason = None
+        if globs is None:
+            reason = "unsafe or empty scope"
+        elif _empty(said):
+            reason = "no source: the excerpt of what was said is missing"
+        elif _empty(text) or _empty(why):
+            reason = "nothing left after scrubbing"
+        elif normalise(text) in seen:
+            reason = "duplicate of %s" % (seen[normalise(text)] or "an existing rule")
+        if reason:
+            results.append({"ok": False, "id": None, "file": None, "reason": reason, "note": None})
+            continue
+        assert globs is not None
+        globs = [scrub.scrub(g) for g in globs]
+        rid = "r%d" % next_id
+        next_id += 1
+        seen[normalise(text)] = rid
+        name = _file_for(rules_dir, globs, globs_by_file)
+        line = "  why: %s · said: \"%s\" (you, %s)" % (why, said.replace('"', "'"), today)
+        if it.get("until"):
+            line += " · until: " + _one_line(it["until"])
+        appended.setdefault(name, []).append("- %s\n%s\n  <!-- nsit:%s -->\n" % (text, line, rid))
+        rel = RULES_DIR + "/" + name
+        state["rules"][rid] = {"file": rel, "scope": globs, "added": today,
+                               "until": scrub.scrub(it.get("until")), "anchor": scrub.scrub_anchor(it.get("anchor")),
+                               "guard": scrub.scrub(it.get("guard"))}
+        results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None})
+    if note and results:
+        results[0]["note"] = note
+    if not appended and not note:
+        return results
+    for name, blocks in appended.items():
+        path = os.path.join(rules_dir, name)
+        body = _body(_read(path) or "")
+        if body and not body.endswith("\n"):
+            body += "\n"
+        _write(path, _header(name[:-3], globs_by_file[name]) + body + "".join(blocks))
+    state["next_id"] = next_id
+    _write(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
+    return results
