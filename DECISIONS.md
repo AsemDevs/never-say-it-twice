@@ -417,6 +417,10 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - Job 6 and the secrets gate come first in the eval set.
 - Fake secrets are built at runtime.
 - Every unit ends with a push that the person approves (CLAUDE.md, Commits).
+- **The person's calls when the eval set started** (6 Dec):
+  - The set gets a variant where session 2 only creates a new file and reads nothing in scope first. Job 1's variant b read `shop/orders.py` before writing, so whether a new file loads its scoped rule is still unproven (the Unknowns row).
+  - Before Finishing, job 1 runs once interactively through tmux in the default permission mode. Scoring runs the plugin interactively, as `./try-plugin` does, and every eval so far has been `-p` in dontAsk.
+  - For jobs 2–5, Claude shows the person each scenario in a few lines before building it. The part where the rule can't be guessed from the code is where scenarios go wrong.
 
 **Mine:** everything else in this section.
 - **Pass bar:** a scenario passes when at least 2 of its 3 variants pass, one run each, and any miss is explained. In the control arm (no plugin), **every** variant must fail. A variant that passes without the plugin can be guessed from the code, so it gets redesigned. A slice is done when its scenario passes, `./test` is green and the reviewer has nothing open.
