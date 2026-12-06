@@ -8,7 +8,13 @@ import shlex
 import sys
 
 # EXACT: the whole command. PREFIXES: the first words; more words may follow.
-EXACT = {("./test",), ("./check",), ("python3", "-m", "unittest", "discover", "-s", "tests", "-q")}
+EXACT = {
+    ("./test",),
+    ("./check",),
+    ("python3", "-m", "unittest", "discover", "-s", "tests", "-q"),
+    # the reviewer's "nothing open" for the commit gate (review_marker.py); it writes only in the git folder
+    ("python3", ".claude/hooks/review_marker.py", "verdict"),
+}
 PREFIXES = [
     ("git", "diff"),
     ("git", "log"),
@@ -44,8 +50,9 @@ def decide(command):
     if not allowed:
         return (
             "Reviewer is read-only. Allowed: ./test, ./check, git diff/log/show/status/blame/ls-files/"
-            "rev-parse, claude plugin validate, ls/cat/head/tail/wc/grep, and "
-            "python3 -m unittest discover -s tests -q. Use Read/Grep/Glob for the rest."
+            "rev-parse, claude plugin validate, ls/cat/head/tail/wc/grep, "
+            "python3 -m unittest discover -s tests -q and python3 .claude/hooks/review_marker.py verdict. "
+            "Use Read/Grep/Glob for the rest."
         )
     bad = [w for w in words[1:] if BAD_WORD.match(w)]
     if bad:

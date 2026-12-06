@@ -25,11 +25,7 @@ def has_changes(root):
 
 
 def tested(root):
-    try:
-        with open(fingerprint.stamp_path(root)) as f:
-            return f.read().strip() == fingerprint.fingerprint(root)
-    except FileNotFoundError:
-        return False
+    return fingerprint.recorded(root, "tested") == fingerprint.fingerprint(root)
 
 
 def decide(data, root):

@@ -26,4 +26,9 @@ fi
 changed="$(git diff --cached --name-status --diff-filter=MDRT -- .worklog/ | awk '{print $NF}')"
 [ -z "$changed" ] || fail "existing .worklog/ entries changed or removed: $changed"
 
+# The reviewer passed this exact tree (stamped by .claude/hooks/review_marker.py when it stopped). A checkpoint that
+# only adds .worklog/ entries and changes notes/handoff.md is exempt. Cheap, so it goes before ./test.
+python3 .claude/hooks/fingerprint.py --check-reviewed ||
+  fail "the reviewer hasn't passed this tree; run it, and fix what it finds, before committing"
+
 ./test || fail "./test failed"

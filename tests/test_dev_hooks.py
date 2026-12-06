@@ -1,8 +1,10 @@
+import contextlib
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude", "hooks")
@@ -10,6 +12,7 @@ sys.path.insert(0, HOOKS)
 
 import file_tools_guard
 import fingerprint
+import review_marker
 import reviewer_bash_guard
 import untested_stop
 import worklog_guard
@@ -133,8 +136,7 @@ class Fingerprint(unittest.TestCase):
 
 class UntestedStop(unittest.TestCase):
     def record(self, r):
-        with open(fingerprint.stamp_path(r.root), "w") as f:
-            f.write(fingerprint.fingerprint(r.root))
+        fingerprint.record(r.root, "tested", fingerprint.fingerprint(r.root))
 
     def test_clean_tree_never_blocks(self):
         with Repo() as r:
@@ -155,6 +157,356 @@ class UntestedStop(unittest.TestCase):
             self.assertIsNone(untested_stop.decide({}, r.root))
 
 
+REVIEWER = {"agent_id": "a1"}
+
+
+@contextlib.contextmanager
+def git_fails():
+    """fingerprint.fingerprint raises git's error while in force."""
+
+    def broken(root):
+        raise subprocess.CalledProcessError(128, ["git", "add"])
+
+    real, fingerprint.fingerprint = fingerprint.fingerprint, broken
+    try:
+        yield
+    finally:
+        fingerprint.fingerprint = real
+
+
+class ReviewMarker(unittest.TestCase):
+    def guard(self, r, path, now=None, key="file_path"):
+        data = {"tool_input": {key: path}, "cwd": r.root}
+        return review_marker.guard(r.root, data, time.time() if now is None else now)
+
+    def test_edits_in_the_tree_wait_while_a_review_runs(self):
+        with Repo() as r:
+            self.assertIsNone(self.guard(r, "a.txt"))
+            review_marker.start(r.root, REVIEWER)
+            self.assertIn("A reviewer is reading this tree", self.guard(r, "a.txt"))
+            self.assertIsNotNone(self.guard(r, os.path.join(r.root, "a.txt")))
+            self.assertIsNotNone(self.guard(r, "n.ipynb", key="notebook_path"))
+            self.assertIsNone(self.guard(r, ".worklog/2026-03-01T000000Z-new.md"))
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+            self.assertIsNone(self.guard(r, "a.txt"))
+
+    def test_files_outside_the_tree_are_never_held(self):
+        with Repo() as r, tempfile.TemporaryDirectory() as elsewhere:
+            r.write(".gitignore", "results/\n")
+            review_marker.start(r.root, REVIEWER)
+            self.assertIsNone(self.guard(r, os.path.join(elsewhere, "trial.py")))
+            self.assertIsNone(self.guard(r, "../sibling.txt"))
+            self.assertIsNone(self.guard(r, "results/run.json"))
+            self.assertIsNotNone(self.guard(r, ".gitignore"))
+
+    def test_a_stale_mark_expires_and_session_start_clears_it(self):
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            written = os.path.getmtime(review_marker.mark_path(r.root, REVIEWER))
+            self.assertIsNotNone(self.guard(r, "a.txt", now=written + review_marker.EXPIRY_S - 1))
+            self.assertIsNone(self.guard(r, "a.txt", now=written + review_marker.EXPIRY_S))
+            self.assertIsNone(self.guard(r, "a.txt", now=written - 60), "a clock moved back doesn't hold it forever")
+            review_marker.clear(r.root)
+            self.assertIsNone(self.guard(r, "a.txt"))
+            review_marker.clear(r.root)  # nothing to clear is fine
+
+    def test_a_broken_mark_still_expires_and_stop_removes_it(self):
+        for broken in ("", "[]", '"x"', '{"tree": 1}'):  # e.g. a start that died mid-write, or outside damage
+            with Repo() as r:
+                os.makedirs(review_marker.marks_dir(r.root))
+                mark = review_marker.mark_path(r.root, REVIEWER)
+                with open(mark, "w") as f:
+                    f.write(broken)
+                self.assertIsNotNone(self.guard(r, "a.txt"))
+                written = os.path.getmtime(mark)
+                self.assertIsNone(self.guard(r, "a.txt", now=written + review_marker.EXPIRY_S), broken)
+                review_marker.verdict(r.root)
+                self.assertIn("start mark can't be used", review_marker.stop(r.root, REVIEWER), broken)
+                self.assertIsNone(self.guard(r, "a.txt"))
+                self.assertIn("not recorded", self.outcome(r))
+
+    def outcome(self, r):
+        with open(fingerprint.review_outcome_path(r.root)) as f:
+            return f.read()
+
+    def verdict_file(self, r):
+        return fingerprint.git_file(r.root, review_marker.VERDICT)
+
+    def test_a_verdict_on_the_unchanged_tree_stamps_it(self):
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+            fp = fingerprint.fingerprint(r.root)
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), fp)
+            self.assertRegex(self.outcome(r), r"^\d{4}-\d\d-\d\d \d\d:\d\d tree " + fp[:12] + ": tree recorded")
+            self.assertFalse(os.path.exists(self.verdict_file(r)), "a verdict is used once")
+
+    def test_no_stamp_without_a_fresh_verdict_for_this_tree(self):
+        def stopped(r):
+            why = review_marker.stop(r.root, REVIEWER)
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+            self.assertFalse(os.path.exists(self.verdict_file(r)))
+            return why
+
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            self.assertIn("didn't record a verdict", stopped(r))  # findings open
+        with Repo() as r:
+            review_marker.verdict(r.root)  # left over from an earlier review
+            review_marker.start(r.root, REVIEWER)
+            started = os.path.getmtime(review_marker.mark_path(r.root, REVIEWER))
+            os.utime(self.verdict_file(r), (started - 10, started - 10))
+            self.assertIn("from an earlier review", stopped(r))
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            r.write("a.txt", "changed, then the verdict\n")
+            review_marker.verdict(r.root)
+            self.assertIn("for a different tree", stopped(r))
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            r.write("a.txt", "changed after the verdict\n")
+            self.assertIn("the tree changed while it ran", stopped(r))
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            with open(self.verdict_file(r), "w") as f:
+                f.write("[]")
+            self.assertIn("verdict couldn't be read", stopped(r))
+        with Repo() as r:
+            review_marker.verdict(r.root)
+            self.assertIn("start mark can't be used", stopped(r), "no start mark")
+
+    def test_overlapping_reviews_never_stamp(self):
+        other = {"agent_id": "b2"}
+        for first_to_stop in (REVIEWER, other):
+            with Repo() as r:
+                review_marker.start(r.root, REVIEWER)  # finds problems: never runs the verdict
+                review_marker.start(r.root, other)
+                review_marker.verdict(r.root)  # the other one passes
+                second = other if first_to_stop is REVIEWER else REVIEWER
+                self.assertIn("existed while it ran", review_marker.stop(r.root, first_to_stop))
+                self.assertIsNotNone(review_marker.stop(r.root, second))
+                self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+                review_marker.start(r.root, REVIEWER)  # a review on its own afterwards stamps
+                review_marker.verdict(r.root)
+                self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            review_marker.start(r.root, other)
+            review_marker.clear(r.root)  # session start forgets the overlap with the marks
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+
+    def hook_call(self, r, mode):
+        """The command and environment Claude Code runs the hook with; one place for both ways of running it."""
+        args = [sys.executable, os.path.join(HOOKS, "review_marker.py"), mode]
+        return args, dict(CLEAN_ENV, CLAUDE_PROJECT_DIR=r.root)
+
+    def spawn_hook(self, r, mode, stdin):
+        args, env = self.hook_call(r, mode)
+        p = subprocess.Popen(
+            args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env
+        )
+        p.stdin.write(stdin)
+        p.stdin.close()
+        return p
+
+    def test_two_reviewers_started_in_the_same_message_see_each_other(self):
+        other = {"agent_id": "b2"}
+        with Repo() as r:
+            with review_marker.locked(r.root):  # holds both starts at the lock, past their slow git part
+                starts = [self.spawn_hook(r, "start", json.dumps(a)) for a in (REVIEWER, other)]
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    starts[0].wait(timeout=2)
+                self.assertFalse(os.path.isdir(review_marker.marks_dir(r.root)), "no mark written past the lock")
+            for p in starts:
+                self.assertEqual((p.wait(timeout=60), p.stderr.read()), (0, ""))
+                p.stdout.close()
+                p.stderr.close()
+            review_marker.verdict(r.root)  # the other one passes; this one, with findings, stops first
+            self.assertIn("existed while it ran", review_marker.stop(r.root, REVIEWER))
+            self.assertIn("existed while it ran", review_marker.stop(r.root, other))
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+
+    def test_a_review_past_its_edit_hold_still_flags_a_new_one(self):
+        slow = {"agent_id": "b2"}
+        with Repo() as r:
+            review_marker.start(r.root, slow)  # still running, past 30 minutes
+            path = review_marker.mark_path(r.root, slow)
+            begun = os.path.getmtime(path) - review_marker.EXPIRY_S - 60
+            os.utime(path, (begun, begun))
+            self.assertIsNone(self.guard(r, "a.txt"), "its edit hold has expired")
+            review_marker.start(r.root, REVIEWER)
+            self.assertEqual(os.path.getmtime(path), begun, "flagging keeps its start")
+            review_marker.verdict(r.root)  # the new one passes; the slow one, with findings, stops first
+            self.assertIn("existed while it ran", review_marker.stop(r.root, slow))
+            self.assertIn("existed while it ran", review_marker.stop(r.root, REVIEWER))
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+
+    def test_a_stuck_mark_refuses_stamps_until_session_start(self):
+        stuck = {"agent_id": "b2"}
+        with Repo() as r:
+            review_marker.start(r.root, stuck)  # interrupted: its stop never comes
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIn("stuck mark", review_marker.stop(r.root, REVIEWER))
+            review_marker.clear(r.root)
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+
+    def test_a_start_whose_git_fails_still_flags_a_parallel_review(self):
+        other = {"agent_id": "b2"}
+        with Repo() as r:
+            with git_fails(), self.assertRaises(subprocess.CalledProcessError):
+                review_marker.start(r.root, other)
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIn("existed while it ran", review_marker.stop(r.root, REVIEWER))
+            self.assertIn("git failed at its start: CalledProcessError", review_marker.stop(r.root, other))
+
+    def test_a_later_failed_review_removes_the_stamp(self):
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+            review_marker.start(r.root, REVIEWER)  # same tree, now with findings
+            self.assertIsNotNone(review_marker.stop(r.root, REVIEWER))
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+
+    def test_a_stop_that_fails_removes_the_stamp_and_says_so(self):
+        with Repo() as r:
+            fingerprint.record(r.root, "reviewed", fingerprint.fingerprint(r.root))
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            with git_fails():
+                why = review_marker.stop(r.root, REVIEWER)
+            self.assertIn("stop failed (CalledProcessError", why)
+            self.assertIn("tree unknown: not recorded: stop failed", self.outcome(r))
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+            self.assertEqual(os.listdir(review_marker.marks_dir(r.root)), [])
+
+    def test_a_resumed_reviewer_restarts_its_own_mark(self):
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            r.write("a.txt", "fixed after findings\n")
+            review_marker.start(r.root, REVIEWER)  # SubagentStart fires again on resume
+            review_marker.verdict(r.root)
+            self.assertIsNone(review_marker.stop(r.root, REVIEWER))
+            self.assertEqual(os.listdir(review_marker.marks_dir(r.root)), [])
+
+    def test_an_odd_agent_id_is_not_a_path_and_never_shares_a_mark(self):
+        with Repo() as r:
+            p = review_marker.mark_path(r.root, {"agent_id": "../../x"})
+            self.assertEqual(os.path.dirname(p), review_marker.marks_dir(r.root))
+            self.assertTrue(os.path.basename(p).startswith("unknown-"))
+            review_marker.start(r.root, {})
+            review_marker.start(r.root, {})  # a second reviewer without an id doesn't overwrite the first's mark
+            marks = os.listdir(review_marker.marks_dir(r.root))
+            self.assertEqual(len(marks), 2)
+            review_marker.verdict(r.root)
+            self.assertIn("start mark can't be used", review_marker.stop(r.root, {}))
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), "")
+            review_marker.start(r.root, REVIEWER)  # the orphans flag later reviews until a clear
+            review_marker.verdict(r.root)
+            self.assertIn("existed while it ran", review_marker.stop(r.root, REVIEWER))
+
+    def test_stop_and_clear_wait_for_the_lock(self):
+        with Repo() as r:
+            review_marker.start(r.root, REVIEWER)
+            review_marker.verdict(r.root)
+            mark = review_marker.mark_path(r.root, REVIEWER)
+            for mode, stdin in (("stop", json.dumps(REVIEWER)), ("clear", "")):
+                with review_marker.locked(r.root):
+                    p = self.spawn_hook(r, mode, stdin)
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        p.wait(timeout=2)
+                    self.assertTrue(os.path.exists(mark), f"{mode} didn't act past the lock")
+                self.assertEqual((p.wait(timeout=60), p.stderr.read()), (0, ""))
+                p.stdout.close()
+                p.stderr.close()
+                if mode == "stop":
+                    self.assertEqual(fingerprint.recorded(r.root, "reviewed"), fingerprint.fingerprint(r.root))
+                    review_marker.start(r.root, REVIEWER)  # a mark for clear to remove
+            self.assertFalse(os.path.isdir(review_marker.marks_dir(r.root)))
+
+    def run_hook(self, r, mode, stdin):
+        args, env = self.hook_call(r, mode)
+        return subprocess.run(args, input=stdin, capture_output=True, text=True, env=env, check=False)
+
+    def test_hook_denies_through_stdin_and_fails_open(self):
+        with Repo() as r:
+            self.assertEqual(self.run_hook(r, "start", json.dumps(REVIEWER)).returncode, 0)
+            p = self.run_hook(r, "guard", json.dumps({"tool_input": {"file_path": "a.txt"}, "cwd": r.root}))
+            self.assertEqual(json.loads(p.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
+            broken = self.run_hook(r, "guard", "not json")
+            self.assertEqual((broken.returncode, broken.stdout), (0, ""))
+            self.assertIn("allowed", broken.stderr)
+            self.assertEqual(self.run_hook(r, "clear", "").returncode, 0)
+            self.assertEqual(self.run_hook(r, "guard", json.dumps({"tool_input": {"file_path": "a.txt"}})).stdout, "")
+
+    def test_a_review_end_to_end_through_the_scripts(self):
+        with Repo() as r:
+            self.run_hook(r, "start", json.dumps(REVIEWER))
+            said = self.run_hook(r, "verdict", "")  # the reviewer's own Bash call
+            self.assertEqual((said.returncode, said.stdout), (0, "verdict recorded: nothing open\n"))
+            stop = self.run_hook(r, "stop", json.dumps(dict(REVIEWER, last_assistant_message="")))
+            self.assertEqual(stop.stderr, "")
+            self.assertEqual(fingerprint.recorded(r.root, "reviewed"), fingerprint.fingerprint(r.root))
+
+
+class CheckReviewed(unittest.TestCase):
+    def check(self, r):
+        return subprocess.run(
+            [sys.executable, os.path.join(HOOKS, "fingerprint.py"), "--check-reviewed"],
+            cwd=r.root,
+            env=CLEAN_ENV,
+            capture_output=True,
+            check=False,
+        ).returncode
+
+    def test_unreviewed_change_refused_reviewed_one_passes(self):
+        with Repo() as r:
+            r.write("a.txt", "change\n")
+            sh(r.root, "git", "add", "-A")
+            self.assertEqual(self.check(r), 1)
+            fingerprint.record(r.root, "reviewed", fingerprint.fingerprint(r.root))
+            self.assertEqual(self.check(r), 0)
+
+    def test_a_checkpoint_needs_no_review(self):
+        with Repo() as r:
+            os.makedirs(os.path.join(r.root, "notes"))
+            r.write("notes/handoff.md", "where we are\n")
+            r.write(".worklog/2026-03-01T000000Z-checkpoint.md", "log\n")
+            sh(r.root, "git", "add", "-A")
+            self.assertEqual(self.check(r), 0)
+            r.write("a.txt", "and code\n")
+            sh(r.root, "git", "add", "-A")
+            self.assertEqual(self.check(r), 1)
+
+    def staged(self, r, *steps):
+        for step in steps:
+            sh(r.root, *step)
+        sh(r.root, "git", "add", "-A")
+        return self.check(r)
+
+    def test_a_file_moved_or_lookalike_is_not_a_checkpoint(self):
+        cases = [
+            [("git", "mv", "a.txt", ".worklog/2026-03-01T000000Z-x.md")],  # a rename hides the deletion
+            [("git", "rm", "-q", "a.txt")],
+            [("git", "mv", ".worklog/2026-01-01T000000Z-old.md", ".worklog/2026-01-02T000000Z-old.md")],
+            [("cp", "a.txt", ".worklog/2026-01-01T000000Z-old.md")],  # an old entry changed
+            [("mkdir", "notes"), ("cp", "a.txt", "notes/handoff.md.bak")],
+            [("mkdir", ".worklog-x"), ("cp", "a.txt", ".worklog-x/e.md")],
+        ]
+        for steps in cases:
+            with Repo() as r:
+                self.assertEqual(self.staged(r, *steps), 1, steps)
+
+
 class ReviewerBashGuard(unittest.TestCase):
     def test_allowed(self):
         for c in [
@@ -166,6 +518,7 @@ class ReviewerBashGuard(unittest.TestCase):
             "claude plugin validate solution",
             "grep -rn foo solution",
             "python3 -m unittest discover -s tests -q",
+            "python3 .claude/hooks/review_marker.py verdict",
         ]:
             self.assertIsNone(reviewer_bash_guard.decide(c), c)
 
@@ -194,6 +547,10 @@ class ReviewerBashGuard(unittest.TestCase):
             "git diff --textconv",
             "git -C /repo diff --output=x",
             "git -C /repo commit -m x",
+            "python3 .claude/hooks/review_marker.py stop",  # only the verdict, exactly
+            "python3 .claude/hooks/review_marker.py clear",
+            "python3 .claude/hooks/review_marker.py verdict x",
+            "python3 .claude/hooks/fingerprint.py --record",
         ]:
             self.assertIsNotNone(reviewer_bash_guard.decide(c), c)
 

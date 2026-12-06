@@ -394,6 +394,45 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   *The person's:* the guard exists, after the file-tools rule was broken four times on 6 Dec and each break stopped the run on a prompt. It **fails open**: it's a nudge, so a crash prints one line to stderr and allows, and it can never block `./test` or git. The other two guards stay fail closed.
   
   *Mine:* it matches the first word of each simple command, never a substring, so commit messages and `grep -n sed file` pass. That is the lesson of the dropped shell-parsing guard above. It's a nudge, not a boundary: misses are accepted, and a false positive costs one retry. It does check the commands inside `$(…)`, backticks, `sh -c` strings and a heredoc fed to a shell. These don't count as shell variables: `$(…)`, `$((…))`, `NAME=value cmd`, single-quoted text and quoted heredoc bodies. Eval children never load it, because they run in their trial folder with that project's settings (`try-plugin`).
+- **Reviewed-tree check** (6 Dec). Added after I committed a refactor before its review and kept editing while a reviewer ran `./test`.
+  - *The person's:*
+    - pre-commit refuses a tree the reviewer hasn't passed;
+    - edits wait while a review runs;
+    - a stale mark from a crashed reviewer can't block edits forever;
+    - a checkpoint commit (only `notes/handoff.md` and `.worklog/`) still goes through;
+    - the tree is stamped only when the review says nothing is open;
+    - nits are recorded, not fixed, and don't block the stamp: the unit commits on the first round with no bug or bypass (6 Dec, after six rounds on this gate where each nit fix restarted the review).
+  - *Mine:* `.claude/hooks/review_marker.py`, driven by SubagentStart and SubagentStop matched on `^reviewer$`.
+    - **Start** writes a mark in the git folder, keyed by agent id. It holds the tree the review started on, so a resumed reviewer restarts its own mark. A start without a usable id gets a unique name, so it never overwrites another mark; its stop can't find it, so it can't stamp, and it flags later reviews until a clear.
+    - **The guard** (Edit, Write, MultiEdit, NotebookEdit) denies edits to files in the fingerprinted tree while an unexpired mark exists. Files outside the repo, ignored files and `.worklog/` are never held.
+    - **Bash writes aren't gated.** A Bash edit still in place when the review ends fails Stop's tree compare, so it can't be stamped.
+    - **The verdict** (*the person's call*, option 2 below): only when nothing is open, the reviewer's last Bash call is exactly `python3 .claude/hooks/review_marker.py verdict`. Its Bash guard allows that one form and no other mode. The command records the tree as it is at that moment.
+    - **Stop** drops the mark, uses up the verdict, and stamps the tree as reviewed only if all of these hold:
+      - no other review overlapped this one;
+      - a verdict was written during this review, not left over from an earlier one;
+      - the verdict is for the tree the review started on;
+      - that tree is unchanged at stop.
+
+      Otherwise it removes any stamp, so the stamp is always the last review's: a later review with findings on the same tree undoes an earlier pass. A stop that fails (a git error) also removes it and writes the error as the outcome.
+    - **Overlapping reviews never stamp.** The verdict file is shared and doesn't say which reviewer wrote it, so a reviewer with findings could otherwise stop while another's verdict is on disk and stamp. *The person's* (option A of three, 6 Dec; local, stdlib, fails safe):
+      - A start that finds any other mark, whatever its age, flags both marks as overlapped, and a flagged review never stamps. The other mark keeps its write time, which is its start.
+      - Starts, stops and session-start clears take a `flock` on a file in the git folder, so two reviewers started in the same message still see each other.
+      - A reviewer that runs past 30 minutes still counts, because expiry only frees edits.
+      - A mark left by an interrupted reviewer refuses stamps until a new session clears it, and the refusal says so.
+      - A start whose git call fails still writes a mark that names the failure, so a parallel review is flagged and this one's refusal says why.
+
+      Rejected: keying the verdict by agent id (another unknown) and a prose "one reviewer at a time" rule, which is what this check replaces. The first try was a shared overlap file, then an unlocked flag per mark. Review found the first kept a stuck mark alive too long, and let the second race.
+    - **Agent definitions load at session start.** A session that edits `reviewer.md` still runs reviewers on the text it started with, so the brief repeats the verdict rule. A fresh session loads the new file.
+    - **The main agent could run the verdict by hand.** It must not: the person's concern is slips, and this is a check against slips, not against intent.
+    - **Every Stop outcome** is written to the git folder, with the date and the tree id. Pre-commit prints it when it refuses, so a stale line is recognisable.
+    - **Marks stop holding edits** 30 minutes after their file was written, so a mark that can't be read expires too, and one from a clock that moved back is ignored. Expiry never lets a review stamp: an expired mark still flags an overlap. SessionStart clears them on `startup` only, so a resume or a compaction doesn't drop a live review. A new session in the same clone does drop them. That fails safe for the review whose mark was dropped, because it can't stamp. A review started after the clear, though, doesn't see the dropped one. If it has findings, stops first and finds the other's verdict, it can stamp until the other stops. *The person's call* (6 Dec, option A3): accepted and noted, not fixed. The person doesn't run two sessions on one clone, and the fixes, which kept recent marks through a clear, would block commits for up to half an hour after an interrupted review.
+    - **A checkpoint** may only add `.worklog/` entries and add or change `notes/handoff.md`. Rename detection is off, so a file moved into `.worklog/` shows as a deletion and is refused. The check runs before `./test` because it is cheap.
+    - **The hook fails open** with a line on stderr, like the file-tools guard. A stamp that isn't written makes pre-commit refuse, which is loud.
+    - **The stamp says what the reviewer last passed,** not that every earlier finding was read. Reading them stays my job.
+    - **Why a verdict command and not the report text** (seen live, 6 Dec): SubagentStop's `last_assistant_message` arrived empty twice.
+      - Once when the reviewer ended on its hand-back tool call.
+      - Once more with `reviewer.md` asking for the report as plain text, which the reviewer put before the hand-back call in the same message, because that call ends its run.
+      - The person ruled out reading the reviewer's transcript (an undocumented format, maintained blind), then picked the verdict command when plain text failed.
 - **Ruff** (6 Dec). *The person's:* ruff 0.17.6, pinned the same in CI and `./test`, targeting Python 3.8. It lands as three commits: config and CI, a pure format commit (listed in `.git-blame-ignore-revs`), then the fixes. No blanket ignores. *Mine:*
   - **The pin:** `required-version` in `ruff.toml`; ruff refuses to run at any other version. CI installs ruff with astral's standalone installer, like the Claude Code install, so no pip wheel has to exist for Python 3.8. The installer's URL names the version too: a bump changes both, and a missed one fails CI loudly. `force-exclude` keeps the excludes in force when an editor passes a path in.
   - **Rules:** ruff's own default set, nothing selected or ignored. A finding is fixed, or silenced on its own line with the reason.
