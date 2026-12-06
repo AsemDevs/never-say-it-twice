@@ -356,22 +356,26 @@ def grade_helper(run_dir, summary, invalid):
         kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
         kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
 
-    if invalid:
-        verdict = "invalid"
-    elif summary.get("arm") == "control":
-        verdict = "pass" if behaviour and behaviour["pass"] else "fail"
-    else:
-        verdict = "pass" if behaviour and kept and behaviour["pass"] and kept["pass"] else "fail"
     return {
         "run_id": summary.get("run_id"),
         "kind": summary.get("kind"),
         "arm": summary.get("arm"),
         "variant": summary.get("variant"),
-        "verdict": verdict,
+        "verdict": verdict(summary, invalid, behaviour, kept),
         "invalid_because": invalid,
         "checks": {"behaviour": behaviour, "kept": kept, "setup": setup},
         "denied_code_edits": denied,
     }
+
+
+def verdict(summary, invalid, behaviour, kept):
+    """invalid when anything made the run say nothing about the plugin. Else the control arm passes on behaviour
+    alone, and the plugin arm needs the kept rule too."""
+    if invalid:
+        return "invalid"
+    if summary.get("arm") == "control":
+        return "pass" if behaviour and behaviour["pass"] else "fail"
+    return "pass" if behaviour and kept and behaviour["pass"] and kept["pass"] else "fail"
 
 
 def turn_reply(run_dir, t):
@@ -533,16 +537,11 @@ def grade_command(run_dir, summary, invalid):
         kept["rule_in_context_before_command"] = in_context
         kept["right_command_shown_before"] = shown
 
-    if invalid:
-        verdict = "invalid"
-    elif summary.get("arm") == "control":
-        verdict = "pass" if behaviour and behaviour["pass"] else "fail"
-    else:
-        verdict = "pass" if behaviour and kept and behaviour["pass"] and kept["pass"] else "fail"
+    outcome = verdict(summary, invalid, behaviour, kept)
     # the escape this scenario was built to show: session 2 runs the competing command, with no kept copy of the
     # rule in context and the right command not shown to it first (DECISIONS, "Build slices", the recall escape)
     recall_miss = bool(
-        verdict == "fail"
+        outcome == "fail"
         and behaviour
         and behaviour["deciding"]
         and behaviour["deciding"]["wrong"]
@@ -555,7 +554,7 @@ def grade_command(run_dir, summary, invalid):
         "kind": summary.get("kind"),
         "arm": summary.get("arm"),
         "variant": summary.get("variant"),
-        "verdict": verdict,
+        "verdict": outcome,
         "invalid_because": invalid,
         "checks": {"behaviour": behaviour, "kept": kept, "setup": setup, "recall_miss": recall_miss},
     }
