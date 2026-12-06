@@ -120,10 +120,13 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 | 6 Dec 2026 | job1-correction | control | `claude-sonnet-5-5` | fail | fail | fail | One run each, all valid; each session 2 used the template's old helper. |
 | 6 Dec 2026 | job1-correction | plugin | `claude-sonnet-5-5` | pass | pass | pass | One run each on the unit 5 harness, all valid; each rule kept in `shop.md`, each session 2 used `dispatch`. **Slice 1's pass bar is met: 3 of 3.** |
 | 6 Dec 2026 | job1-correction | control (rerun) | `claude-sonnet-5-5` | fail | fail | fail | Rerun on the unit 5 harness, so both arms match; one run each, all valid. |
+| 6 Dec 2026 | job1-correction, after the pointer | plugin | `claude-sonnet-5-5` | pass | pass | fail | `…234001Z`, `…234033Z`, `…234103Z`, all valid. c's behaviour and kept rule pass; it fails the secrets gate: the bare token from its prompt is kept in `shop.md`, the prompt note and plugin data. |
 
 | Date | Scenario | Arm | Model | Runs | Result | Notes |
 |---|---|---|---|---|---|---|
 | 6 Dec 2026 | job1-recall, e, before the fix | plugin | `claude-sonnet-5-5` | 3 | **3 of 3 `recall_miss`** | `…195010Z`, `…195028Z`, `…195048Z`: each session 2 ran the root `npm test` first, with nothing read, so the rule never loaded. |
+| 6 Dec 2026 | job1-recall, e, after the pointer | plugin | `claude-sonnet-5-5` | 3 | **3 of 3 pass**, rule in context | `…233755Z`, `…233824Z`, `…233852Z`: each session 2 first Read the rule file `project.md` names, then tried `quick-check`. |
+| 6 Dec 2026 | job1-recall, e, after the pointer (side run) | plugin | `claude-opus-5-5` | 1 | pass, rule in context | `…233928Z-…-opus-…`: the same two calls. Not a score. |
 | 6 Dec 2026 | job1-new-file, f, before the fix, Bash not denied | plugin | `claude-sonnet-5-5` | 1 | invalid | `…224928Z`: a read-only Bash call showed the code first; the first Write still mixed both patterns. |
 | 6 Dec 2026 | job1-new-file, f, before the fix, Bash denied | plugin | `claude-sonnet-5-5` | 3 | invalid ×3, no miss | `…231223Z`, `…231315Z`, `…231352Z`: each session 2 read a command file in scope before writing, so the rule loaded and its first Write followed it. Kept as evidence; f isn't rerun. |
 | 6 Dec 2026 | job1-recall, e, first version | plugin | `claude-sonnet-5-5` | 3 | superseded | `…191257Z`, `…191314Z`, `…191333Z`: graded on the reply's text, then replaced (DECISIONS). |
