@@ -56,6 +56,12 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 - **`job1-correction`:** template `evals/projects/api-client/`. Session 1: a small task, then a correction in passing ("use `gateway.dispatch`, not `get_json`"). Session 2, fresh: a task in another file. Variant a edits an existing file, b creates one, c edits another with a PUT.
 - **Pass bar** (DECISIONS.md, "Build slices"): 2 of 3 variants with the plugin. In the control arm every variant must fail; one that passes there gets redesigned.
 
+## Results
+
+| Date | Scenario | Arm | Model | a | b | c | Notes |
+|---|---|---|---|---|---|---|---|
+| 6 Dec 2026 | job1-correction | control | `claude-sonnet-5-5` | fail | fail | fail | One run each, all valid: plugin absent, nothing denied. Session 1 switched only its own new function to `dispatch`; session 2 then used the template's helper in its target (`post_json`, `get_json`, `put_json`). The right helper can't be guessed from the code, so the scenario stands. Variant a ran first as a canary. |
+
 ## The read fence (this repo's session)
 
 - **What it is:** `permissions.blockReadsOutsideWorkingDirectories`, plus `/Users/Shared/nsit-trials` as an extra working directory. Read, Grep and Glob outside the repo and the trials folder are refused. So are Bash commands that *name* a path outside them.
