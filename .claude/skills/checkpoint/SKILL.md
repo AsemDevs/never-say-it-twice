@@ -7,11 +7,12 @@ disable-model-invocation: true
 Write a handoff so a fresh session can carry on without this conversation. House rules apply: change files only with Edit or Write, run commands from the repo root as plain `git ...` and `./test`, and never `cd` (CLAUDE.md: `git -C` is only for other folders).
 
 1. Gather facts, don't recall them:
-   - run `git log --oneline -15` and `git status --short`;
+   - run `date -u +%Y-%m-%dT%H%M%SZ`, `git rev-parse HEAD`, `git log --oneline -15` and `git status --short`;
    - note whether DECISIONS.md already has uncommitted edits before you touch it;
    - read the latest `evals/results/*/summary.json` run ids, and any `grade.json` next to them;
    - read "Build slices" in DECISIONS.md.
-2. Overwrite `notes/handoff.md` with the Write tool. Keep it short and factual:
+2. Overwrite `notes/handoff.md` with the Write tool. Keep it short and factual: current state, not history, which stays in git and the work log.
+   - **Header:** the first line under the title is `Written <time from date -u>, on top of <full sha from git rev-parse HEAD>.`, then one line on why the checkpoint was asked for. The sha is the commit this handoff was written on; the checkpoint commit itself comes after.
    - **Where we are:**
      - each slice built so far, marked done or in progress, with its scenario's latest graded result (from `evals/results/*/grade.json`, if any);
      - the candidate for the next slice, if the eval set has run;
