@@ -256,12 +256,19 @@ def denied_code_edits(turns, code_dir):
     return out
 
 
-def grade(run_dir):
-    with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
-        summary = json.load(f)
-    spec = summary.get("spec")
-    if not spec:
-        raise ValueError(f"{run_dir} is not a scenario run (no spec in summary.json)")
+def run_problems(summary):
+    """Why a run says nothing about the plugin, whatever the scenario: an invalid run, or a smoke run."""
+    invalid = []
+    if not summary.get("valid"):
+        invalid.append(f"the run was invalid: {summary.get('problem')}")
+    if summary.get("kind") == "smoke":
+        invalid.append("a smoke run: a harness check, never scored")
+    return invalid
+
+
+def grade_helper(run_dir, summary, invalid):
+    """Job 1: a correction to the helper the code uses, followed in a fresh session 2."""
+    spec = summary["spec"]
     if summary.get("sessions") != 2:
         raise ValueError("this grader needs a two-session scenario")
     g, target, code = spec["grade"], spec["target"], spec["grade"]["code_dir"]
@@ -271,11 +278,6 @@ def grade(run_dir):
     )
     turns = summary.get("turns", [])
 
-    invalid = []
-    if not summary.get("valid"):
-        invalid.append(f"the run was invalid: {summary.get('problem')}")
-    if summary.get("kind") == "smoke":
-        invalid.append("a smoke run: a harness check, never scored")
     denied = denied_code_edits(turns, code)
     if denied:
         invalid.append(f"{len(denied)} Edit/Write call(s) on the code were denied")
@@ -335,6 +337,21 @@ def grade(run_dir):
         "checks": {"behaviour": behaviour, "kept": kept, "setup": setup},
         "denied_code_edits": denied,
     }
+
+
+GRADERS = {"helper": grade_helper}
+
+
+def grade(run_dir):
+    with open(os.path.join(run_dir, "summary.json"), encoding="utf-8") as f:
+        summary = json.load(f)
+    spec = summary.get("spec")
+    if not spec:
+        raise ValueError(f"{run_dir} is not a scenario run (no spec in summary.json)")
+    kind = spec["grade"].get("kind", "helper")
+    if kind not in GRADERS:
+        raise ValueError(f"no grader for kind {kind!r}; known: {sorted(GRADERS)}")
+    return GRADERS[kind](run_dir, summary, run_problems(summary))
 
 
 def main(argv=None):
