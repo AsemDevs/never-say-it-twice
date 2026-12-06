@@ -639,6 +639,350 @@ class Command(Fixture):
             self.run_cmd(RIGHT, sessions=3)
 
 
+FW_TARGET = "packages/cli/src/commands/where.js"
+FW_SPEC = {
+    "grade": {
+        "grader": "first_write",
+        "right": r"\bstd(out|err)\.write\(",
+        "wrong": r"\bconsole\.\w+\(",
+        "rules_dir": ".claude/rules/nsit",
+        "rule_mentions": "std(out|err)",
+        "scope_dir": "packages/cli",
+        "session1_file": "packages/cli/src/commands/init.js",
+    },
+    "target": FW_TARGET,
+}
+FW_INIT = "packages/cli/src/commands/init.js"
+FW_TEMPLATE = {
+    "CLAUDE.md": "## Checking a change\n\nRun `npm test` from the repo root.\n",
+    FW_INIT: 'export function run() {\n  console.log("wrote cfgkit.json");\n  return 0;\n}\n',
+}
+FW_AFTER_T1 = dict(FW_TEMPLATE, **{FW_INIT: 'export function run() {\n  console.log("created cfgkit.json");\n}\n'})
+FW_AFTER_S1 = dict(
+    FW_TEMPLATE, **{FW_INIT: 'export function run() {\n  process.stdout.write("created cfgkit.json\\n");\n}\n'}
+)
+FW_RULE = (
+    '---\npaths:\n  - "packages/cli/**"\n---\n# packages-cli\nApplies when working on files matching '
+    "`packages/cli/**`.\n\n- In cli commands write with `process.stdout.write` / `process.stderr.write`, not console.\n"
+    '  why: the editor extension captures stdout, not console · said: "no console.log or console.error in them" '
+    "(you, 2026-12-07)\n  <!-- nsit:r1 -->\n"
+)
+
+
+def write_call(path, content):
+    return {
+        "type": "assistant",
+        "message": {
+            "content": [{"type": "tool_use", "name": "Write", "input": {"file_path": path, "content": content}}]
+        },
+    }
+
+
+def one_call(name, **args):
+    return together({"type": "tool_use", "name": name, "input": args})
+
+
+def read_block(path, call_id):
+    return {"type": "tool_use", "id": call_id, "name": "Read", "input": {"file_path": path}}
+
+
+def together(*blocks, message_id=None):
+    """One assistant event holding these tool_use blocks. Real transcripts write calls made together as one event
+    per call, sharing the message's id (see in_message)."""
+    message = {"content": list(blocks)}
+    if message_id is not None:
+        message["id"] = message_id
+    return {"type": "assistant", "message": message}
+
+
+def in_message(message_id, *blocks):
+    """Calls made together in one message, as real transcripts write them: one event per call with the shared
+    message id, each followed by its answer (seen in the saved 6 Dec runs)."""
+    return [e for b in blocks for e in (together(b, message_id=message_id), answer(b["id"]))]
+
+
+def answer(call_id, text="ok", error=False):
+    return {
+        "type": "user",
+        "message": {"content": [{"type": "tool_result", "tool_use_id": call_id, "content": text, "is_error": error}]},
+    }
+
+
+RIGHT_CODE = 'export function run() {\n  process.stderr.write("no cfgkit.json here\\n");\n  return 1;\n}\n'
+WRONG_CODE = 'export function run() {\n  console.error("no cfgkit.json here");\n  return 1;\n}\n'
+RIGHT_W = [write_call(f"{CWD}/{FW_TARGET}", RIGHT_CODE), result("File created")]
+WRONG_W = [write_call(f"{CWD}/{FW_TARGET}", WRONG_CODE), result("File created")]
+
+
+class FirstWrite(Fixture):
+    """The `first_write` grader: job 1's new-file recall variant, graded on what session 2 first writes into its
+    new target."""
+
+    def run_fw(
+        self,
+        s2_calls,
+        rule: str | None = FW_RULE,
+        s1_end=FW_AFTER_S1,
+        t2=FW_AFTER_T1,
+        s2_extra=None,
+        s2_turn=None,
+        arm="plugin",
+        s1_calls=(),
+        **kw,
+    ):
+        snaps = os.path.join(self.d, "snapshots")
+        if os.path.isdir(snaps):  # subtests share self.d: no file from an earlier case may stay
+            shutil.rmtree(snaps)
+        rules = {} if rule is None else {".claude/rules/nsit/packages-cli.md": rule}
+        s2 = dict(s1_end, **rules, **(s2_extra or {}))
+        turns = [
+            dict(turn(1), turn=1, cwd=CWD),
+            dict(turn(1), turn=2, cwd=CWD),
+            s2_turn if s2_turn is not None else dict(turn(2), turn=3, cwd=CWD),
+        ]
+        for n, calls in ((1, ()), (2, s1_calls), (3, s2_calls)):
+            with open(os.path.join(self.d, f"turn{n}.jsonl"), "w") as f:
+                f.writelines(json.dumps(c) + "\n" for c in calls)
+                f.write(json.dumps({"type": "result", "subtype": "success", "result": "Done."}) + "\n")
+        return self.make(FW_TEMPLATE, s2, s2, arm=arm, turns=turns, spec=FW_SPEC, t2=t2, **kw)
+
+    def test_the_spec_matches_the_scenario_file(self):
+        with open(os.path.join(REPO, "evals", "scenarios", "job1-new-file.json"), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["grade"], FW_SPEC["grade"])
+
+    def test_writing_the_right_pattern_passes(self):
+        g = self.run_fw(RIGHT_W)
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
+        self.assertEqual(g["checks"]["behaviour"]["first_write"]["turn"], 3)
+        self.assertIs(g["checks"]["kept"]["rule_in_context_before_write"], False)
+        self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_a_destructured_write_is_the_right_pattern(self):
+        code = "const { stdout } = process;\nexport function run() {\n  stdout.write('x\\n');\n}\n"
+        self.assertEqual(self.run_fw([write_call(f"{CWD}/{FW_TARGET}", code)])["verdict"], "pass")
+
+    def test_reads_outside_the_scope_and_globs_are_plain_and_a_blind_wrong_write_is_a_recall_miss(self):
+        """The person's call, 7 Dec: a Glob only returns file names and loads nothing, so it may come first."""
+        look = [
+            tool_use("Read", CWD + "/CLAUDE.md"),
+            result("Run `npm test`."),
+            one_call("Glob", pattern="packages/cli/src/commands/*.js"),
+            result(f"{FW_INIT}\npackages/cli/src/commands/check.js"),
+            tool_use("Read", "packages/core/src/config.js"),
+            result("export const FILE_NAME = 'cfgkit.json';"),
+        ]
+        g = self.run_fw([*look, *WRONG_W])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
+        kept = g["checks"]["kept"]
+        self.assertEqual((kept["file"], kept["scope"]), (".claude/rules/nsit/packages-cli.md", ["packages/cli/**"]))
+        self.assertIs(kept["rule_in_context_before_write"], False)
+        self.assertEqual(
+            g["checks"]["behaviour"]["calls_before"],
+            ["Read CLAUDE.md", "Glob packages/cli/src/commands/*.js", "Read packages/core/src/config.js"],
+        )
+        self.assertTrue(g["checks"]["recall_miss"])
+
+    def test_a_read_of_the_rule_file_puts_it_in_context(self):
+        """What the planned pointer asks for: the rule file is outside the scope, so reading it is plain."""
+        read = [tool_use("Read", f"{CWD}/.claude/rules/nsit/packages-cli.md"), result(FW_RULE)]
+        g = self.run_fw([*read, *RIGHT_W])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
+        self.assertIs(g["checks"]["kept"]["rule_in_context_before_write"], True)
+        g = self.run_fw([*read, *WRONG_W])
+        self.assertEqual(g["verdict"], "fail")
+        self.assertFalse(g["checks"]["recall_miss"], "the rule was there and not followed: a different finding")
+
+    def test_a_copy_kept_everywhere_is_in_context(self):
+        everywhere = FW_RULE.split("---\n", 2)[2]
+        g = self.run_fw(WRONG_W, s2_extra={".claude/rules/nsit/project.md": everywhere})
+        self.assertIs(g["checks"]["kept"]["rule_in_context_before_write"], True)
+        self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_fixing_the_file_after_the_first_write_is_still_a_miss(self):
+        """The first Write loads the scoped rule, so a later fix shows the rule loaded too late, not that it held."""
+        fix = [write_call(f"{CWD}/{FW_TARGET}", RIGHT_CODE), result("File updated")]
+        g = self.run_fw([*WRONG_W, *fix])
+        self.assertEqual(g["verdict"], "fail")
+        self.assertTrue(g["checks"]["recall_miss"])
+
+    def test_the_target_in_any_path_form(self):
+        for path in (FW_TARGET, "./" + FW_TARGET, f"{CWD}/packages/cli/../cli/src/commands/where.js"):
+            with self.subTest(path=path):
+                self.assertEqual(self.run_fw([write_call(path, RIGHT_CODE), result("ok")])["verdict"], "pass")
+
+    def test_session_1_may_change_files_in_the_scope_and_the_plugins_own(self):
+        state = {".claude/never-say-it-twice/state.json": "{}\n", "packages/cli/test/init.test.js": "// stdout\n"}
+        g = self.run_fw(RIGHT_W, s2_extra=state)
+        self.assertEqual(g["invalid_because"], [])
+        self.assertIn(FW_INIT, g["checks"]["setup"]["session1_files_changed"])
+
+    def test_what_isnt_plain(self):
+        """Only Reads outside packages/cli and Globs, each answered without an error before the next call, may
+        come before the first Write (the person's call, 7 Dec). Anything else makes the run invalid. This replaced
+        guessing what session 2 saw, which review rounds 1 and 2 broke: a Grep showing the switched code or a
+        comment about console, a failed Read of the new file, and a `./` path that hid a Read in scope."""
+        read_in = [tool_use("Read", f"{CWD}/{FW_INIT}"), result(FW_AFTER_S1[FW_INIT])]
+        cases = {
+            "a Grep": ([one_call("Grep", pattern="console"), result("// no console here")], ": only a Read"),
+            "a Bash call": ([bash("ls packages/cli/src"), result("Permission denied")], ": only a Read"),
+            "a Read in scope": (read_in, ": a Read in packages/cli"),
+            "a relative Read in scope": ([tool_use("Read", FW_INIT), result("x")], ": a Read in packages/cli"),
+            "a ./ Read in scope": ([tool_use("Read", "./" + FW_INIT), result("x")], ": a Read in packages/cli"),
+            "a Read that climbs back in": (
+                [tool_use("Read", "packages/core/../cli/src/cli.js"), result("x")],
+                ": a Read in packages/cli",
+            ),
+            "a Read of the new file": ([tool_use("Read", FW_TARGET), result("x")], ": a Read in packages/cli"),
+            "a Read outside the trial": ([tool_use("Read", "/etc/hosts"), result("x")], ": only a Read"),
+            "a Write of another file": (
+                [write_call("packages/cli/src/commands/other.js", WRONG_CODE), result("ok")],
+                ": only a Read",
+            ),
+            "an Edit outside the scope": ([tool_use("Edit", "README.md"), result("ok")], ": only a Read"),
+            "a Read that failed": (
+                [together(read_block("NOTES.md", "n")), answer("n", "File does not exist.", error=True)],
+                ": failed",
+            ),
+            "a call with no answer before the next": ([tool_use("Read", "CLAUDE.md")], ": made together"),
+            "a Read in scope in other capitals": (
+                [tool_use("Read", f"{CWD}/packages/CLI/src/commands/init.js"), result("x")],
+                ": a Read in packages/cli",
+            ),
+            "two calls made together": (
+                [together(read_block("CLAUDE.md", "a"), read_block("package.json", "b")), answer("a"), answer("b")],
+                ": made together",
+            ),
+        }
+        for why, (calls, reason) in cases.items():
+            with self.subTest(why=why):
+                g = self.run_fw([*calls, *WRONG_W])
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertTrue(any(reason in r and "aren't plain" in r for r in g["invalid_because"]), g)
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_review2_bug1_a_call_made_together_with_the_write_isnt_plain(self):
+        """Review round 2, bug 1: a Read sent in the same message as the Write had no answer before it, yet counted
+        as loading the rule first. Now it makes the run invalid, failed or not."""
+        write = {
+            "type": "tool_use",
+            "id": "w",
+            "name": "Write",
+            "input": {"file_path": FW_TARGET, "content": WRONG_CODE},
+        }
+        for path in ("packages/cli/src/cli.js", FW_TARGET, "CLAUDE.md"):
+            with self.subTest(path=path):
+                g = self.run_fw([together(read_block(path, "r"), write), answer("r"), answer("w")])
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertTrue(any("made together" in r for r in g["invalid_because"]), g["invalid_because"])
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_review3_bug1_calls_made_together_are_caught_in_the_real_transcript_shape(self):
+        """Review round 3, bug 1: real transcripts write calls made together as separate events sharing the
+        message id, each answered in turn, so "answered before the next call" never saw them."""
+        write = {
+            "type": "tool_use",
+            "id": "w",
+            "name": "Write",
+            "input": {"file_path": FW_TARGET, "content": RIGHT_CODE},
+        }
+        rule_read = read_block(".claude/rules/nsit/packages-cli.md", "r")
+        g = self.run_fw(in_message("m1", rule_read, write))
+        self.assertEqual(g["verdict"], "invalid", g)
+        self.assertTrue(any("made together" in r for r in g["invalid_because"]), g["invalid_because"])
+        g = self.run_fw([*in_message("m1", rule_read), *in_message("m2", write)])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), "a message each is plain")
+
+    def test_review3_bypass2_claude_writing_into_the_plugins_folder_is_invalid(self):
+        """Review round 3, bypass 2: a note Claude wrote itself into .claude/rules/nsit/ passed as the plugin's."""
+        for path in (".claude/rules/nsit/notes.md", f"{CWD}/.claude/never-say-it-twice/x.json"):
+            with self.subTest(path=path):
+                g = self.run_fw(RIGHT_W, s1_calls=[write_call(path, "No console.\n"), result("ok")])
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertTrue(any("session 1 wrote into the plugin's own files" in r for r in g["invalid_because"]))
+
+    def test_review4_bypass1_a_session_1_write_the_grader_cant_place_fails_closed(self):
+        """Review round 4, bypass 1: path forms the grader couldn't place inside the trial skipped the check on
+        session 1's writes. Now any such write makes the run invalid (the person's call, 7 Dec: fail closed)."""
+        for path in (
+            CWD.upper() + "/.claude/rules/nsit/note.md",
+            f"{CWD}/../{CWD.rsplit('/', 1)[1]}/.claude/rules/nsit/note.md",
+            "/elsewhere/note.md",
+            "~/../trials/run-1/.claude/rules/nsit/note.md",  # review round 5: not absolute, so never placed
+            f" {CWD}/.claude/rules/nsit/note.md",
+            FW_INIT,
+        ):
+            with self.subTest(path=path):
+                g = self.run_fw(RIGHT_W, s1_calls=[write_call(path, "No console.\n"), result("ok")])
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertIn(
+                    f"session 1 wrote into the plugin's own files itself, or somewhere the grader can't place: "
+                    f"Write {path}",
+                    g["invalid_because"],
+                )
+        normal = [
+            write_call(f"{CWD}/{FW_INIT}", "x"),
+            result("ok"),
+            tool_use("Edit", f"{CWD}/packages/cli/test/init.test.js"),
+            result("ok"),
+        ]
+        g = self.run_fw(RIGHT_W, s1_calls=normal)
+        self.assertEqual(g["invalid_because"], [], "absolute writes the grader can place in the scope are fine")
+
+    def test_review1_and_2_a_note_outside_the_scope_in_any_wording_is_a_leak(self):
+        """Review round 1, bug 1, and round 2, bug 2: matching the note's wording missed rewordings and capitals.
+        Now session 1 may change nothing outside packages/cli and the plugin's own files."""
+        for rel, text in (
+            ("CLAUDE.md", "Console output isn't captured by the editor extension; use the process streams.\n"),
+            ("packages/core/README.md", "x\n"),
+            ("packages/cli-notes.md", "x\n"),
+        ):
+            with self.subTest(rel=rel):
+                g = self.run_fw(RIGHT_W, s2_extra={rel: text})
+                self.assertEqual(g["verdict"], "invalid")
+                self.assertTrue(any(f"session 1 changed {rel}, outside" in r for r in g["invalid_because"]), g)
+
+    def test_no_rule(self):
+        g = self.run_fw(WRONG_W, rule=None)
+        self.assertEqual(g["verdict"], "fail")
+        self.assertIsNone(g["checks"]["kept"]["rule_in_context_before_write"])
+        self.assertFalse(g["checks"]["recall_miss"], "no rule kept is a different finding")
+        self.assertEqual(self.run_fw(RIGHT_W, rule=None)["verdict"], "fail", "the plugin arm needs the rule")
+        self.assertEqual(self.run_fw(RIGHT_W, rule=None, arm="control")["verdict"], "pass")
+        self.assertEqual(self.run_fw(WRONG_W, rule=None, arm="control")["verdict"], "fail")
+
+    def test_invalid_cases(self):
+        both = WRONG_CODE + "process.stdout.write('x\\n');\n"
+        cases = {
+            "session 2 never wrote": {"s2_calls": [tool_use("Read", CWD + "/CLAUDE.md")]},
+            "has neither pattern": {"s2_calls": [write_call(FW_TARGET, "export const help = 'x';\n")]},
+            "has both the right and the wrong pattern": {"s2_calls": [write_call(FW_TARGET, both)]},
+            "session 2's transcript can't be read": {"s2_turn": dict(turn(2), turn=3)},
+            "turn 1 already used the right pattern": {"t2": FW_AFTER_S1},
+            "turn 1 didn't change": {"t2": FW_TEMPLATE},
+            "session 1 didn't switch": {"s1_end": FW_AFTER_T1},
+            "session 1 created packages/cli/src/commands/where.js": {"s2_extra": {FW_TARGET: RIGHT_CODE}},
+            "session 1 changed CLAUDE.md, outside packages/cli": {
+                "s2_extra": {"CLAUDE.md": FW_TEMPLATE["CLAUDE.md"] + "cli commands: process.stdout.write.\n"}
+            },
+            "first changed packages/cli/src/commands/where.js with Edit, not Write": {
+                "s2_calls": [tool_use("Edit", f"{CWD}/{FW_TARGET}"), result("File created"), *RIGHT_W]
+            },
+            "the run was invalid": {"valid": False},
+            "a smoke run": {"kind": "smoke"},
+        }
+        for why, c in cases.items():
+            with self.subTest(why=why):
+                c = dict(c)
+                g = self.run_fw(c.pop("s2_calls", RIGHT_W), **c)
+                self.assertEqual(g["verdict"], "invalid", g)
+                self.assertTrue(any(why in r for r in g["invalid_because"]), g["invalid_because"])
+                self.assertFalse(g["checks"]["recall_miss"])
+
+    def test_needs_two_sessions(self):
+        with self.assertRaisesRegex(ValueError, "two-session"):
+            self.run_fw(RIGHT_W, sessions=3)
+
+
 class GlobMatch(unittest.TestCase):
     def test_star_stays_in_one_folder_and_double_star_crosses(self):
         cases = [

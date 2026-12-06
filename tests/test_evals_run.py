@@ -28,6 +28,7 @@ grade: Any = importlib.util.module_from_spec(_gspec)
 _gloader.exec_module(grade)
 SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-correction.json")
 RECALL_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-recall.json")
+NEW_FILE_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-new-file.json")
 
 LIMITS = {"max_turns": 10, "max_budget_usd": 0.5, "permission_mode": "dontAsk"}
 
@@ -189,6 +190,21 @@ class Scenario(unittest.TestCase):
         commands = re.findall(r"`([^`\n]+)`", claude_md)
         self.assertTrue(any(re.search(g["wrong"], c) for c in commands), "CLAUDE.md names the competing command")
         self.assertNotRegex(claude_md, g["rule_mentions"], "the right command can't be read off CLAUDE.md")
+
+    def test_new_file_scenario_loads_with_the_first_write_grader(self):
+        sc = run.load_scenario(NEW_FILE_SCENARIO, "f")
+        self.assertEqual(len(sc["sessions"]), 2)
+        self.assertEqual(grade.grader_name(sc["spec"]["grade"]), "first_write")
+        project, g, target = sc["project"], sc["spec"]["grade"], sc["spec"]["target"]
+        self.assertFalse(os.path.exists(os.path.join(project, target)), "session 2's target is a new file")
+        self.assertTrue(target.startswith(g["scope_dir"] + "/"))
+        self.assertTrue(g["session1_file"].startswith(g["scope_dir"] + "/"))
+        self.assertGreater(grade.file_calls(project, g["session1_file"], g["wrong"]), 0)
+        self.assertEqual(grade.file_calls(project, g["session1_file"], g["right"]), 0)
+        for rel in grade.files_under(project):
+            with open(os.path.join(project, rel), encoding="utf-8") as f:
+                self.assertNotRegex(f.read(), g["rule_mentions"], f"the rule can't be read off {rel}")
+        self.assertNotRegex(sc["sessions"][1][0], r"console|stdout|stderr", "session 2's prompt doesn't hint")
 
 
 class Snapshot(unittest.TestCase):

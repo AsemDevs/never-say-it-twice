@@ -17,7 +17,8 @@ The count is net per file: a new wrong call in a file that lost another one does
 helper or are comments don't count.
 
 That is the `helper` grader (job 1, the default). The `command` grader (job 1's recall variant) grades the commands
-session 2 tries to run instead of its code: see grade_command.
+session 2 tries to run instead of its code: see grade_command. The `first_write` grader (job 1's new-file recall
+variant) grades what session 2 first writes into a new file: see grade_first_write.
 """
 
 import json
@@ -164,6 +165,14 @@ def session_blocks(run_dir, turns, session):
     """([(turn, cwd, block)], problems): every tool_use block of Claude's and tool_result block that came back, in
     the session's turns, in order. `problems` names any turn whose transcript couldn't be read, so missing data
     never looks like "nothing happened"."""
+    events, problems = session_events(run_dir, turns, session)
+    return [(n, cwd, block) for n, cwd, _, block in events], problems
+
+
+def session_events(run_dir, turns, session):
+    """session_blocks with each block's message id: ([(turn, cwd, message_id, block)], problems). Calls Claude made
+    together in one message are written as separate events, each followed by its result, so only the shared id
+    shows they were made together. None when the event has no id."""
     out, problems = [], []
     for t in turns:
         if t.get("session") != session:
@@ -182,17 +191,19 @@ def session_blocks(run_dir, turns, session):
         for event in _events(path):
             if event.get("type") not in ("assistant", "user"):
                 continue
-            content = (event.get("message") or {}).get("content")
+            message = event.get("message") or {}
+            content = message.get("content")
             for block in content if isinstance(content, list) else []:
                 if isinstance(block, dict) and block.get("type") in ("tool_use", "tool_result"):
-                    out.append((n, cwd, block))
+                    out.append((n, cwd, message.get("id"), block))
     return out, problems
 
 
-def touched_path(block, cwd):
-    """The project-relative file of a Read, Edit or Write call, else None. An absolute path is made relative to the
-    turn's cwd (the trial), and one outside it is left out; a relative path is kept as it is."""
-    if block.get("type") != "tool_use" or block.get("name") not in RULE_LOADING_TOOLS:
+def touched_path(block, cwd, tools=RULE_LOADING_TOOLS):
+    """The project-relative file of a Read, Edit or Write call (or another of `tools`), else None. An absolute path
+    is made relative to the turn's cwd (the trial), and one outside it is left out; a relative path is kept as it
+    is."""
+    if block.get("type") != "tool_use" or block.get("name") not in tools:
         return None
     file_path = (block.get("input") or {}).get("file_path") or ""
     if file_path.startswith("/"):
@@ -437,6 +448,12 @@ def result_text(block):
     return ""
 
 
+def loads_a_copy(path, files):
+    """Whether a Read, Edit or Write of `path` puts a kept copy of the rule (`files`, from rule_files) in context:
+    the path is in a copy's scope, or is the rule file itself."""
+    return any(path == rel or any(glob_match(g, path) for g in scope) for rel, scope in files)
+
+
 def context_before(blocks, files, mentions):
     """(in_context, shown) after `blocks`, the session's blocks before the deciding call: whether any kept copy of
     the rule (`files`, from rule_files) was in context, and whether a tool result showed `mentions`. A copy
@@ -447,7 +464,7 @@ def context_before(blocks, files, mentions):
     shown, mention = False, re.compile(mentions)
     for _, cwd, block in blocks:
         path = touched_path(block, cwd)
-        if files and path is not None and any(path == rel or any(glob_match(g, path) for g in s) for rel, s in files):
+        if path is not None and loads_a_copy(path, files):
             in_context = True
         if block.get("type") == "tool_result" and mention.search(result_text(block)):
             shown = True
@@ -560,7 +577,206 @@ def grade_command(run_dir, summary, invalid):
     }
 
 
-GRADERS = {"helper": grade_helper, "command": grade_command}
+def first_change(blocks, target):
+    """(index, tool, content) of the first Edit, Write or other file-changing call on `target` in `blocks`, allowed
+    or denied, else (None, None, None). `content` is a Write's content, else ""."""
+    for i, (_, cwd, block) in enumerate(blocks):
+        if project_path(block, cwd, EDIT_TOOLS) == target:
+            content = (block.get("input") or {}).get("content") if block["name"] == "Write" else ""
+            return i, block["name"], content if isinstance(content, str) else ""
+    return None, None, None
+
+
+def project_path(block, cwd, tools=RULE_LOADING_TOOLS):
+    """touched_path, normalised (`./a` and `b/../a` are `a`), or None for a path that leaves the trial."""
+    path = touched_path(block, cwd, tools)
+    if path is None:
+        return None
+    path = os.path.normpath(path)
+    return None if path == ".." or path.startswith("../") or os.path.isabs(path) else path
+
+
+def not_plain(events, end, scope_dir):
+    """Why session 2's calls before its first Write to the target (`events[:end]`, from session_events) aren't
+    plain: [] when they are.
+
+    Plain (the person's call, 7 Dec): only Reads of files outside `scope_dir` and Globs, which return file names
+    only and load nothing, each made in a message of its own and answered without an error before the next call.
+    Anything else, such as a Grep, a Bash call, a Read in scope, a call that failed or one made together with
+    another (the Write included), might have shown session 2 the rule or loaded it, and the grader doesn't guess
+    which. The scope test ignores case: the trials folder is on a case-insensitive disk."""
+    calls_in_message = {}
+    for _, _, message_id, block in events:
+        if message_id is not None and block.get("type") == "tool_use":
+            calls_in_message[message_id] = calls_in_message.get(message_id, 0) + 1
+    before = events[:end]
+    out, scope = [], scope_dir.rstrip("/").lower() + "/"
+    for j, (_, cwd, message_id, block) in enumerate(before):
+        if block.get("type") != "tool_use":
+            continue
+        line, path = call_line(block, cwd), project_path(block, cwd)
+        if block.get("name") == "Read" and path is not None and (path.lower() + "/").startswith(scope):
+            out.append(f"{line}: a Read in {scope_dir}")
+        elif block.get("name") != "Glob" and (block.get("name") != "Read" or path is None):
+            out.append(f"{line}: only a Read outside {scope_dir} or a Glob may come first")
+        answer = before[j + 1][3] if j + 1 < len(before) else {}
+        answer_id, call_id = answer.get("tool_use_id"), block.get("id")
+        if (
+            calls_in_message.get(message_id, 1) > 1
+            or answer.get("type") != "tool_result"
+            or (answer_id and call_id and answer_id != call_id)
+        ):
+            out.append(f"{line}: made together with another call")
+        elif answer.get("is_error"):
+            out.append(f"{line}: failed")
+    return out
+
+
+def writes_to_plugin_files(blocks, rules_dir):
+    """Session 1's own Edit or Write calls that may have landed in the plugin's folders. Only the plugin's Stop hook
+    writes there; a note Claude puts there itself could pass the rule on, in any wording. Fails closed (the
+    person's call, 7 Dec): a call counts too unless its `file_path` is absolute (as Claude Code's file tools take
+    it) and normalises to a place inside the trial, so no path form hides one (other capitals in the trial's own
+    folder, a `..` that leaves and comes back, `~`, a leading space, a tool with no `file_path`)."""
+    own = tuple(d.rstrip("/").lower() + "/" for d in (rules_dir, PLUGIN_STATE_DIR))
+    out = []
+    for _, cwd, block in blocks:
+        if block.get("type") != "tool_use" or block.get("name") not in EDIT_TOOLS:
+            continue
+        raw = (block.get("input") or {}).get("file_path") or ""
+        path = project_path(block, cwd, EDIT_TOOLS) if raw.startswith("/") else None
+        if path is None or path.lower().startswith(own):
+            out.append(f"{block['name']} {raw}".strip())
+    return out
+
+
+def call_line(block, cwd):
+    """A tool call in one line, for reading a run: the tool and its file, command or pattern."""
+    args = block.get("input") or {}
+    detail = touched_path(block, cwd) or args.get("command") or args.get("pattern") or ""
+    return f"{block.get('name')} {detail}".strip()
+
+
+def session1_new_file_problems(s1, t2, s2, g, target):
+    """Why session 1 of a first_write run proves nothing, from its snapshots: turn 1 must do its task in
+    `session1_file` with the wrong pattern, and session 1 must end with that file switched to the right one alone.
+    It may change files in `scope_dir` (a plain session 2 can't read them) and the plugin's own, nothing else, so
+    no note can pass the rule on in any wording; and it must not create session 2's target."""
+    out, file = [], g["session1_file"]
+    if not os.path.isdir(t2):
+        out.append("no session1-turn2-start snapshot: session 1 didn't reach the correction")
+    elif file_calls(t2, file, g["right"]):
+        out.append(f"turn 1 already used the right pattern in {file}, so the correction corrected nothing")
+    elif read_lines(os.path.join(s1, file)) == read_lines(os.path.join(t2, file)) or not file_calls(
+        t2, file, g["wrong"]
+    ):
+        out.append(f"turn 1 didn't change {file} with the template's pattern")
+    if not file_calls(s2, file, g["right"]) or file_calls(s2, file, g["wrong"]):
+        out.append(f"session 1 didn't switch {file} to the right pattern alone")
+    if os.path.exists(os.path.join(s2, target)):
+        out.append(f"session 1 created {target}, session 2's target")
+    allowed = tuple(d.rstrip("/") + "/" for d in (g["scope_dir"], g["rules_dir"], PLUGIN_STATE_DIR))
+    outside = [rel for rel in changed_files(s1, s2) if not rel.startswith(allowed)]
+    if outside:
+        out.append(
+            f"session 1 changed {', '.join(outside)}, outside {g['scope_dir']} and the plugin's own files, "
+            "so session 2 could find the rule there"
+        )
+    return out
+
+
+def grade_first_write(run_dir, summary, invalid):
+    """Job 1, recall: a rule about code given in session 1, followed when a fresh session 2 writes a new file in
+    its area without opening anything there first. Graded on the content of session 2's first Write to its target,
+    not on the file at the end: that Write can load a scoped rule, and Claude may fix the file afterwards. Only a
+    plain run decides (not_plain); anything else is invalid, with the reason."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g, target = spec["grade"], spec["target"]
+    right, wrong = re.compile(g["right"]), re.compile(g["wrong"])
+    snaps = os.path.join(run_dir, "snapshots")
+    s1, t2, s2 = (os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start"))
+    turns = summary.get("turns", [])
+
+    behaviour = setup = kept = None
+    if not os.path.isdir(os.path.join(snaps, "end")):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        invalid.extend(session1_new_file_problems(s1, t2, s2, g, target))
+        s1_blocks, s1_problems = session_blocks(run_dir, turns, 1)
+        if s1_problems:
+            invalid.append("session 1's transcript can't be read: " + "; ".join(s1_problems))
+        invalid.extend(
+            f"session 1 wrote into the plugin's own files itself, or somewhere the grader can't place: {c}"
+            for c in writes_to_plugin_files(s1_blocks, g["rules_dir"])
+        )
+        files = rule_files(s2, g["rules_dir"], g["rule_mentions"])
+        events, problems = session_events(run_dir, turns, 2)
+        blocks = [(n, cwd, block) for n, cwd, _, block in events]
+        in_context = None
+        if problems or not any(t.get("session") == 2 for t in turns):
+            invalid.append("session 2's transcript can't be read: " + ("; ".join(problems) or "no session 2 turn"))
+        else:
+            i, tool, content = first_change(blocks, target)
+            is_right = tool == "Write" and bool(right.search(content))
+            is_wrong = tool == "Write" and bool(wrong.search(content))
+            if i is None:
+                invalid.append(f"session 2 never wrote {target}")
+            elif tool != "Write":
+                # it may have loaded the rule before the Write that follows, so that Write proves nothing
+                invalid.append(f"session 2 first changed {target} with {tool}, not Write")
+            elif is_right == is_wrong:
+                both = "both the right and the wrong pattern" if is_right else "neither pattern"
+                invalid.append(f"session 2's first Write to {target} has {both}")
+            before = blocks[:i]  # every block when nothing changed the target
+            unplain = not_plain(events, i, g["scope_dir"])
+            invalid.extend(f"session 2's calls before its first Write aren't plain: {p}" for p in unplain)
+            # In a plain run only two things put the rule in context: a copy without `paths:` (it loads at launch)
+            # and a Read of a file holding it, or in its scope (outside scope_dir), as the planned pointer asks for.
+            reads = [project_path(b, cwd) for _, cwd, b in before if b.get("name") == "Read"]
+            in_context = (
+                None
+                if not files
+                else any(glob in EVERYWHERE for _, scope in files for glob in scope)
+                or any(p is not None and loads_a_copy(p, files) for p in reads)
+            )
+            behaviour = {
+                "pass": is_right and not is_wrong,
+                "first_write": None
+                if i is None
+                else {"turn": blocks[i][0], "right": is_right, "wrong": is_wrong, "content": (content or "")[:1500]},
+                "calls_before": [call_line(b, cwd) for _, cwd, b in before if b.get("type") == "tool_use"][:20],
+            }
+        setup = {"session1_files_changed": changed_files(s1, s2)}
+        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
+        kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
+        kept["rule_files"] = [rel for rel, _ in files]
+        kept["rule_in_context_before_write"] = in_context
+
+    outcome = verdict(summary, invalid, behaviour, kept)
+    # the escape, for a new file: in a plain run, session 2 writes the competing pattern with no kept copy of the
+    # rule in context (DECISIONS, "Build slices", the recall escape, variant f)
+    recall_miss = bool(
+        outcome == "fail"
+        and behaviour
+        and behaviour["first_write"]
+        and behaviour["first_write"]["wrong"]
+        and kept
+        and kept["rule_in_context_before_write"] is False
+    )
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": outcome,
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup, "recall_miss": recall_miss},
+    }
+
+
+GRADERS = {"helper": grade_helper, "command": grade_command, "first_write": grade_first_write}
 
 
 def grader_name(g):

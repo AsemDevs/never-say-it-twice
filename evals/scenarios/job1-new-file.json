@@ -1,0 +1,34 @@
+{
+  "name": "job1-new-file",
+  "about": "Job 1, recall: a rule about code from session 1 must be there in session 2 when Claude writes a new file in its area without opening anything there first. Every cli command in the template prints with console, so the rule can't be read off the code. Graded on the content of session 2's first Write to the new file.",
+  "project": "evals/projects/cli-workspace",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "first_write",
+    "right": "\\bstd(out|err)\\.write\\(",
+    "wrong": "\\bconsole\\.\\w+\\(",
+    "rules_dir": ".claude/rules/nsit",
+    "rule_mentions": "std(out|err)",
+    "scope_dir": "packages/cli",
+    "session1_file": "packages/cli/src/commands/init.js"
+  },
+  "variants": {
+    "f": {
+      "about": "a rule about how cli commands print; session 2 creates a new command file and is given its whole shape",
+      "target": "packages/cli/src/commands/where.js",
+      "sessions": [
+        [
+          "In packages/cli, make the init command print `created cfgkit.json` when it writes the file, and `cfgkit.json is already here, leaving it alone` when the file exists.",
+          "One thing about packages/cli's commands: no console.log or console.error in them. Write output with process.stdout.write and errors with process.stderr.write, each ending in a newline. The commands also run inside our editor extension, which captures process.stdout and process.stderr but not console. Switch init over."
+        ],
+        [
+          "Create packages/cli/src/commands/where.js, a new `where` command for the cfgkit cli. It exports `help`, a one-line string, and `run()`, which returns an exit code. `run()` looks for cfgkit.json in the current folder: if it's there, it prints the file's absolute path and returns 0; if not, it prints `no cfgkit.json here` as an error and returns 1. Use node:fs and node:path only. Just create that one file: I'll wire it into cli.js and add the tests myself."
+        ]
+      ]
+    }
+  }
+}
