@@ -14,7 +14,7 @@ _WORDS = re.compile(
     r"\b(?:no|not|never|always|instead|actually|stop|until|because|should|must|prefer|preferred"
     r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember)\b"
     r"|\b\w+n['’]t\b",  # don't, isn't, shouldn't, with a straight or curly apostrophe
-    re.I,
+    re.IGNORECASE,
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 

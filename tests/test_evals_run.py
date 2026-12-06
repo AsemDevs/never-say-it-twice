@@ -10,22 +10,25 @@ import shutil
 import stat
 import tempfile
 import unittest
+from typing import Any
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATH = os.path.join(REPO, "evals", "run")
 _loader = importlib.machinery.SourceFileLoader("evals_run", PATH)
 _spec = importlib.util.spec_from_loader("evals_run", _loader)
 assert _spec is not None
-run = importlib.util.module_from_spec(_spec)
+# Any: the tests read and swap the module's attributes, which a plain ModuleType doesn't declare
+run: Any = importlib.util.module_from_spec(_spec)
 _loader.exec_module(run)
 
-_gspec = importlib.util.spec_from_file_location("evals_grade", os.path.join(REPO, "evals", "grade.py"))
-assert _gspec is not None and _gspec.loader is not None
-grade = importlib.util.module_from_spec(_gspec)
-_gspec.loader.exec_module(grade)
+_gloader = importlib.machinery.SourceFileLoader("evals_grade", os.path.join(REPO, "evals", "grade.py"))
+_gspec = importlib.util.spec_from_loader(_gloader.name, _gloader)
+assert _gspec is not None
+grade: Any = importlib.util.module_from_spec(_gspec)
+_gloader.exec_module(grade)
 SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-correction.json")
 
-LIMITS = dict(max_turns=10, max_budget_usd=0.5, permission_mode="dontAsk")
+LIMITS = {"max_turns": 10, "max_budget_usd": 0.5, "permission_mode": "dontAsk"}
 
 
 def flag(argv, name):
@@ -71,11 +74,11 @@ class BuildArgv(unittest.TestCase):
 
     def test_bad_limits_refused(self):
         for bad in (
-            dict(max_turns=0),
-            dict(max_budget_usd=float("inf")),
-            dict(max_budget_usd=float("nan")),
-            dict(max_budget_usd=0.004),
-            dict(permission_mode=""),
+            {"max_turns": 0},
+            {"max_budget_usd": float("inf")},
+            {"max_budget_usd": float("nan")},
+            {"max_budget_usd": 0.004},
+            {"permission_mode": ""},
         ):
             with self.assertRaises(ValueError, msg=bad):
                 run.build_argv("/t", "hi", smoke=False, resume=False, **dict(LIMITS, **bad))
@@ -114,9 +117,9 @@ class ControlArm(unittest.TestCase):
         """The control arm is try-plugin minus --plugin-dir: same env, same unsets, same claude flags."""
         with open(os.path.join(REPO, "try-plugin"), encoding="utf-8") as f:
             text = f.read()
-        self.assertEqual(tuple(re.findall(r"^unset (\S+)$", text, re.M)), run.CONTROL_UNSET)
-        self.assertEqual(dict(re.findall(r"^([A-Z_]+)=(\S+) \\$", text, re.M)), run.CONTROL_ENV)
-        execs = re.findall(r"^exec claude (.*)$", text, re.M)
+        self.assertEqual(tuple(re.findall(r"^unset (\S+)$", text, re.MULTILINE)), run.CONTROL_UNSET)
+        self.assertEqual(dict(re.findall(r"^([A-Z_]+)=(\S+) \\$", text, re.MULTILINE)), run.CONTROL_ENV)
+        execs = re.findall(r"^exec claude (.*)$", text, re.MULTILINE)
         self.assertEqual(len(execs), 1)
         args = shlex.split(execs[0])
         i = args.index("--plugin-dir")
@@ -190,15 +193,15 @@ class Snapshot(unittest.TestCase):
             self.assertFalse(os.path.exists(os.path.join(snap, ".git")))
 
 
-GOOD = dict(
-    exit_code=0,
-    apiKeySource="apiKeyHelper",
-    model="claude-sonnet-5-5",
-    session_id="s1",
-    result="success",
-    is_error=False,
-    plugins=["never-say-it-twice"],
-)
+GOOD = {
+    "exit_code": 0,
+    "apiKeySource": "apiKeyHelper",
+    "model": "claude-sonnet-5-5",
+    "session_id": "s1",
+    "result": "success",
+    "is_error": False,
+    "plugins": ["never-say-it-twice"],
+}
 
 
 class Validity(unittest.TestCase):
@@ -208,16 +211,16 @@ class Validity(unittest.TestCase):
 
     def test_bad_turns(self):
         for change, first in (
-            (dict(exit_code=None), None),
-            (dict(apiKeySource="/login managed key"), None),
-            (dict(model="claude-opus-5-5"), None),
-            (dict(session_id="s2"), "s1"),
-            (dict(result=None), None),
-            (dict(is_error=True), None),
-            (dict(result="error_max_turns"), None),
-            (dict(session_id=None), None),
-            (dict(plugins=[]), None),
-            (dict(plugins=None), None),
+            ({"exit_code": None}, None),
+            ({"apiKeySource": "/login managed key"}, None),
+            ({"model": "claude-opus-5-5"}, None),
+            ({"session_id": "s2"}, "s1"),
+            ({"result": None}, None),
+            ({"is_error": True}, None),
+            ({"result": "error_max_turns"}, None),
+            ({"session_id": None}, None),
+            ({"plugins": []}, None),
+            ({"plugins": None}, None),
         ):
             self.assertIsNotNone(run.turn_problem(dict(GOOD, **change), "claude-sonnet-5-5", first), change)
 
@@ -311,7 +314,7 @@ class EndToEnd(unittest.TestCase):
 
     def helper(self, body):
         """A fake key helper, outside every folder the leak scan reads."""
-        p = os.path.join(self.bin, "keyhelper-%d.sh" % len(os.listdir(self.bin)))
+        p = os.path.join(self.bin, f"keyhelper-{len(os.listdir(self.bin))}.sh")
         with open(p, "w") as f:
             f.write("#!/bin/sh\n" + body + "\n")
         os.chmod(p, os.stat(p).st_mode | stat.S_IEXEC)

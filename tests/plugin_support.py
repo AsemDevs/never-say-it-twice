@@ -7,7 +7,7 @@ harmless pieces and pseudo-random characters with a fixed seed.
 import functools
 import os
 import random
-import string  # noqa: F401  (also used by tests as ps.string)
+import string  # also used by tests as ps.string
 import sys
 import time  # noqa: F401  (used by tests as ps.time)
 

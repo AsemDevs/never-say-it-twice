@@ -111,7 +111,7 @@ class Shapes(unittest.TestCase):
 
 
 class FalsePositives(unittest.TestCase):
-    KEEP = [
+    KEEP = (
         "Use `gateway.dispatch` for every API call, never `get_json`.",
         "shop/**",
         "src/api/**/*.ts",
@@ -137,7 +137,7 @@ class FalsePositives(unittest.TestCase):
         "Keep DATABASE_URL in the environment, never in code.",
         "See https://example.com/docs/api for the endpoints.",
         "The bearer of bad news is the CI job.",
-    ]
+    )
 
     def test_ordinary_text_survives(self):
         for text in self.KEEP:
@@ -217,7 +217,9 @@ class SecretFiles(unittest.TestCase):
 
     def test_anchor_value_is_scrubbed(self):
         secret = ps.fake_secrets()["github"]
-        self.assertNotIn(secret, scrub.scrub_anchor("src/x.py::" + secret))
+        anchor = scrub.scrub_anchor("src/x.py::" + secret)
+        assert anchor is not None  # narrows the Optional; a None already failed this test (assertNotIn raised)
+        self.assertNotIn(secret, anchor)
 
     def test_no_anchor(self):
         self.assertIsNone(scrub.scrub_anchor(None))

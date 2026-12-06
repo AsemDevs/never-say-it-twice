@@ -69,7 +69,7 @@ class Excerpt(unittest.TestCase):
         )
 
     def test_trimmed_at_a_word_boundary(self):
-        prompt = "No, " + " ".join(["word%d" % i for i in range(200)])
+        prompt = "No, " + " ".join([f"word{i}" for i in range(200)])
         out = nominate.excerpt(prompt)
         self.assertLessEqual(len(out), nominate.EXCERPT_MAX)
         self.assertTrue(out.endswith("…"), out)

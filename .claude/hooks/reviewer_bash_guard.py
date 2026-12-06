@@ -57,7 +57,7 @@ def main():
     try:
         data = json.load(sys.stdin)
         reason = decide((data.get("tool_input") or {}).get("command", ""))
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001  fails closed by design: any error denies, and says why
         reason = f"reviewer_bash_guard failed ({type(e).__name__}: {e}); denied to be safe."
     if reason:
         json.dump(

@@ -25,8 +25,8 @@ def _err(line):
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
     from nsit import nominate, scrub, store, tags
-except Exception as e:  # a broken install: one plain line, no traceback, and the launcher exits 0
-    _err("never-say-it-twice: could not load its modules (%s); off for this hook" % type(e).__name__)
+except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
+    _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
 
 LOG_FILE = "nsit.log"
@@ -47,7 +47,7 @@ def _data_dir():
 
 def log(event, message):
     """One scrubbed line to stderr and, when the data folder is usable, to nsit.log."""
-    line = " ".join(scrub.scrub("never-say-it-twice %s: %s" % (event, message)).split())
+    line = " ".join(scrub.scrub(f"never-say-it-twice {event}: {message}").split())
     _err(line)
     data = _data_dir()
     if not data:
@@ -56,9 +56,9 @@ def log(event, message):
     try:
         os.makedirs(data, exist_ok=True)
         with open(os.path.join(data, LOG_FILE), "a", encoding="utf-8", errors="replace") as f:
-            f.write("%s %s\n" % (stamp, line))
+            f.write(f"{stamp} {line}\n")
     except OSError as e:
-        _err("never-say-it-twice: could not write %s: %s" % (LOG_FILE, scrub.scrub(str(e))))
+        _err(f"never-say-it-twice: could not write {LOG_FILE}: {scrub.scrub(str(e))}")
 
 
 def _note_path(session_id):
@@ -101,7 +101,7 @@ def on_prompt(payload):
     try:
         store.write_file(path, json.dumps(note) + "\n")
     except OSError as e:
-        raise Skip("could not save the prompt note: %s" % e)
+        raise Skip(f"could not save the prompt note: {e}")
     # Only with a saved note: without one, a tag Claude adds couldn't be kept.
     return nominate.REMINDER if nominate.hits(prompt) else None
 
@@ -114,7 +114,7 @@ def _load_note(payload):
     except FileNotFoundError:
         raise Skip("no prompt note for this session; nothing kept")
     except (OSError, ValueError) as e:
-        raise Skip("the prompt note can't be read (%s); nothing kept" % type(e).__name__)
+        raise Skip(f"the prompt note can't be read ({type(e).__name__}); nothing kept")
     if not isinstance(note, dict) or not all(isinstance(note.get(k), str) for k in ("prompt_id", "excerpt", "date")):
         raise Skip("the prompt note is not a note; nothing kept")
     return note
@@ -126,7 +126,7 @@ def on_stop(payload, event):
         raise Skip("the input has no last_assistant_message; nothing kept")
     adds, rejects = tags.parse(reply)
     for r in rejects:
-        log(event, "tag refused: %s" % r["reason"])  # the reason only: the tag is raw reply text
+        log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
     if not adds:
         return
     note = _load_note(payload)
@@ -137,11 +137,11 @@ def on_stop(payload, event):
     try:
         results = store.add(root, items, note["date"])
     except OSError as e:
-        raise Skip("could not keep the rules: %s" % e)
+        raise Skip(f"could not keep the rules: {e}")
     for r in results:
         if r["note"]:
             log(event, r["note"])
-        log(event, "kept %s in %s" % (r["id"], r["file"]) if r["ok"] else "rule refused: %s" % r["reason"])
+        log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
 
 
 def main(argv):
@@ -163,8 +163,8 @@ def main(argv):
             on_stop(payload, event)
     except Skip as e:
         log(event, e)
-    except Exception as e:  # a crash never blocks (§17): logged, scrubbed, no traceback
-        log(event, "crashed: %s: %s" % (type(e).__name__, e))
+    except Exception as e:  # noqa: BLE001  a crash never blocks (§17): logged, scrubbed, no traceback
+        log(event, f"crashed: {type(e).__name__}: {e}")
     return 0
 
 

@@ -19,7 +19,7 @@ KEPT_BY = "Kept by never-say-it-twice."
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
-_SAID = re.compile(r"\bsaid\s*:", re.I)
+_SAID = re.compile(r"\bsaid\s*:", re.IGNORECASE)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -72,7 +72,7 @@ def _set_aside(path):
     n, target = 1, path + ".broken"
     while os.path.exists(target):
         n += 1
-        target = "%s.broken-%d" % (path, n)
+        target = f"{path}.broken-{n}"
     os.replace(path, target)
     return os.path.basename(target)
 
@@ -130,9 +130,9 @@ def _body(text):
 def _header(name, globs):
     if globs == ["*"]:
         return "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
-    front = "---\npaths:\n" + "".join('  - "%s"\n' % g for g in globs) + "---\n"
-    where = ", ".join("`%s`" % g for g in globs)
-    return front + "# %s\nApplies when working on files matching %s. %s\n\n" % (name, where, KEPT_BY)
+    front = "---\npaths:\n" + "".join(f'  - "{g}"\n' for g in globs) + "---\n"
+    where = ", ".join(f"`{g}`" for g in globs)
+    return front + f"# {name}\nApplies when working on files matching {where}. {KEPT_BY}\n\n"
 
 
 def _existing(rules_dir):
@@ -165,7 +165,7 @@ def _file_for(rules_dir, globs, globs_by_file):
         return PROJECT_FILE
     base, n = area_name(globs), 1
     while True:
-        name = base + (".md" if n == 1 else "-%d.md" % n)
+        name = base + (".md" if n == 1 else f"-{n}.md")
         if name != PROJECT_FILE:
             text = _read(os.path.join(rules_dir, name))
             file_globs = globs_by_file.get(name) or (_paths_of(text) if text is not None else None)
@@ -184,12 +184,12 @@ def _load_state(root):
         text = _read(path, errors="strict")
         state = json.loads(text) if text else {}
         if not isinstance(state, dict) or not isinstance(state.get("rules", {}), dict):
-            raise ValueError("not a state object")
+            raise ValueError("not a state object")  # noqa: TRY004  logged by name
         int(state.get("next_id", 1))
     # bad JSON and bad UTF-8 are ValueErrors; a null next_id is a TypeError, an infinite one an OverflowError
     except (ValueError, TypeError, OverflowError) as e:
         kept = _set_aside(path)
-        state, note = {}, "state.json was unreadable (%s); moved to %s and rebuilt" % (type(e).__name__, kept)
+        state, note = {}, f"state.json was unreadable ({type(e).__name__}); moved to {kept} and rebuilt"
     state.setdefault("version", 1)
     state.setdefault("next_id", 1)
     state.setdefault("rules", {})
@@ -221,20 +221,21 @@ def add(root, items, today):
         elif _empty(text) or _empty(why):
             reason = "nothing left after scrubbing"
         elif normalise(text) in seen:
-            reason = "duplicate of %s" % (seen[normalise(text)] or "an existing rule")
+            reason = f"duplicate of {seen[normalise(text)] or 'an existing rule'}"
         if reason:
             results.append({"ok": False, "id": None, "file": None, "reason": reason, "note": None})
             continue
         assert globs is not None
         globs = [scrub.scrub(g) for g in globs]
-        rid = "r%d" % next_id
+        rid = f"r{next_id}"
         next_id += 1
         seen[normalise(text)] = rid
         name = _file_for(rules_dir, globs, globs_by_file)
-        line = '  why: %s · said: "%s" (you, %s)' % (why, said.replace('"', "'"), today)
+        quoted = said.replace('"', "'")
+        line = f'  why: {why} · said: "{quoted}" (you, {today})'
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
-        appended.setdefault(name, []).append("- %s\n%s\n  <!-- nsit:%s -->\n" % (text, line, rid))
+        appended.setdefault(name, []).append(f"- {text}\n{line}\n  <!-- nsit:{rid} -->\n")
         rel = RULES_DIR + "/" + name
         state["rules"][rid] = {
             "file": rel,

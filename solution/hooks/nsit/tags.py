@@ -8,11 +8,13 @@ the source, never Claude.
 
 import re
 
-_START = re.compile(r"<nsit\s+add\b", re.I)
-_TAG = re.compile(r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.S | re.I)
-_CLOSE = re.compile(r"</nsit>", re.I)
+_START = re.compile(r"<nsit\s+add\b", re.IGNORECASE)
+_TAG = re.compile(
+    r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
+)
+_CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
-_WHY = re.compile(r"\|\s*why\s*:", re.I)
+_WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
 _GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+$")
 _ROOTED = re.compile(r"(?:^|[{,])/")
 _EVERYWHERE = ("*", "**")

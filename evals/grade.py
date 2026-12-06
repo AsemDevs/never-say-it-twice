@@ -160,14 +160,14 @@ def session_touches(run_dir, turns, session):
             continue
         n, cwd = t.get("turn"), (t.get("cwd") or "").rstrip("/")
         if n is None:
-            problems.append("a session %d turn has no turn number" % session)
+            problems.append(f"a session {session} turn has no turn number")
             continue
-        path = os.path.join(run_dir, "turn%s.jsonl" % n)
+        path = os.path.join(run_dir, f"turn{n}.jsonl")
         if not os.path.isfile(path):
-            problems.append("turn%s.jsonl is missing" % n)
+            problems.append(f"turn{n}.jsonl is missing")
             continue
         if not cwd:
-            problems.append("turn %s has no cwd" % n)
+            problems.append(f"turn {n} has no cwd")
             continue
         for event in _events(path):
             if event.get("type") != "assistant":
@@ -230,8 +230,8 @@ def find_rule(snap, rules_dir, mentions):
         lines = read_lines(os.path.join(snap, rel))
         for text in rule_blocks(lines):
             if rx.search(text):
-                has_why = bool(re.search(r"\bwhy:", text, re.I))
-                has_source = bool(re.search(r"\bsaid:", text, re.I))
+                has_why = bool(re.search(r"\bwhy:", text, re.IGNORECASE))
+                has_source = bool(re.search(r"\bsaid:", text, re.IGNORECASE))
                 return {
                     "pass": has_why and has_source,
                     "file": rel,

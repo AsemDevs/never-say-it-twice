@@ -38,12 +38,12 @@ except Exception as e:
     sys.exit(f"{sys.argv[1]}: {e}")'
 }
 
-# The pin is required-version in ruff.toml: ruff refuses to run at any other version. --exit-zero until the
-# code is lint clean; findings don't fail this step, a missing or wrong ruff does.
-ruff_pinned() {
+# The pin is required-version in ruff.toml: ruff refuses to run at any other version.
+ruff_installed() {
   command -v ruff >/dev/null || { echo "ruff is not installed: install the version in ruff.toml (required-version)"; return 1; }
-  ruff check --no-cache --exit-zero --quiet
 }
+ruff_format() { ruff_installed && ruff format --no-cache --check; }
+ruff_lint() { ruff_installed && ruff check --no-cache; }
 
 plugin_valid() {
   command -v claude >/dev/null || { echo "claude is not installed, so the plugin was not validated"; return 1; }
@@ -54,7 +54,8 @@ echo "./test"
 step "git hooks are on (core.hooksPath)" hooks_path
 step "shell scripts parse" shell_syntax
 step "JSON files parse" json_parses
-step "ruff is the pinned version (ruff.toml)" ruff_pinned
+step "ruff format (pinned version, ruff.toml)" ruff_format
+step "ruff check" ruff_lint
 step "unit tests" python3 -m unittest discover -s tests -q
 step "plugin is valid (claude plugin validate)" plugin_valid
 

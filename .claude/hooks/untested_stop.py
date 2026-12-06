@@ -6,7 +6,7 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import fingerprint  # noqa: E402
+import fingerprint
 
 REASON = (
     "Files changed since the last passing ./test. Run ./test and show its output, "
@@ -46,7 +46,7 @@ def main():
         data = json.load(sys.stdin)
         root = os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()
         reason = decide(data, root)
-    except Exception as e:  # a crashed Stop hook would fail open; block once and say why instead
+    except Exception as e:  # noqa: BLE001  a crashed Stop hook would fail open; block once and say why instead
         reason = (
             None
             if data.get("stop_hook_active")

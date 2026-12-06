@@ -32,8 +32,8 @@ def run_hook(event, stdin, env, cwd, timeout=30):
     p = subprocess.run(
         [SH, RUN] + ([event] if event is not None else []),
         input=stdin.encode("utf-8"),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        capture_output=True,
+        check=False,
         env=env,
         cwd=cwd,
         timeout=timeout,
@@ -190,7 +190,8 @@ class Stop(Base):
         rule = rules[".claude/rules/nsit/src-api.md"]
         self.assertIn("- Use retryFetch for every API call", rule)
         self.assertIn("why: plain fetch skips the auth refresh", rule)
-        self.assertIn('said: "%s"' % nominate.excerpt(CORRECTION).replace('"', "'"), rule)
+        said = nominate.excerpt(CORRECTION).replace('"', "'")
+        self.assertIn(f'said: "{said}"', rule)
         self.assertIn(self.note()["date"], rule)
         state = json.loads(rules[".claude/never-say-it-twice/state.json"])
         self.assertEqual(state["rules"]["r1"]["scope"], ["src/api/**"])
@@ -301,7 +302,7 @@ class Stop(Base):
 
     def test_a_rejected_tag_is_logged_by_reason_not_by_its_text(self):
         marker = "Zq9pLm4tag-text-marker"
-        self.keep('Done.\n<nsit add scope="/etc/**">%s | why: auth</nsit>' % marker)
+        self.keep(f'Done.\n<nsit add scope="/etc/**">{marker} | why: auth</nsit>')
         self.assertNotIn(marker, self.log())
 
     def test_stop_prints_nothing_even_when_it_keeps_a_rule(self):
@@ -387,8 +388,8 @@ class Robustness(Base):
         p = subprocess.run(
             [SH, RUN, "UserPromptSubmit"],
             input=b'{"prompt": "\xff\xfe"}',
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
+            check=False,
             env=self.env,
             cwd=self.project,
             timeout=30,
@@ -411,7 +412,7 @@ class Robustness(Base):
         planted = os.path.join(self.tmp, "planted")
         os.makedirs(os.path.join(planted, "nsit"))
         hit = os.path.join(self.tmp, "PLANTED-LOADED")
-        code = "open(%r, 'w').close()\n" % hit
+        code = f"open({hit!r}, 'w').close()\n"
         for rel in ("json.py", os.path.join("nsit", "__init__.py"), os.path.join("nsit", "main.py")):
             for where in (planted, self.project):
                 os.makedirs(os.path.dirname(os.path.join(where, rel)), exist_ok=True)
@@ -431,8 +432,8 @@ class Robustness(Base):
         p = subprocess.run(
             [SH, os.path.join(hooks, "run.sh"), "Stop"],
             input=b"{}",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
+            check=False,
             env=self.env,
             cwd=self.project,
             timeout=30,
@@ -449,8 +450,8 @@ class Robustness(Base):
         p = subprocess.run(
             [SH, os.path.join(hooks, "run.sh"), "UserPromptSubmit"],
             input=json.dumps({"session_id": "s1", "prompt_id": "p1", "prompt": CORRECTION}).encode(),
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            capture_output=True,
+            check=False,
             env=self.env,
             cwd=self.project,
             timeout=30,
@@ -500,7 +501,7 @@ class Launcher(Base):
 
     def test_a_python3_whose_check_fails_exits_0_without_the_real_call(self):
         ran = os.path.join(self.tmp, "REAL-CALL")
-        self.fake_bin('[ "$2" = "-c" ] && exit 1\n: > %s\nexit 0\n' % ran)
+        self.fake_bin(f'[ "$2" = "-c" ] && exit 1\n: > {ran}\nexit 0\n')
         self.assertQuiet(self.prompt(CORRECTION))
         self.assertFalse(os.path.exists(ran))
 
@@ -513,7 +514,7 @@ class Launcher(Base):
 
     def test_the_check_gets_no_stdin_and_the_real_call_gets_all_of_it(self):
         got = os.path.join(self.tmp, "stdin-")
-        self.fake_bin('if [ "$2" = "-c" ]; then cat > %scheck; exit 0; fi\ncat > %sreal\nexit 0\n' % (got, got))
+        self.fake_bin(f'if [ "$2" = "-c" ]; then cat > {got}check; exit 0; fi\ncat > {got}real\nexit 0\n')
         os.symlink(which("cat"), os.path.join(self.tmp, "bin", "cat"))
         self.hook("Stop", raw="the payload")
         with open(got + "check", encoding="utf-8") as f:
@@ -532,7 +533,7 @@ class HooksJson(unittest.TestCase):
                 self.assertEqual(len(groups), 1)
                 (h,) = groups[0]["hooks"]
                 self.assertEqual(h["type"], "command")
-                self.assertEqual(h["command"], 'sh "${CLAUDE_PLUGIN_ROOT}/hooks/run.sh" %s' % event)
+                self.assertEqual(h["command"], f'sh "${{CLAUDE_PLUGIN_ROOT}}/hooks/run.sh" {event}')
                 self.assertLessEqual(h["timeout"], 15)
 
 

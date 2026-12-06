@@ -6,7 +6,7 @@ import os
 import re
 import sys
 
-BLOCK = re.compile(r"<work-log>.*?</work-log>", re.S)
+BLOCK = re.compile(r"<work-log>.*?</work-log>", re.DOTALL)
 
 
 def block(text):
@@ -58,7 +58,7 @@ def main():
     root = os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()
     try:
         reason = decide(json.load(sys.stdin), root)
-    except Exception as e:  # fail closed, and say why
+    except Exception as e:  # noqa: BLE001  fail closed, and say why
         reason = f"worklog_guard could not check this edit ({type(e).__name__}: {e}); denied to be safe."
     if reason:
         json.dump(

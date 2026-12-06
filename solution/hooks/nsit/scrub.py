@@ -23,19 +23,19 @@ _SHAPES = re.compile(
     r"|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}"  # JWT
 )
 _PRIVATE_KEY = re.compile(
-    r"-{5}BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}.*?(?:-{5}END [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}|\Z)", re.S
+    r"-{5}BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}.*?(?:-{5}END [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}|\Z)", re.DOTALL
 )
-_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*:/{2})[^/\s:@]+:[^/\s@]+@", re.I)
-_BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*", re.I)
+_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*:/{2})[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+_BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*", re.IGNORECASE)
 # Basic auth: base64 that holds a digit, `+`, `/` or `=`, so "basic configuration" stays.
-_BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}", re.I)
+_BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}", re.IGNORECASE)
 # A value after a key whose name says secret: dropped whatever it looks like (8+ characters, no spaces). Only
 # the key and its separator are matched, so the scan goes on to the next key (`https://…?token=…`,
 # `db: password=…`). The key is matched once as a whole word and then searched, which keeps a long word full of
 # keywords linear.
 _KEY = re.compile(r"\b([A-Za-z0-9_]+)(\s*[=:]\s*[\"']?)")
 _NAMED_VALUE = re.compile(r"[^\s\"']{8,}")
-_SECRET_NAME = re.compile(r"password|passwd|secret|token|api_?key|access_?key|private_?key|credentials?", re.I)
+_SECRET_NAME = re.compile(r"password|passwd|secret|token|api_?key|access_?key|private_?key|credentials?", re.IGNORECASE)
 # A long value after any `=` or `:`: dropped when it reads like a random token (_looks_random).
 _AFTER_ASSIGN = re.compile(r"([=:]\s*[\"']?)([A-Za-z0-9+/_.~-]{20,}={0,2})")
 _HEX = re.compile(r"[0-9a-f]+|[0-9A-F]+")

@@ -1,29 +1,33 @@
 """The rule store: §8 rule files, ids, raw state.json (§7), exact-duplicate refusal, safe text, secrets."""
 
+from __future__ import annotations
+
+import importlib.machinery
 import importlib.util
 import json
 import os
 import shutil
 import tempfile
 import unittest
-from typing import Optional
+from typing import Any, Sequence
 
 import plugin_support as ps
 from nsit import store
 
-_spec = importlib.util.spec_from_file_location("evals_grade_for_store", os.path.join(ps.REPO, "evals", "grade.py"))
-assert _spec is not None and _spec.loader is not None
-grade = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(grade)
+_loader = importlib.machinery.SourceFileLoader("evals_grade_for_store", os.path.join(ps.REPO, "evals", "grade.py"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+grade: Any = importlib.util.module_from_spec(_spec)
+_loader.exec_module(grade)
 
 TODAY = "2026-12-06"
 
 
 def item(
     text="Use `retryFetch` for every API call, never plain `fetch`.",
-    scope: "Optional[list]" = ["src/api/**"],
+    scope: Sequence[str] | None = ("src/api/**",),  # a tuple, so the default can't be changed between calls
     why="plain fetch skips the auth refresh",
-    said: "Optional[str]" = "no, use retryFetch, fetch breaks auth",
+    said: str | None = "no, use retryFetch, fetch breaks auth",
     **extra,
 ):
     out = {
@@ -110,7 +114,7 @@ class Format(Base):
         self.assertLess(text.index("nsit:r1"), text.index("nsit:r2"))
 
     def test_ids_keep_increasing(self):
-        ids = [store.add(self.root, [item(text="rule number %d" % i)], TODAY)[0]["id"] for i in range(3)]
+        ids = [store.add(self.root, [item(text=f"rule number {i}")], TODAY)[0]["id"] for i in range(3)]
         self.assertEqual(ids, ["r1", "r2", "r3"])
 
     def test_one_write_per_file_per_call(self):
@@ -170,10 +174,10 @@ class State(Base):
             with self.subTest(broken=broken):
                 with open(path, "wb") as f:
                     f.write(broken)
-                [r] = store.add(self.root, [item(text="another rule %d" % n)], TODAY)
+                [r] = store.add(self.root, [item(text=f"another rule {n}")], TODAY)
                 self.assertTrue(r["ok"], r)
                 self.assertIn("state.json", r["note"])
-                kept = path + ".broken" + ("" if n == 1 else "-%d" % n)  # earlier copies are never overwritten
+                kept = path + ".broken" + ("" if n == 1 else f"-{n}")  # earlier copies are never overwritten
                 self.assertIn(os.path.basename(kept), r["note"])
                 with open(kept, "rb") as f:
                     self.assertEqual(f.read(), broken)
@@ -291,12 +295,12 @@ class Secrets(Base):
                 self.root,
                 [
                     item(
-                        text="Rule %s holds %s" % (shape, secret),
+                        text=f"Rule {shape} holds {secret}",
                         why="why " + secret,
                         said="said " + secret,
                         until="until " + secret,
                         anchor="src/x.py::" + secret,
-                        guard="Bash(%s*)" % secret,
+                        guard=f"Bash({secret}*)",
                     )
                 ],
                 TODAY,

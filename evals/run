@@ -255,7 +255,9 @@ def leak_scan(paths):
 
     A scan that couldn't run is a problem too: a missing key or folder must never read as clean."""
     try:
-        r = subprocess.run(["sh", "-c", LEAK_SCAN, "leak-scan", KEY_HELPER, *paths], capture_output=True, timeout=600)
+        r = subprocess.run(
+            ["sh", "-c", LEAK_SCAN, "leak-scan", KEY_HELPER, *paths], capture_output=True, timeout=600, check=False
+        )
     except (OSError, subprocess.TimeoutExpired) as e:
         return f"leak scan didn't run: {type(e).__name__}: {e}"
     if r.returncode == 1:
@@ -276,9 +278,8 @@ def preflight(template):
     profile = os.environ.get("CLAUDE_CONFIG_DIR")
     if not profile or not os.path.isabs(profile):
         sys.exit("CLAUDE_CONFIG_DIR must be an absolute path: the leak scan reads the children's transcripts there")
-    found = subprocess.run(
-        ["security", "find-generic-password", "-s", "nsit-evals"], capture_output=True
-    )  # existence only; the key itself is never read here
+    # existence only: without -w the key itself is never read here
+    found = subprocess.run(["security", "find-generic-password", "-s", "nsit-evals"], capture_output=True, check=False)
     if found.returncode != 0:
         sys.exit("keychain item nsit-evals not found: no run started, so nothing was billed elsewhere")
     if template:

@@ -400,6 +400,9 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   - **Line length 120,** the code's existing width.
   - **Scope:** `evals/run` is included. `evals/projects/` is excluded, because it is the eval template and formatting it would change what the recorded results were measured on. Markdown is excluded from formatting, so `.worklog/` and CLAUDE.md's work-log block are never rewritten by a tool.
   - **Gates in stages:** the pre-commit gate runs `./test`, so the format and lint checks join `./test` only once the code passes them, in the fixes commit. Until then `./test` only checks the pinned version.
+  - **Silenced on their line, with the reason:**
+    - `BLE001` (broad `except`) at the plugin's two never-block points (§17) and in the four dev hooks, whose answer to any error is set by design: the reviewer and work-log guards deny, the untested-stop hook blocks once, and the file-tools guard allows;
+    - `TRY004` in `store.py`: a state file of the wrong shape raises `ValueError`, and the log names that exception, so `TypeError` would change what's logged.
   - **Pyright** (the person's local 1.1.414) is used to find type errors but isn't a gate: it needs Node, and it can't see `evals/run`, which has no `.py` suffix.
 - **Read fence:** the permission setting `blockReadsOutsideWorkingDirectories`, with the trials folder as a working directory. There's no Bash sandbox: it failed twice, see `evals/README.md`. The fence is best-effort against Bash.
 - **No separate code-improver agent.** Quality is covered three ways: as a rule for the builder (CLAUDE.md: smallest clean diff, tidy first in its own refactor commit), as a finding for the reviewer (complexity, duplication and unclear names reported as nits), and as one `/simplify` pass on `solution/` before hand-in. A fourth agent would only overlap with those.

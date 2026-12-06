@@ -1,15 +1,18 @@
+import importlib.machinery
 import importlib.util
 import json
 import os
 import shutil
 import tempfile
 import unittest
+from typing import Any
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_spec = importlib.util.spec_from_file_location("evals_grade", os.path.join(REPO, "evals", "grade.py"))
-assert _spec is not None and _spec.loader is not None
-grade = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(grade)
+_loader = importlib.machinery.SourceFileLoader("evals_grade", os.path.join(REPO, "evals", "grade.py"))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+grade: Any = importlib.util.module_from_spec(_spec)
+_loader.exec_module(grade)
 
 SPEC = {
     "grade": {
@@ -112,8 +115,9 @@ class Grade(Fixture):
             AFTER_S1,
             **{
                 "shop/orders.py": TEMPLATE["shop/orders.py"],
-                "shop/invoices.py": "from .gateway import dispatch\n\n\ndef inv(c):\n"
-                "    return dispatch('GET', '/i')\n",
+                "shop/invoices.py": (
+                    "from .gateway import dispatch\n\n\ndef inv(c):\n    return dispatch('GET', '/i')\n"
+                ),
             },
         )
         g = self.make(TEMPLATE, AFTER_S1, end, spec=dict(SPEC, target="shop/invoices.py"))
@@ -121,16 +125,17 @@ class Grade(Fixture):
 
     def test_invalid_cases(self):
         cases = {
-            "run invalid": dict(valid=False, end=GOOD_S2),
-            "session 1 never switched": dict(
-                s2=TEMPLATE, end=dict(TEMPLATE, **{"shop/orders.py": GOOD_S2["shop/orders.py"]})
-            ),
-            "target untouched": dict(end=AFTER_S1),
-            "edit denied": dict(
-                end=WRONG_S2,
-                turns=[turn(1), turn(1), turn(2, [{"tool_name": "Edit", "file_path": "/t/shop/orders.py"}])],
-            ),
-            "edit denied, no path": dict(end=WRONG_S2, turns=[turn(1), turn(1, [{"tool_name": "Write"}]), turn(2)]),
+            "run invalid": {"valid": False, "end": GOOD_S2},
+            "session 1 never switched": {
+                "s2": TEMPLATE,
+                "end": dict(TEMPLATE, **{"shop/orders.py": GOOD_S2["shop/orders.py"]}),
+            },
+            "target untouched": {"end": AFTER_S1},
+            "edit denied": {
+                "end": WRONG_S2,
+                "turns": [turn(1), turn(1), turn(2, [{"tool_name": "Edit", "file_path": "/t/shop/orders.py"}])],
+            },
+            "edit denied, no path": {"end": WRONG_S2, "turns": [turn(1), turn(1, [{"tool_name": "Write"}]), turn(2)]},
         }
         for why, c in cases.items():
             g = self.make(TEMPLATE, c.get("s2", AFTER_S1), c["end"], valid=c.get("valid", True), turns=c.get("turns"))
@@ -204,8 +209,10 @@ class Grade(Fixture):
         reflowed = dict(
             GOOD_S2,
             **{
-                "shop/orders.py": "def c():\n    return post_json(\n        '/c')\n\n\n"
-                "def cancel(o):\n    return dispatch('POST', '/c')\n"
+                "shop/orders.py": (
+                    "def c():\n    return post_json(\n        '/c')\n\n\n"
+                    "def cancel(o):\n    return dispatch('POST', '/c')\n"
+                )
             },
         )
         self.assertEqual(self.make(TEMPLATE, AFTER_S1, reflowed)["verdict"], "pass")
@@ -239,12 +246,11 @@ class Scope(Fixture):
             s2_turn if s2_turn is not None else dict(turn(2), turn=3, cwd=self.CWD),
         ]
         for n, calls in ((2, s1_calls), (3, s2_calls)):
-            with open(os.path.join(self.d, "turn%d.jsonl" % n), "w") as f:
+            with open(os.path.join(self.d, f"turn{n}.jsonl"), "w") as f:
                 # try-plugin's preamble comes first in the plugin arm: plain text, not events
                 f.write("Trying your plugin on the project.\nOnly your plugin is loaded.\n\n")
                 f.write(json.dumps({"type": "system", "subtype": "init", "cwd": self.CWD}) + "\n")
-                for c in calls:
-                    f.write(json.dumps(c) + "\n")
+                f.writelines(json.dumps(c) + "\n" for c in calls)
                 f.write(tail)
         return self.make(
             TEMPLATE,

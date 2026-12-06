@@ -1,0 +1,4 @@
+# Commits that only reformat code. GitHub's blame skips them on its own; locally:
+#   git blame --ignore-revs-file .git-blame-ignore-revs <file>
+# style: ruff format
+134c8706728e54a0d72ec12a021c61ae8989a3b5

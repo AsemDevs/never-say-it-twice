@@ -8,11 +8,11 @@ import unittest
 HOOKS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".claude", "hooks")
 sys.path.insert(0, HOOKS)
 
-import file_tools_guard  # noqa: E402
-import fingerprint  # noqa: E402
-import reviewer_bash_guard  # noqa: E402
-import untested_stop  # noqa: E402
-import worklog_guard  # noqa: E402
+import file_tools_guard
+import fingerprint
+import reviewer_bash_guard
+import untested_stop
+import worklog_guard
 
 CLAUDE_MD = "# Repo\n\nRules here.\n\n<work-log>\nKeep a log.\n</work-log>\n"
 
@@ -308,9 +308,11 @@ class FileToolsGuard(unittest.TestCase):
             "evals/run --scenario evals/scenarios/job1-correction.json --variant a",
             "evals/run --scenario evals/scenarios/job1-correction.json --variant a --no-plugin --dry-run",
             "evals/grade.py evals/results/20261206T131158Z-job1-correction-a-plugin",
-            'evals/run --prompt "first turn" --prompt "next turn" --new-session --prompt "again" '
-            "--project evals/projects/api-client --allowed-tools Read,Edit --max-turns 10 --max-budget-usd 0.5 "
-            "--permission-mode dontAsk --smoke --timeout 300",
+            (
+                'evals/run --prompt "first turn" --prompt "next turn" --new-session --prompt "again" '
+                "--project evals/projects/api-client --allowed-tools Read,Edit --max-turns 10 --max-budget-usd 0.5 "
+                "--permission-mode dontAsk --smoke --timeout 300"
+            ),
             "gh run list --commit 0123abc --json status,conclusion --jq '.[] | .conclusion'",
             "ls # sed in a comment",
             "echo done > /dev/null 2>&1",

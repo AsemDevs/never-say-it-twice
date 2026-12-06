@@ -21,9 +21,8 @@ class Py38(unittest.TestCase):
 
     def test_every_source_parses_as_3_8(self):
         for path in plugin_sources():
-            with self.subTest(path=os.path.relpath(path, ps.REPO)):
-                with open(path, encoding="utf-8") as f:
-                    ast.parse(f.read(), filename=path, feature_version=(3, 8))
+            with self.subTest(path=os.path.relpath(path, ps.REPO)), open(path, encoding="utf-8") as f:
+                ast.parse(f.read(), filename=path, feature_version=(3, 8))
 
 
 if __name__ == "__main__":
