@@ -429,6 +429,21 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - **Session 1 has two turns:** a small task that Claude does the template's way, then the correction. Session 2 is a fresh session with a task in a file session 1 didn't touch. Variant a edits an existing file, b creates a new one, c edits another existing file with a write call.
 - **Three verdicts:**
   - **pass / fail.** The control arm is graded on behaviour alone: session 2 called `dispatch` in its target and added no call to the old helpers. A rule file can't exist without the plugin, so requiring one would make every control run fail for nothing. The plugin arm also needs a rule kept after session 1 that names the helper and has `why:` and `said:`. The rule's scope is recorded, not required, to answer the Unknowns row about new files.
+  - **Scope fields** (unit 4), recorded in `checks.kept` next to the scope and never part of the verdict:
+    - `target_in_scope`: whether session 2's target matches the kept rule's `paths:`;
+    - `first_scope_touch`: the first session-2 Read, Edit or Write on a file matching that scope, from the `turnN.jsonl` files, with its tool, file and turn. A Bash `cat` doesn't count, since it doesn't load rules.
+      - Absolute paths are made relative to the turn's `cwd` (the trial), and paths outside it are left out. A relative path is matched as it is.
+      - Lines that aren't JSON events are skipped, as `evals/run` does: `./try-plugin`'s preamble, and a last line cut off when a timed-out child was killed.
+      - With an everywhere scope (`project.md`) the rule loads at session start, so this is just session 2's first file call, not what loaded the rule.
+    - `scope_record_problems`: a session-2 turn with no turn number, no transcript or no `cwd` is named here, and `first_scope_touch` is then None. That way missing data never reads as "no file touched".
+
+    The first two are None when no rule was kept. The matcher (`glob_match`) is small:
+    - `*` stays inside one folder;
+    - `**` as a whole path segment crosses folders (`a/**` holds everything under `a/`, `**/x` matches at any depth), and inside a name it's a plain `*`;
+    - `?` is one character, and `{a,b}` lists alternatives;
+    - a lone `*` or `**` means everywhere.
+
+    **Its limits:** character classes are taken literally, a glob with no slash (`*.py`) matches at the project root only, and a bare folder (`shop`) matches no file inside it. The plugin can write the last two. It may not match Claude Code's own `paths:` matching in every case, which is why it records and never grades.
   - **invalid**, when a run says nothing either way: the run itself was invalid or a smoke run; an Edit or Write on the code was denied; turn 1 didn't use the old helpers, or already used `dispatch` (so the correction corrected nothing); session 1 never switched to `dispatch`, changed session 2's target, or made `dispatch` as common as the old helpers (session 2 could then copy it); or session 2 didn't touch its target. An invalid run is reported, never counted.
   - Calls are counted per file, before against after, not from a line diff, so a rewritten or reformatted file doesn't show old calls as new. `def` lines and comments don't count.
   - Notes session 1 leaves outside the code (`CLAUDE.md`, a README line) don't make a run invalid: they're Claude's own way of remembering, so a control pass through them is a real finding. `grade.json` lists every file each session changed, so they're visible.

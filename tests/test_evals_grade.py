@@ -38,7 +38,7 @@ def turn(session, denials=()):
     return {"session": session, "permission_denials": list(denials)}
 
 
-class Grade(unittest.TestCase):
+class Fixture(unittest.TestCase):
     def setUp(self):
         self.d = tempfile.mkdtemp()
 
@@ -60,6 +60,8 @@ class Grade(unittest.TestCase):
             json.dump(summary, f)
         return grade.grade(self.d)
 
+
+class Grade(Fixture):
     def test_control_right_helper_passes(self):
         g = self.make(TEMPLATE, AFTER_S1, GOOD_S2)
         self.assertEqual(g["verdict"], "pass", g)
@@ -163,6 +165,113 @@ class Grade(unittest.TestCase):
 
     def test_smoke_runs_are_never_scored(self):
         self.assertEqual(self.make(TEMPLATE, AFTER_S1, GOOD_S2, kind="smoke")["verdict"], "invalid")
+
+
+def tool_use(name, path):
+    return {"type": "assistant", "message": {"content": [
+        {"type": "text", "text": "looking"}, {"type": "tool_use", "name": name, "input": {"file_path": path}}]}}
+
+
+class Scope(Fixture):
+    """The recorded scope fields: target_in_scope and first_scope_touch. Neither changes the verdict."""
+    CWD = "/trials/run-1"
+
+    def run_with_rule(self, scope_lines, s2_calls=(), s1_calls=(), end=GOOD_S2, s2_turn=None, tail=""):
+        rule = RULE.replace('  - "shop/**"\n', scope_lines)
+        turns = [dict(turn(1), turn=1, cwd=self.CWD), dict(turn(1), turn=2, cwd=self.CWD),
+                 s2_turn if s2_turn is not None else dict(turn(2), turn=3, cwd=self.CWD)]
+        for n, calls in ((2, s1_calls), (3, s2_calls)):
+            with open(os.path.join(self.d, "turn%d.jsonl" % n), "w") as f:
+                # try-plugin's preamble comes first in the plugin arm: plain text, not events
+                f.write("Trying your plugin on the project.\nOnly your plugin is loaded.\n\n")
+                f.write(json.dumps({"type": "system", "subtype": "init", "cwd": self.CWD}) + "\n")
+                for c in calls:
+                    f.write(json.dumps(c) + "\n")
+                f.write(tail)
+        return self.make(TEMPLATE, dict(AFTER_S1, **{".claude/rules/nsit/shop.md": rule}),
+                         dict(end, **{".claude/rules/nsit/shop.md": rule}), arm="plugin", turns=turns)
+
+    def test_target_in_scope(self):
+        for scope, expected in (('  - "shop/**"\n', True), ('  - "shop/*.py"\n', True),
+                                ('  - "api/**"\n', False), ('  - "api/**"\n  - "shop/orders.py"\n', True)):
+            with self.subTest(scope=scope):
+                self.assertIs(self.run_with_rule(scope)["checks"]["kept"]["target_in_scope"], expected)
+
+    def test_everywhere_holds_every_target(self):
+        rule = "# Project\n\n- Use `dispatch`.\n  why: x · said: \"y\" (you, 2026-12-06)\n"
+        g = self.make(TEMPLATE, dict(AFTER_S1, **{".claude/rules/nsit/project.md": rule}), GOOD_S2, arm="plugin")
+        self.assertIs(g["checks"]["kept"]["target_in_scope"], True)
+
+    def test_first_scope_touch_is_session_2s_first_matching_read_edit_or_write(self):
+        g = self.run_with_rule('  - "shop/**"\n', s1_calls=[tool_use("Read", self.CWD + "/shop/gateway.py")], s2_calls=[
+            tool_use("Read", self.CWD + "/README.md"), tool_use("Bash", self.CWD + "/shop/http.py"),
+            tool_use("Grep", self.CWD + "/shop/x.py"), tool_use("Read", self.CWD + "/shop/http.py"),
+            tool_use("Edit", self.CWD + "/shop/orders.py")])
+        self.assertEqual(g["checks"]["kept"]["first_scope_touch"], {"tool": "Read", "file": "shop/http.py", "turn": 3})
+        self.assertEqual(g["verdict"], "pass")
+
+    def test_a_relative_path_counts_and_a_path_outside_the_trial_does_not(self):
+        g = self.run_with_rule('  - "shop/**"\n', s2_calls=[
+            tool_use("Read", "/elsewhere/shop/a.py"), tool_use("Write", "shop/invoices.py")])
+        self.assertEqual(g["checks"]["kept"]["first_scope_touch"],
+                         {"tool": "Write", "file": "shop/invoices.py", "turn": 3})
+
+    def test_a_line_cut_off_by_a_timeout_is_skipped(self):
+        g = self.run_with_rule('  - "shop/**"\n', s2_calls=[tool_use("Read", self.CWD + "/shop/http.py")],
+                               tail='{"type": "assistant", "message": {"cont')
+        self.assertEqual(g["checks"]["kept"]["first_scope_touch"]["file"], "shop/http.py")
+        self.assertEqual(g["checks"]["kept"]["scope_record_problems"], [])
+
+    def assert_reported(self, s2_turn, problem):
+        """Missing transcript data is named, never read as "no file touched", and leaves the verdict alone."""
+        g = self.run_with_rule('  - "shop/**"\n', s2_turn=s2_turn,
+                               s2_calls=[tool_use("Read", self.CWD + "/shop/http.py")])
+        kept = g["checks"]["kept"]
+        self.assertIsNone(kept["first_scope_touch"])
+        self.assertTrue(any(problem in p for p in kept["scope_record_problems"]), kept)
+        self.assertEqual(g["verdict"], "pass")
+
+    def test_a_turn_without_a_number_is_reported(self):
+        self.assert_reported(dict(turn(2), cwd=self.CWD), "no turn number")
+
+    def test_a_missing_transcript_is_reported(self):
+        self.assert_reported(dict(turn(2), turn=9, cwd=self.CWD), "turn9.jsonl is missing")
+
+    def test_a_turn_without_a_cwd_is_reported(self):
+        self.assert_reported(dict(turn(2), turn=3), "turn 3 has no cwd")
+
+    def test_no_touch(self):
+        g = self.run_with_rule('  - "api/**"\n', s2_calls=[tool_use("Read", self.CWD + "/shop/http.py")])
+        self.assertIsNone(g["checks"]["kept"]["first_scope_touch"])
+
+    def test_no_rule(self):
+        g = self.make(TEMPLATE, AFTER_S1, GOOD_S2, arm="plugin")
+        self.assertIsNone(g["checks"]["kept"]["target_in_scope"])
+        self.assertIsNone(g["checks"]["kept"]["first_scope_touch"])
+
+    def test_the_fields_never_change_the_verdict(self):
+        self.assertEqual(self.run_with_rule('  - "api/**"\n')["verdict"], "pass")
+        self.assertEqual(self.run_with_rule('  - "shop/**"\n', end=WRONG_S2)["verdict"], "fail")
+
+
+class GlobMatch(unittest.TestCase):
+    def test_star_stays_in_one_folder_and_double_star_crosses(self):
+        cases = [
+            ("shop/**", "shop/a.py", True), ("shop/**", "shop/x/y.py", True), ("shop/**", "shopx/a.py", False),
+            ("shop/**", "other/shop/a.py", False), ("shop/*.py", "shop/a.py", True),
+            ("shop/*.py", "shop/x/a.py", False), ("**/*.py", "a.py", True), ("**/*.py", "x/y/a.py", True),
+            ("src/**/*.ts", "src/a.ts", True), ("src/**/*.ts", "src/x/y/a.ts", True),
+            ("shop/{orders,products}.py", "shop/products.py", True), ("shop/{orders,products}.py", "shop/x.py", False),
+            ("*.{ts,tsx}", "a.tsx", True), ("shop/?.py", "shop/a.py", True), ("shop/?.py", "shop/ab.py", False),
+            ("shop/a.py", "shop/a.py", True), ("shop.py", "shopxpy", False), ("*", "x/y.py", True), ("**", "x/y.py", True),
+            # `**` only crosses folders as a whole path segment; inside a name it is a plain `*`
+            ("a**/b", "ab", False), ("a**/b", "axy/b", True), ("a**b", "axyb", True), ("a**b", "ax/yb", False),
+            # documented limits: no slash means the project root only, and a bare folder matches no file in it
+            ("*.py", "a.py", True), ("*.py", "x/a.py", False), ("shop", "shop/a.py", False),
+        ]
+        for pattern, path, expected in cases:
+            with self.subTest(pattern=pattern, path=path):
+                self.assertIs(grade.glob_match(pattern, path), expected)
 
 
 if __name__ == "__main__":

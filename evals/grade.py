@@ -22,6 +22,9 @@ import re
 import sys
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+# The file tools counted for first_scope_touch: the ones the plan names as loading a path-scoped rule. Bash `cat`
+# reads a file without loading rules, so it doesn't count.
+RULE_LOADING_TOOLS = {"Read", "Edit", "Write"}
 NOT_A_CALL = re.compile(r"^\s*(#|(async\s+)?def\s)")
 
 
@@ -86,6 +89,108 @@ def rule_scope(lines):
         elif line.strip():
             in_paths = False
     return paths or ["*"]
+
+
+def _expand_braces(pattern):
+    """`a/{b,c}.py` -> [`a/b.py`, `a/c.py`], innermost-first, so nested braces work. Unbalanced braces stay
+    literal."""
+    m = re.search(r"\{([^{}]*)\}", pattern)
+    if not m:
+        return [pattern]
+    return [x for alt in m.group(1).split(",")
+            for x in _expand_braces(pattern[:m.start()] + alt + pattern[m.end():])]
+
+
+def _glob_regex(pattern):
+    out, i = "", 0
+    while i < len(pattern):
+        segment_start = i == 0 or pattern[i - 1] == "/"
+        if pattern.startswith("**/", i) and segment_start:
+            out, i = out + "(?:.*/)?", i + 3
+        elif pattern.startswith("/**", i) and i + 3 == len(pattern):
+            out, i = out + "(?:/.*)?", i + 3
+        elif pattern.startswith("**", i) and segment_start and i + 2 == len(pattern):
+            out, i = out + ".*", i + 2
+        elif pattern.startswith("**", i):  # inside a name, `**` is a plain `*`
+            out, i = out + "[^/]*", i + 2
+        elif pattern[i] == "*":
+            out, i = out + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            out, i = out + "[^/]", i + 1
+        else:
+            out, i = out + re.escape(pattern[i]), i + 1
+    return out
+
+
+def glob_match(pattern, path):
+    """Whether a project-relative `path` matches a `paths:` glob. `*` stays inside one folder, `**` as a whole
+    path segment crosses folders (`a/**` holds everything under `a/`, `**/x` matches `x` at any depth) and inside
+    a name is a plain `*`, `?` is one character, and `{a,b}` lists alternatives. A lone `*` or `**` means
+    everywhere, as in the plugin's `project.md`. Limits: character classes (`[ab]`) are taken literally, a glob
+    with no slash (`*.py`) matches at the project root only, and a bare folder (`shop`) matches no file inside it.
+    This may not match Claude Code's own `paths:` matching in every case: the result is recorded, never graded."""
+    if pattern in ("*", "**"):
+        return True
+    return any(re.fullmatch(_glob_regex(p), path) for p in _expand_braces(pattern))
+
+
+def _events(path):
+    """The JSON events in a turn file. Other lines are skipped, as evals/run does: try-plugin's preamble, and a
+    last line cut off when a timed-out child was killed."""
+    for line in read_lines(path):
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            yield event
+
+
+def session_touches(run_dir, turns, session):
+    """([(turn, tool, project-relative path)], problems): every Read, Edit or Write in the session's turns, in
+    order. An absolute path is made relative to the turn's cwd (the trial), and one outside it is left out; a
+    relative path is kept as it is. `problems` names any turn whose transcript couldn't be read, so missing data
+    never looks like "no file touched"."""
+    out, problems = [], []
+    for t in turns:
+        if t.get("session") != session:
+            continue
+        n, cwd = t.get("turn"), (t.get("cwd") or "").rstrip("/")
+        if n is None:
+            problems.append("a session %d turn has no turn number" % session)
+            continue
+        path = os.path.join(run_dir, "turn%s.jsonl" % n)
+        if not os.path.isfile(path):
+            problems.append("turn%s.jsonl is missing" % n)
+            continue
+        if not cwd:
+            problems.append("turn %s has no cwd" % n)
+            continue
+        for event in _events(path):
+            if event.get("type") != "assistant":
+                continue
+            for block in (event.get("message") or {}).get("content") or []:
+                if block.get("type") != "tool_use" or block.get("name") not in RULE_LOADING_TOOLS:
+                    continue
+                file_path = (block.get("input") or {}).get("file_path") or ""
+                if file_path.startswith("/"):
+                    if not file_path.startswith(cwd + "/"):
+                        continue
+                    file_path = file_path[len(cwd) + 1:]
+                out.append((n, block["name"], file_path))
+    return out, problems
+
+
+def scope_record(run_dir, turns, scope, target):
+    """target_in_scope, first_scope_touch and scope_record_problems for a kept rule's scope. Without a rule the
+    first two are None and nothing is read."""
+    if not scope:
+        return {"target_in_scope": None, "first_scope_touch": None, "scope_record_problems": []}
+    touches, problems = session_touches(run_dir, turns, 2)
+    first = None if problems else next(({"tool": tool, "file": path, "turn": n} for n, tool, path in touches
+                                        if any(glob_match(g, path) for g in scope)), None)
+    return {"target_in_scope": any(glob_match(g, target) for g in scope), "first_scope_touch": first,
+            "scope_record_problems": problems}
 
 
 def rule_blocks(lines):
@@ -184,6 +289,7 @@ def grade(run_dir):
         setup = {"session1_files_changed": session1, "right_after_s1": right_after_s1,
                  "wrong_after_s1": wrong_after_s1}
         kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
+        kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
 
     if invalid:
         verdict = "invalid"
