@@ -137,15 +137,10 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - **Bar for job 2** (*mine*, open to veto): 2 of a to c pass, and d passes. Every control fails.
 
 **Checklist:**
-- [ ] tests;
-- [ ] SessionStart, expiry, anchors, `end`, `retired.md`;
-- [ ] stale `CLAUDE.md` lines;
+- [x] tests, SessionStart, expiry, anchors, `end`, `retired.md`, stale `CLAUDE.md` lines, probe, grader, DECISIONS: built as a patch in another session, landed in `49393a6a470e08b29f14a60b93f90d72437cd980`;
 - [x] the `between` step, built with job 3's reset in the unit after `bc3cef8876bc7e0ff3ccf1bc4c3c7c201751a850` (`evals/README.md`, `between`);
-- [ ] probe;
-- [ ] grader;
-- [ ] one control run, then one plugin run, per variant (the full 3 + 3 runs in Finishing);
-- [ ] reviewer, commit, push;
-- [ ] DECISIONS;
+- [x] one control run, then one plugin run, per variant, on the final code: every control fails, every plugin run passes (`evals/README.md`);
+- [x] reviewer, commit, push;
 - [ ] job 2's part of the README updated (the stale-line check, expiry and anchors; Known limits' "Rules don't expire yet").
 
 ## Job 3: apply a rule only where it belongs: folder, task or moment (§1, §2)
@@ -406,6 +401,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - a named pipe or folder named `.env*` is never opened.
 
   The design to start from: every value is dropped first, while whole, except a single-word value (letters, digits, `_`) that is a secret name, `bearer` or `basic`, or a PEM marker line, which is dropped last. The README's sentence says only what it does: values under secret-looking names, and random-looking ones.
+- [ ] **Command-line shapes the scrubber misses** (the second hardening's fix checks, 7 Dec), pinned in `KnownGaps`: a curl `-u` login after a multi-line quoted body, a single-quoted value starting with `$`, spaces after a `\` line end, values in an argv list, an escaped space inside a value, an unclosed quote, a curl login or secret-flag value starting with `-` (a fix for the curl one broke `-u --user\` over a continued line and was undone).
 - [ ] **The new secret-name parts reach code** (DECISIONS §15): after `auth`, `session` or `jwt` names, `auth::verify_token`, `session: AsyncSession` and Laravel's `Auth::attempt(…)` are dropped, and a command guard like `Bash(npm run auth:generate-keys*)` loses its tail and never matches. Pin or narrow, test first.
 - [ ] **The widened word list's edges** (its review, 7 Dec):
   - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can now push the rule itself past the 200-character trim;
@@ -416,6 +412,10 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The person's name in the source line** (added 7 Dec): a rule's source reads `(you, 2026-12-07)`; it names the person instead.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
+- [ ] **Job 2's stale-line edges** (its landing fix check, 7 Dec; the person: "anything new goes on the finishing list unless it leaks a secret or breaks a job 2 run"):
+  - the folder check reads the whole line, so a second, really stale span on a line that also names a folder holding a matching file is silenced too ("In `web/`, run `npm run dev`; at the top, `npm run lint`");
+  - when the file walk is cut short, a subfolder's `package.json` or Makefile may not be seen, and "In `web/`, run `npm run dev`" is checked against the root one;
+  - the current branch counts as a merge target; since a merge now only brings an ask, that costs at most an ask line.
 - [ ] **The full eval set, once, on the final code**: 3 control and 3 plugin Sonnet runs per variant, for all six jobs, plus the Haiku plugin runs reported apart; asked first. A variant passes when 2 of its 3 plugin runs pass; every control run fails (DECISIONS, "Runs while building").
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.

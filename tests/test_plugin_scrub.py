@@ -517,13 +517,311 @@ class FalsePositives(unittest.TestCase):
         self.assertEqual(scrub.scrub_anchor(name + "::Run"), name + "::Run")
 
 
+class CommandLinesAndHeaders(unittest.TestCase):
+    """Secrets on a command line, in an `Authorization` header and short ones after a secret name (DECISIONS §15,
+    the second hardening). Each row: the text, then what is left of it."""
+
+    def assert_rows(self, rows):
+        for text, out in rows:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_a_secret_flag_drops_its_value_whatever_its_length(self):
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("gh auth login --token Zq8vLm" + "3TxQ", "gh auth login --token " + r),
+                ("db_tool --password hunter2 --host db", "db_tool --password " + r + " --host db"),
+                ("db_tool --password  hunter2", "db_tool --password  " + r),
+                ("deploy --api-key ab1 now", "deploy --api-key " + r + " now"),
+                ("deploy --client-secret x9", "deploy --client-secret " + r),
+                ("wget --http-password p@ss https://example.com", "wget --http-password " + r + " https://example.com"),
+                ('login --password "correct horse 9"', "login --password " + r),
+                ("login --password correcthorse", "login --password " + r),  # 8+ letters, as after `password:`
+                ("login --token=x9", "login --token=" + r),
+                ("login --password=hunter", "login --password=" + r),
+                ("`db_tool --password hunter2`", "`db_tool --password " + r + "`"),
+            ]
+        )
+
+    def test_a_flag_that_only_names_a_secret_keeps_what_follows(self):
+        for text in [
+            "Never pass --token on the command line.",
+            "Use --password to be prompted instead.",
+            "Run `gh auth login --token` once.",
+            "db_tool --password --host db",
+            "docker login --password-stdin registry.example.com",
+            "gh auth login --with-token < token.txt",
+            "tool --token-file secrets/token.txt",
+            "tool --token $GH_TOKEN",
+            "tool --token ${GH_TOKEN}",
+            "tool --password <your-password>",
+            "Bash(gh auth login --token*)",
+            "Bash(curl -u*)",
+            "Run it with --max-budget-usd-per-turn-and-session set.",
+            "claude --session-id 3f2a9c41 resumes it",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_curl_user_drops_the_whole_user_and_password(self):
+        # the key can sit in the user slot (`-u <key>:`), so the whole argument goes
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("curl -u admin:hunter22 https://api.example.com", "curl -u " + r + " https://api.example.com"),
+                ("curl -u admin:pw https://api.example.com", "curl -u " + r + " https://api.example.com"),
+                ("curl --user admin:pw https://x.example", "curl --user " + r + " https://x.example"),
+                ("curl --user=admin:pw https://x.example", "curl --user=" + r + " https://x.example"),
+                ("curl -uadmin:pw https://x.example", "curl -u" + r + " https://x.example"),
+                ("curl -sSu admin:pw https://x.example", "curl -sSu " + r + " https://x.example"),
+                ("curl -u 'admin:p w' https://x.example", "curl -u " + r + " https://x.example"),
+                ('curl -u "admin:pw" https://x.example', "curl -u " + r + " https://x.example"),
+                ("curl -u keyabc: https://x.example", "curl -u " + r + " https://x.example"),
+                ("curl -x proxy:3128 -U bob:pw https://x.example", "curl -x proxy:3128 -U " + r + " https://x.example"),
+                ("curl --proxy-user bob:pw https://x.example", "curl --proxy-user " + r + " https://x.example"),
+                ("CURL -u admin:pw https://x.example", "CURL -u " + r + " https://x.example"),
+            ]
+        )
+
+    def test_dash_u_outside_curl_and_curl_without_a_password_are_kept(self):
+        for text in [
+            "git push -u origin main",
+            "docker run -u 1000:1000 app",
+            "rsync -u host:/srv/data backup/",
+            "sort -u names.txt",
+            "curl -u admin https://api.example.com",
+            "curl --user-agent 'Mozilla/5.0 (X11; Linux)' https://x.example",
+            "curl https://x.example | sort -u",
+            "Run curl with -u when the API asks for a login.",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_an_authorization_header_drops_its_credential_and_keeps_the_scheme(self):
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("Authorization: Token abc123", "Authorization: Token " + r),
+                ("Authorization: token ab", "Authorization: token " + r),
+                ("authorization:Token abc", "authorization:Token " + r),
+                (
+                    'curl -H "Authorization: Token 9f8e7d6c5b4a" https://x.example',
+                    'curl -H "Authorization: Token ' + r + '" https://x.example',
+                ),
+                ("-H 'Authorization: Basic YTpi'", "-H 'Authorization: Basic " + r + "'"),
+                ("Authorization: Basic dXNlcjpwYXNz", "Authorization: Basic " + r),
+                ("Authorization: Bearer abc", "Authorization: Bearer " + r),
+                ("Authorization: Bot xyz", "Authorization: Bot " + r),
+                ("Authorization: ApiKey k1", "Authorization: ApiKey " + r),
+                ("Authorization: SSWS 00ab", "Authorization: SSWS " + r),
+                ("Proxy-Authorization: Basic YTpi", "Proxy-Authorization: Basic " + r),
+                ('{"Authorization": "Token abc123"}', '{"Authorization": "Token ' + r + '"}'),
+                ("Authorization: abc123", "Authorization: " + r),  # no scheme, a digit: a credential
+            ]
+        )
+
+    def test_an_authorization_header_without_a_credential_is_kept(self):
+        for text in [
+            "Authorization: Bearer",
+            "Authorization: required",
+            "Send it in the Authorization header.",
+            "Authorization: Token $API_TOKEN",
+            "Authorization: Bearer ${TOKEN}",
+            "Authorization: Token <your-token>",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_short_basic_value_that_decodes_to_a_login_is_dropped(self):
+        # base64 of `user:password`, any length: the check is that it decodes to printable text holding `:`
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("use basic dXNlcjpwYXNz for it", "use basic " + r + " for it"),
+                ("Basic YTpi", "Basic " + r),
+                ("basic YWRtaW46cHc=", "basic " + r),
+            ]
+        )
+        for text in [
+            "Use the basic configuration from the template.",
+            "basic auth is enough here",
+            "Basic Usage",
+            "basic test coverage",
+            "basic tests first",
+            "a basic list of tools",
+            "basic data only",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_short_value_after_a_name_that_ends_in_a_secret_word_is_dropped(self):
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("DB_PASS=hunter2", "DB_PASS=" + r),
+                ("DB_PASS=hunter", "DB_PASS=" + r),  # a tight `=`: any value but a literal
+                ("password: abc123", "password: " + r),
+                ("API_TOKEN=x9Kp2", "API_TOKEN=" + r),
+                ("api_key = ab1", "api_key = " + r),
+                ("secret: p@ss", "secret: " + r),
+                ("REDIS_AUTH=a1", "REDIS_AUTH=" + r),
+                ("password=ab1.", "password=" + r + "."),
+                ("login(password=ab1)", "login(password=" + r + ")"),
+            ]
+        )
+
+    def test_a_short_word_after_a_secret_name_or_a_name_that_only_starts_with_one_is_kept(self):
+        for text in [
+            "token: none",
+            "token: see the auth docs",
+            "The secret: keep the cache warm before deploys.",
+            "TOKEN_TTL=86400",
+            "TOKEN_TYPE=jwt",
+            "token=None",
+            "secret=True",
+            "password=null",
+            "def login(user: str, password: str):",
+            "password: ...",
+            "password: n/a",
+            "password=$PW",
+            "token: e.g. the CI one",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_short_value_after_a_secret_key_or_auth_key_is_dropped(self):
+        # `secret` and `auth` before `key`, as `api` and the others: Django's and Flask's `SECRET_KEY`
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("SECRET_KEY=hunter2", "SECRET_KEY=" + r),
+                ("secret_key: abc123", "secret_key: " + r),
+                ("JWT_SECRET_KEY=ab1", "JWT_SECRET_KEY=" + r),
+                ("AUTH_KEY=ab1", "AUTH_KEY=" + r),
+                ("tool --secret-key ab1", "tool --secret-key " + r),
+            ]
+        )
+
+    def test_a_curl_login_on_a_continued_line_is_dropped(self):
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                (
+                    "curl \\\n  -u admin:hunter22 \\\n  https://x.example",
+                    "curl \\\n  -u " + r + " \\\n  https://x.example",
+                ),
+                ("curl \\\n  -H 'X: y' \\\n  --user a:pw", "curl \\\n  -H 'X: y' \\\n  --user " + r),
+            ]
+        )
+        # a line after a continued curl line ends the command when it doesn't end in `\` itself
+        text = "curl \\\n  https://x.example\ndocker run -u 1000:1000 app"
+        self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_login_or_flag_value_is_read_as_one_shell_word(self):
+        # quoted and unquoted pieces joined, as the shell reads them: the whole word goes
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ('curl -u admin:"hunter2" https://x.example', "curl -u " + r + " https://x.example"),
+                ("curl -u admin:'hunter2' https://x.example", "curl -u " + r + " https://x.example"),
+                ('curl -u "$USER":hunter2 https://x.example', "curl -u " + r + " https://x.example"),
+                ("curl -u 'admin':hunter2 https://x.example", "curl -u " + r + " https://x.example"),
+                ('tool --token "$TOKEN"hunter2x9 now', "tool --token " + r + " now"),
+                ("tool --token 'ab'1 now", "tool --token " + r + " now"),
+            ]
+        )
+
+    def test_a_flag_right_after_a_secret_flag_still_drops_its_value(self):
+        # a flag with no value (`--ask-pass`) must not hide the next flag's value
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                (
+                    "ansible-playbook site.yml --ask-pass --become-password hunter2x",
+                    "ansible-playbook site.yml --ask-pass --become-password " + r,
+                ),
+                ("tool --no-token --api-key correcthorse", "tool --no-token --api-key " + r),
+                ("tool --token --password hunter2x", "tool --token --password " + r),
+                ("login --token \\\n  --password correcthorse", "login --token \\\n  --password " + r),
+                ("curl -u --user admin:hunter2 https://x.example", "curl -u --user " + r + " https://x.example"),
+                ("tool --verbose --password hunter2x", "tool --verbose --password " + r),
+            ]
+        )
+
+    def test_a_following_login_flag_glued_to_a_continuation_still_drops_its_value(self):
+        # a fix that read `--user\` as the first flag's login hid the real one (found in its fix check, undone)
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("curl -u --user\\\n a:hunter2 https://x.example", "curl -u --user\\\n " + r + " https://x.example"),
+                ("curl -u -U\\\n a:hunter2", "curl -u -U\\\n " + r),
+                ("curl -u -u^\n a:hunter2", "curl -u -u^\n " + r),
+                ("curl -u --proxy-user\\\r\n a:hunter2", "curl -u --proxy-user\\\r\n " + r),
+            ]
+        )
+
+    def test_a_command_continued_over_lines_is_read_as_one(self):
+        r = scrub.REDACTED
+        self.assert_rows(
+            [
+                ("curl https://x.example ^\n  -u admin:pw", "curl https://x.example ^\n  -u " + r),
+                ("curl https://x.example `\n  -u admin:pw", "curl https://x.example `\n  -u " + r),
+                ("curl --user \\\n  admin:pw https://x.example", "curl --user \\\n  " + r + " https://x.example"),
+                ("curl -u \\\r\n  admin:pw", "curl -u \\\r\n  " + r),
+                ("tool --password \\\n  hunter2", "tool --password \\\n  " + r),
+            ]
+        )
+
+    def test_a_quoted_reference_stays(self):
+        for text in [
+            'gh auth login --token "$GH_TOKEN"',
+            'curl -u "$USER:$PASS" https://x.example',
+            'curl -u "$USER":"$PASS" https://x.example',
+            "curl -u '<user>':'<pass>' https://x.example",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_non_ascii_text_after_basic_is_kept_and_never_raises(self):
+        for text in ["Basic İstanbul", "Basic sınıfı", "Basic KKKK", "basic ſſſſ:"]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_short_value_right_after_a_secret_named_anchor_path(self):
+        self.assertEqual(scrub.scrub_anchor("config/db_pass::ab1 x"), "config/db_pass::" + scrub.REDACTED + " x")
+        self.assertEqual(scrub.scrub_anchor("config/db_pass::load"), "config/db_pass::load")
+
+
 class KnownGaps(unittest.TestCase):
     """Values the bare pass never judges, because `/`, `.`, `-` or `_` sit inside them as in a path or a name
     (the person's call, 7 Dec: the scrubber rebuilt narrow). Their measured miss rates are BARE_MISSED_OF_500."""
 
-    def test_an_unquoted_value_under_8_characters_after_a_secret_name_is_kept(self):
-        # the 8-character floor (DECISIONS, the build section) keeps prose like `token: none` readable
-        for text in ["DB_PASS=hunter2", "password: abc123"]:
+    def test_a_short_plain_word_after_a_secret_name_or_flag_is_kept(self):
+        # letters only, under 8, after `:`, a spaced `=` or a flag: read as prose, so `token: none` stays readable
+        for text in ["password: hunter", "db_tool --password hunter", "password = hunter"]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_command_line_shapes_the_word_reading_misses_are_kept(self):
+        # found in the curl word fix's check; listed, not fixed (the person's call, 7 Dec: "yes option A")
+        for text, secret in [
+            ("curl -X POST https://x.example -d '{\n  \"a\": 1\n}' -u admin:hunter2", "hunter2"),  # quoted body
+            ("deploy --password '$ecureP4ss'", "$ecureP4ss"),  # single-quoted `$` read as a reference
+            ("curl -u \\  \nadmin:hunter2 https://x.example", "hunter2"),  # spaces after the `\`
+            ('run(["deploy", "--token", "abc123xyz9"])', "abc123xyz9"),  # an argv list
+            ("curl -u admin:pa\\ ss1word https://x.example", "ss1word"),  # an escaped space
+            ("deploy --password 'hunter2", "hunter2"),  # an unclosed quote
+            ("curl -u -dev:hunter2 https://x.example", "hunter2"),  # a curl login starting with `-`
+            ("curl -u-svc:Pa55word https://x.example", "Pa55word"),
+            ("tool --password -Pa55word", "Pa55word"),  # a secret flag's value starting with `-`
+        ]:
+            with self.subTest(text=text):
+                self.assertIn(secret, scrub.scrub(text))
+
+    def test_a_short_flag_or_another_tool_login_is_kept(self):
+        # `-p` is a port as often as a password, and only curl's `-u` is read
+        for text in ["mysql -u root -phunter2 shop", "http -a admin:pw https://x.example"]:
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), text)
 
@@ -596,6 +894,17 @@ class KnownOverRedaction(unittest.TestCase):
         # matched on `//user:pass@` with no scheme, so a comment shaped like it loses that part
         self.assertEqual(scrub.scrub("see //foo::bar@baz"), "see //" + scrub.REDACTED + "@baz")
 
+    def test_a_short_number_or_the_word_after_a_scheme_is_redacted(self):
+        # a digit makes a short value a secret, and any word after a scheme is its credential
+        r = scrub.REDACTED
+        for text, out in [
+            ("password: 8 characters minimum", "password: " + r + " characters minimum"),
+            ("token: 1h", "token: " + r),
+            ("Authorization: Bearer token required", "Authorization: Bearer " + r + " required"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
     def test_code_after_a_secret_named_key_is_redacted(self):
         for text in ["token: process.env.GITHUB_TOKEN", "password=getpass.getpass()", "tokenizer=bert-base-uncased"]:
             with self.subTest(text=text):
@@ -616,6 +925,38 @@ class Speed(unittest.TestCase):
         scrub.scrub("aB3/" * 25000)
         scrub.scrub("0a" * 50000 + "/")
         scrub.scrub(("ab12" * 8 + " ") * 3000)
+        self.assertLess(ps.time.monotonic() - start, 1.0)
+
+    def test_the_flag_curl_header_and_basic_passes_are_linear(self):
+        start = ps.time.monotonic()
+        scrub.scrub("--token " * 20000)
+        scrub.scrub("--token-x-token " * 10000 + "ab1")
+        scrub.scrub("--" + "a-" * 50000 + "token ab1")
+        scrub.scrub("curl " + "-u " * 30000 + "a:b")
+        scrub.scrub("curl " + "-u a:b " * 20000)
+        scrub.scrub("curl -u " + "a:" * 50000)
+        scrub.scrub("curl -" + "u" * 50000)
+        scrub.scrub("curl -u '" + "a:" * 50000)
+        scrub.scrub("curl -u " + "'a'" * 30000 + ":b")
+        scrub.scrub("curl \\\n" * 20000 + "-u a:b")
+        scrub.scrub("tool --token \\\n" * 20000 + "x")
+        scrub.scrub("curl " + "-u'" * 20000)  # each glued `-u` read the same tail again: 31 s at 120 KB
+        scrub.scrub("curl " + '-u"' * 20000)
+        scrub.scrub("curl " + "-u'a " * 20000)
+        scrub.scrub("--token " + "'--token " * 20000)
+        scrub.scrub("curl -u" + "-a'b'-u" * 15000)  # words starting with `-`, each holding the next `-u`
+        scrub.scrub("--token " + "--token " * 20000 + "x")
+        scrub.scrub("curl " * 20000 + "\n" + "-u a:b " * 20000)
+        self.assertLess(ps.time.monotonic() - start, 1.0)  # 0.3 s here; an unclosed quote after `-u` took 15 s
+
+    def test_the_header_basic_and_short_value_passes_are_linear(self):
+        start = ps.time.monotonic()
+        scrub.scrub("Authorization: " * 20000)
+        scrub.scrub("Authorization: Token " * 15000)
+        scrub.scrub("basic " * 20000)
+        scrub.scrub("basic YTpi " * 20000)
+        scrub.scrub("basic " + "YTpi" * 25000)
+        scrub.scrub("password: a1 " * 20000)
         self.assertLess(ps.time.monotonic() - start, 1.0)
 
     def test_a_long_run_of_words_joined_by_dots_or_dashes_is_linear(self):

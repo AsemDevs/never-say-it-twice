@@ -99,7 +99,7 @@ Only the plugin's hook scripts write these files. Claude hands rules over throug
 
 ## Secrets
 
-Everything the plugin keeps goes through one scrubber first: rule text, why, excerpts, scopes, guards, logs and session notes. It looks for things such as known key and token shapes, private-key blocks, passwords in URLs, bearer tokens, values after secret-sounding names and long random-looking strings, and replaces what it finds with `[redacted]`.
+Everything the plugin keeps goes through one scrubber first: rule text, why, excerpts, scopes, guards, logs and session notes. It looks for things such as known key and token shapes, private-key blocks, passwords in URLs, bearer tokens, `Authorization` headers, curl logins, values after secret-sounding names and flags, and long random-looking strings, and replaces what it finds with `[redacted]`.
 
 It is a pattern scrubber, so it can't promise to catch every secret: a short or unusually written one can get through. It errs on the safe side, so some harmless values get dropped too, such as a git sha in prose. Avoid pasting secrets into a chat where you can. What it covers, and its measured gaps, are in [DECISIONS.md §15](DECISIONS.md).
 
@@ -115,6 +115,7 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 - **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
 - **Rules don't expire yet,** and duplicates are caught only when the wording matches exactly (jobs 2 and 5).
 - **Two known scrubber gaps:** a secret after `:=`, `==` or `=>`, or a passphrase after a secret-sounding name, can be kept, whole or in part. Both are planned fixes.
+- **Command lines the scrubber misses:** a short plain word after a secret name or flag (`password: hunter`), short flags (`mysql -phunter2`), other tools' logins (`http -a`), a curl `-u` login after a multi-line quoted body, a single-quoted value starting with `$`, spaces after a `\` line end, values in an argv list (`["--token", "…"]`), an escaped space inside a value, an unclosed quote, and a login or flag value starting with `-`.
 - **No lock between sessions:** two sessions stopping in the same project at the same moment could both take the same rule id.
 - **Still open:** whether a scoped rule loads when Claude creates a new file in scope without reading one first.
 

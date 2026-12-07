@@ -1,9 +1,12 @@
 """The one scrubber every kept value passes through (DECISIONS §15).
 
-Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, and
-long high-entropy values after `=` or `:` or standing alone in prose. Names are kept, values never.
+Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, the
+credential in an `Authorization:` header, curl's `-u user:password`, the value after a secret flag (`--token …`) or
+a secret name (short ones too), and long high-entropy values after `=` or `:` or standing alone in prose. Names are
+kept, values never.
 """
 
+import base64
 import math
 import os
 import re
@@ -180,7 +183,7 @@ _NAMED_VALUE = re.compile(r"[^\s\"']{8,}")
 _QUOTED_VALUE = {q: re.compile("[^" + q + r"\n]{1,200}(?=" + q + ")") for q in "\"'"}
 _SECRET_NAME = re.compile(
     r"password|passwd|secret|token|credentials?"
-    r"|(?:api|access|private|encryption|signing|master|license|client|app|deploy|service|ssh)[_-]?key",
+    r"|(?:api|access|private|secret|auth|encryption|signing|master|license|client|app|deploy|service|ssh)[_-]?key",
     re.IGNORECASE,
 )
 # Name parts that say secret on their own, from gitleaks' generic-api-key keywords (`auth`, `creds`; see
@@ -197,6 +200,40 @@ _SECRET_PARTS = frozenset(
 def _secret_name(name):
     """True when a key's name says its value is a secret: a known name inside it, or a part that is one."""
     return bool(_SECRET_NAME.search(name)) or any(p.lower() in _SECRET_PARTS for p in _NAME_PART.findall(name))
+
+
+_SECRET_NAME_END = re.compile("(?:" + _SECRET_NAME.pattern + ")$", re.IGNORECASE)
+
+
+def _ends_secret(name):
+    """True when a name ends in its secret word (`DB_PASS`, `api_key`, `--token`), so even a short value after it is
+    one. `TOKEN_TTL`, `--token-file` and `--password-stdin` only start with one."""
+    parts = _NAME_PART.findall(name)
+    return bool(parts) and (parts[-1].lower() in _SECRET_PARTS or bool(_SECRET_NAME_END.search(name.rstrip("_-"))))
+
+
+# A value under 8 characters after a name that ends in a secret word, a secret flag or an `Authorization:` with no
+# scheme. It can't start like an operator (`:=`), a `$VAR` reference or a `<placeholder>`, and it ends where a word
+# ends, so a longer one is left to the 8+ passes. A full stop or the like after it stays (_short_core).
+_VALUE_CHARS = "[^\\s\"'`,;()\\[\\]{}<>]"
+_SHORT_VALUE = re.compile("[^\\s\"'`,;()\\[\\]{}<>=:$]" + _VALUE_CHARS + "{0,6}(?!" + _VALUE_CHARS + ")")
+_LITERALS = frozenset(["none", "null", "nil", "true", "false", "undefined", "yes", "no", "on", "off"])
+_REFERENCE = re.compile(r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|<[^<>\s]+>")
+
+
+def _short_core(value):
+    return value.rstrip(".!?:")
+
+
+def _short_secret(value, tight):
+    """Whether a short value is a secret rather than a word. After a tight `=` (`DB_PASS=hunter`, env and command
+    line style) anything is, except a literal such as `None` or `true`. After `:`, a spaced `=` or a flag it must
+    hold a digit or a symbol (`abc123`, `p@ss`): a plain word is read as prose (`token: none`, `--token on the…`)."""
+    if not any(c.isalnum() for c in value):
+        return False
+    if tight:
+        return value.lower() not in _LITERALS
+    return any(not c.isalpha() and c not in "._-/'" for c in value)
 
 
 def _dashed_name(text, start):
@@ -233,6 +270,7 @@ _DIGIT_RUN = re.compile(r"[0-9]+")
 # The word right before an anchor's `::`: when it names a secret (`config/api_key::…`), the literal is its value.
 _LAST_WORD = re.compile(r"[A-Za-z0-9_]+$")
 _LEADING_VALUE = re.compile(r"\s*[\"']?([^\s\"']{8,})")
+_LEADING_SHORT = re.compile(r"\s*(" + _SHORT_VALUE.pattern + ")")
 
 _SECRET_FILE = re.compile(
     r"^(?:\.env.*|.+\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..+)?|credentials(?:\..+)?"
@@ -285,8 +323,155 @@ def _drop_named_values(text):
         if value:
             out.append(text[pos : m.end()] + REDACTED)
             pos = scan = value.end()
+        elif _ends_secret(name):
+            short = _SHORT_VALUE.match(text, m.end())
+            core = short and _short_core(short.group(0))
+            if core and _short_secret(core, m.group(2) == "="):
+                out.append(text[pos : m.end()] + REDACTED)
+                pos = scan = m.end() + len(core)
     out.append(text[pos:])
     return "".join(out)
+
+
+# A command-line value is read as the shell reads one word: quoted and unquoted pieces joined (`admin:"pw"`,
+# `"$USER":pw`), each quote closed on its line. Between a flag and its value, a space or a line continued with `\`
+# (sh), `^` (cmd) or a backtick (PowerShell). Each piece's alternatives start with different characters, so a word
+# is read once.
+_SEP = "(?:[ \\t]|[\\\\^`]\\r?\\n)"
+_WORD = re.compile("(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"'`])+")
+_PIECE = re.compile("\"([^\"\\n]*)\"|'([^'\\n]*)'|([^\\s\"'`]+)")
+_CONTINUED = ("\\", "^", "`")
+
+
+def _only_references(word):
+    """True when every piece of a word, split at `:`, is empty, a `$VAR` or a `<placeholder>`: names, no values."""
+    for piece in _PIECE.finditer(word):
+        text = next(g for g in piece.groups() if g is not None)
+        if any(part and not _REFERENCE.fullmatch(part) for part in text.split(":")):
+            return False
+    return True
+
+
+# A command-line flag whose name ends in a secret word (`--token`, `--api-key`, `--http-password`), then its value.
+# `--token=…` is _drop_named_values'. A value with a quote in it goes whole, unless it is only references. An
+# unquoted one goes when it is 8+ characters or _short_secret says so, unless it is another flag, a reference or a
+# placeholder.
+_FLAG = re.compile(r"(?<![\w-])--([A-Za-z0-9][A-Za-z0-9_-]*)" + _SEP + "+")
+
+
+def _drop_flag_values(text):
+    out, pos, read = [], 0, 0
+    for m in _FLAG.finditer(text):
+        if m.start() < read or not _ends_secret(m.group(1)):
+            continue  # inside a word already read: each word is read once
+        if text.startswith("-", m.end()):
+            continue  # another flag, not a value: never read, so its own match still runs (`--ask-pass --x-password …`)
+        word = _WORD.match(text, m.end())
+        if not word:
+            continue
+        read = word.end()
+        if "'" in word.group(0) or '"' in word.group(0):
+            if not _only_references(word.group(0)):
+                out.append(text[pos : m.end()] + REDACTED)
+                pos = word.end()
+            continue
+        core = _short_core(word.group(0))
+        if not core or core.startswith("-") or _REFERENCE.fullmatch(core):
+            continue
+        if len(core) >= 8 or _short_secret(core, False):
+            out.append(text[pos : m.end()] + REDACTED)
+            pos = m.end() + len(core)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# curl's login (`-u user:password`, `--user`, `--proxy-user`, `-U`, with short flags joined: `-sSu`), read only in a
+# command that runs curl: elsewhere `-u` is a docker uid, a git upstream or rsync's update. A key can sit in the user
+# slot (`-u <key>:`), so the whole word goes. A login with no `:` is a user alone (curl asks for the rest).
+_CURL = re.compile(r"\bcurl\b", re.IGNORECASE)
+_CURL_FLAG = re.compile(
+    r"(?<![\w-])(?:--(?:proxy-)?user(?:=|" + _SEP + "+)|-[A-Za-z]{0,8}[uU]" + _SEP + "*)"  # {0,8}: `-uuuu…` linear
+)
+
+
+def _drop_logins(command):
+    out, pos, read = [], 0, 0
+    for m in _CURL_FLAG.finditer(command):
+        if m.start() < read:
+            continue  # inside a word already read: each word is read once (`-u'-u'-u'…` was quadratic)
+        if command.startswith("-", m.end()):
+            continue  # another flag, not a login: never read, so its own match still runs (`-u --user a:b`)
+        word = _WORD.match(command, m.end())
+        if not word:
+            continue
+        read = word.end()
+        if ":" in word.group(0) and not _only_references(word.group(0)):
+            out.append(command[pos : m.end()] + REDACTED)
+            pos = word.end()
+    out.append(command[pos:])
+    return "".join(out)
+
+
+def _drop_curl_logins(text):
+    """Lines are read as commands: a line ending in `\\`, `^` or a backtick goes on to the next one (API docs show
+    curl that way). A command is read when it holds `curl`."""
+    if "curl" not in text.lower():
+        return text
+    out, command = [], []
+    for line in text.split("\n"):
+        command.append(line)
+        if not line.rstrip().endswith(_CONTINUED):
+            joined = "\n".join(command)
+            out.append(_drop_logins(joined) if _CURL.search(joined) else joined)
+            command = []
+    if command:
+        joined = "\n".join(command)
+        out.append(_drop_logins(joined) if _CURL.search(joined) else joined)
+    return "\n".join(out)
+
+
+# An `Authorization:` (or `Proxy-Authorization:`) header: the credential after a known scheme goes whatever its
+# length, and the scheme word stays. With no known scheme, a value goes when _short_secret says so (`abc123`, not
+# `required`); a long random one is left to the `=`/`:` pass. A reference or placeholder stays.
+_AUTH_HEADER = re.compile(r"\b(?:proxy-)?authorization[\"']?[ \t]*[:=][ \t]*[\"']?", re.IGNORECASE)
+_AUTH_SCHEME = re.compile(
+    r"(?:bearer|basic|token|api-?key|key|bot|oauth|jwt|ssws|negotiate|ntlm|dpop|splunk|sso-key)[ \t]+"
+    "(?=[^\\s\"'`,;])",
+    re.IGNORECASE,
+)
+_AUTH_VALUE = re.compile("[^\\s\"'`,;]+")
+
+
+def _drop_authorization(text):
+    out, pos = [], 0
+    for m in _AUTH_HEADER.finditer(text):
+        if m.start() < pos:
+            continue
+        scheme = _AUTH_SCHEME.match(text, m.end())
+        start = scheme.end() if scheme else m.end()
+        value = _AUTH_VALUE.match(text, start)
+        if not value or _REFERENCE.fullmatch(value.group(0)):
+            continue
+        if scheme or _short_secret(_short_core(value.group(0)), False):
+            out.append(text[pos:start] + REDACTED)
+            pos = value.end()
+    out.append(text[pos:])
+    return "".join(out)
+
+
+# Basic auth of any length when its value decodes to printable text holding `:` (`user:password`); _BASIC takes the
+# 12+ ones holding a digit or a symbol whatever they decode to. "basic configuration" isn't valid base64 at all.
+# re.ASCII: with IGNORECASE alone, `[A-Za-z]` also takes `ı`, `İ`, `ſ` and the Kelvin sign, which b64decode refuses.
+_BASIC_LOGIN = re.compile(r"\b(basic[ \t]+)([A-Za-z0-9+/]{4,}={0,2})(?![A-Za-z0-9+/=])", re.IGNORECASE | re.ASCII)
+
+
+def _basic_login(m):
+    core = m.group(2).rstrip("=")
+    if len(core) % 4 == 1:
+        return m.group(0)  # no base64 string has this length
+    raw = base64.b64decode(core + "=" * (-len(core) % 4), validate=True)
+    is_login = b":" in raw and all(32 <= b < 127 for b in raw)
+    return m.group(1) + REDACTED if is_login else m.group(0)
 
 
 def _assign(m):
@@ -314,8 +499,12 @@ def scrub(text, bare=True):
     text = _URL_CREDENTIALS.sub("//" + REDACTED + "@", text)
     text = _BEARER.sub(lambda m: m.group(1) + REDACTED, text)
     text = _BASIC.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _BASIC_LOGIN.sub(_basic_login, text)
+    text = _drop_authorization(text)
+    text = _drop_curl_logins(text)
     text = _SHAPES.sub(REDACTED, text)
     text = _gitleaks(text)
+    text = _drop_flag_values(text)
     text = _drop_named_values(text)
     text = _AFTER_ASSIGN.sub(_assign, text)
     return _bare_pass(text) if bare else text
@@ -347,7 +536,12 @@ def scrub_anchor(anchor):
         return scrub(path, bare=False)
     last_word = _LAST_WORD.search(path)
     value = _LEADING_VALUE.match(literal)
+    short = _LEADING_SHORT.match(literal)
     if last_word and _secret_name(last_word.group(0)) and value:
         literal = literal[: value.start(1)] + REDACTED + literal[value.end(1) :]
+    elif last_word and _ends_secret(last_word.group(0)) and short:
+        core = _short_core(short.group(1))
+        if core and _short_secret(core, False):
+            literal = literal[: short.start(1)] + REDACTED + literal[short.start(1) + len(core) :]
     # no pass consumes a leading `:` (each needs a word before it, or keeps the `:` it matched), so [1:] drops it
     return scrub(path, bare=False) + sep + _bare_pass(scrub(":" + literal, bare=False)[1:])
