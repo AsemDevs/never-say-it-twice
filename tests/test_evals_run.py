@@ -1202,6 +1202,48 @@ class Between(unittest.TestCase):
             with self.subTest(rel=rel), self.assertRaises(ValueError):
                 self.apply(op="restore", path=rel)
 
+    def test_replace_may_match_nothing_when_the_scenario_says_so(self):
+        """Job 2 (the person's call, 7 Dec): a session that missed leaves nothing to replace, and the run goes on."""
+        op = {"op": "replace", "dir": "shop", "old": "/nowhere/", "new": "/x/"}
+        self.assertEqual(self.apply(**op, may_match_nothing=True), {"files": []})
+        with self.assertRaisesRegex(ValueError, "no file under shop"):
+            self.apply(**op)
+        for bad in (False, "yes", 1):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "can only be true"):
+                run.check_between([dict(op, after=1, may_match_nothing=bad)], 2)
+        with self.assertRaisesRegex(ValueError, "takes after"):
+            run.check_between([{"after": 1, "op": "restore", "path": "shop", "may_match_nothing": True}], 2)
+
+    def test_ops_that_could_change_nothing_are_refused(self):
+        for bad in (
+            {"op": "replace", "dir": "shop", "old": "a", "new": "a"},
+            {"op": "move_line", "from": "shop/config.py", "to": "shop/./config.py", "line": "A = 1"},
+        ):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "the same"):
+                run.check_between([dict(bad, after=1)], 2)
+
+    def test_kept_names_are_refused_in_any_case(self):
+        """A case-insensitive disk (macOS) opens these as the kept places."""
+        for bad in (".Claude/rules/x.md", "shop/claude.md", "Claude.local.md", "shop/.ENV", ".GIT"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run.check_between([{"after": 1, "op": "restore", "path": bad}], 2)
+
+    def test_folder_ops_never_follow_a_link_inside_into_a_kept_place(self):
+        self.write(self.trial, ".claude/rules/r.md", "/legacy/orders/\n")
+        self.write(self.trial, "CLAUDE.md", "/legacy/orders/\n")
+        for name, target in (("rules", "../.claude/rules"), ("notes.md", "../CLAUDE.md")):
+            link = os.path.join(self.trial, "shop", name)
+            os.symlink(target, link)
+            for op in (
+                {"op": "replace", "dir": "shop", "old": "/legacy/orders/", "new": "/orders/"},
+                {"op": "restore", "path": "shop"},
+            ):
+                with self.subTest(link=name, op=op["op"]), self.assertRaisesRegex(ValueError, "must not touch"):
+                    self.apply(**op)
+            os.remove(link)
+        self.assertEqual(self.read(".claude/rules/r.md"), "/legacy/orders/\n")
+        self.assertEqual(self.read("CLAUDE.md"), "/legacy/orders/\n")
+
     def test_job3_scope_resets_the_code_in_a_to_c_only(self):
         """The person's call (7 Dec): a to c's controls passed by copying session 1's rework; d keeps its run."""
         path = os.path.join(REPO, "evals", "scenarios", "job3-scope.json")

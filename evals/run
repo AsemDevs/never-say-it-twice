@@ -469,16 +469,20 @@ BETWEEN_OPS = {
     "restore": ("path",),
 }
 BETWEEN_PATHS = {"file", "dir", "from", "to", "path"}
+# replace's one optional field (job 2): when no file holds `old`, record that and go on (the person's call, 7 Dec)
+BETWEEN_OPTIONAL = {"replace": {"may_match_nothing"}}
+# compared without case: a case-insensitive disk (macOS) opens .Claude/ or claude.md as the kept ones
+BETWEEN_NEVER = {n.lower() for n in (".claude", ".env", ".git", *KEPT_IN_TRIAL)}
 
 
 def between_path(rel):
     """`rel` when it names something in the trial's code, else ValueError. Never the trial itself, its .git, .env,
     or a place the plugin keeps rules (KEPT_IN_TRIAL): the step changes the code, never what is remembered."""
     parts = os.path.normpath(rel).split(os.sep)
-    if os.path.isabs(rel) or ".." in parts or parts[0] in (".", ".git") or "\\" in rel:
+    if os.path.isabs(rel) or ".." in parts or parts[0] == "." or "\\" in rel:
         raise ValueError(f"between: {rel!r} must be a path inside the trial")
-    if parts[0] in KEPT_IN_TRIAL or set(parts) & {".claude", ".env", *KEPT_IN_TRIAL}:
-        raise ValueError(f"between: {rel!r} is a place the plugin keeps rules, or the secrets file")
+    if {p.lower() for p in parts} & BETWEEN_NEVER:
+        raise ValueError(f"between: {rel!r} is a place the plugin keeps rules, .git, or the secrets file")
     return rel
 
 
@@ -492,8 +496,11 @@ def check_between(between, sessions):
         fields = BETWEEN_OPS.get(op.get("op")) if isinstance(op, dict) else None
         if fields is None:
             raise ValueError(f"between: unknown operation {op!r}; known: {sorted(BETWEEN_OPS)}")
-        if set(op) != {"after", "op", *fields}:
+        optional = BETWEEN_OPTIONAL.get(op["op"], set())
+        if not {"after", "op", *fields} <= set(op) <= {"after", "op", *fields, *optional}:
             raise ValueError(f"between: {op['op']} takes after, op and {', '.join(fields)}; got {sorted(op)}")
+        if any(op[f] is not True for f in optional & set(op)):
+            raise ValueError(f"between: {op['op']}'s {', '.join(sorted(optional))} can only be true")
         after = op["after"]
         if type(after) is not int or not 1 <= after < sessions:
             raise ValueError(f"between: after must be a session number from 1 to {sessions - 1}; got {after!r}")
@@ -502,6 +509,11 @@ def check_between(between, sessions):
                 raise ValueError(f"between: {op['op']}'s {f} must be a non-empty string")
             if f in BETWEEN_PATHS:
                 between_path(op[f])
+        # ops that could only ever leave the code as it was
+        if op["op"] == "replace" and op["old"] == op["new"]:
+            raise ValueError("between: replace's old and new are the same")
+        if op["op"] == "move_line" and os.path.normpath(op["from"]) == os.path.normpath(op["to"]):
+            raise ValueError("between: move_line's from and to are the same file")
     return between
 
 
@@ -514,11 +526,19 @@ def _inside(trial, rel):
     return real
 
 
-def _no_kept_inside(real, rel):
-    """A folder op must not reach a kept place or the secrets file inside the folder."""
+def _no_kept_inside(real, rel, trial):
+    """A folder op must not reach a kept place, .git or the secrets file inside the folder, by name or through a
+    link (the walk follows links, so a file's real path is checked too)."""
+    root = os.path.realpath(trial)
     for p in walk_files(real):
-        if set(os.path.relpath(p, real).split(os.sep)) & {".claude", ".env", *KEPT_IN_TRIAL}:
-            raise ValueError(f"between: {rel!r} holds {os.path.relpath(p, real)}, which the step must not touch")
+        inner, rp = os.path.relpath(p, real), os.path.realpath(p)
+        named = {x.lower() for x in inner.split(os.sep)} & BETWEEN_NEVER
+        if named or os.path.commonpath([rp, root]) != root:
+            raise ValueError(f"between: {rel!r} holds {inner}, which the step must not touch")
+        try:
+            between_path(os.path.relpath(rp, root))
+        except ValueError:
+            raise ValueError(f"between: {rel!r} holds {inner}, which the step must not touch") from None
 
 
 def _read_lines(path, rel):
@@ -559,7 +579,7 @@ def apply_between(op, trial, template):
         top = _inside(trial, op["dir"])
         if not os.path.isdir(top):
             raise ValueError(f"between: {op['dir']} is not a folder in the trial")
-        _no_kept_inside(top, op["dir"])
+        _no_kept_inside(top, op["dir"], trial)
         old, new, files = op["old"].encode(), op["new"].encode(), []
         for p in sorted(walk_files(top)):
             with open(p, "rb") as f:
@@ -568,15 +588,15 @@ def apply_between(op, trial, template):
                 with open(p, "wb") as f:
                     f.write(data.replace(old, new))
                 files.append(os.path.relpath(p, os.path.realpath(trial)))
-        if not files:
+        if not files and not op.get("may_match_nothing"):
             raise ValueError(f"between: no file under {op['dir']} holds {op['old']!r}")
-        return {"files": files}
+        return {"files": files}  # empty only with may_match_nothing: a session that missed left nothing to replace
     # restore: the path as the template has it; gone when the template has none
     real, src = _inside(trial, op["path"]), os.path.join(template, op["path"])
     if not os.path.lexists(real) and not os.path.lexists(src):
         raise ValueError(f"between: {op['path']} is in neither the trial nor the template")
     if os.path.isdir(real) and not os.path.islink(real):
-        _no_kept_inside(real, op["path"])
+        _no_kept_inside(real, op["path"], trial)
         shutil.rmtree(real)
     elif os.path.lexists(real):
         os.remove(real)
