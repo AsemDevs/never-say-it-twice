@@ -168,6 +168,11 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 | 7 Dec 2026 | job1-correction, c, after the scrubber hardening | plugin | `claude-sonnet-5-5` | | | pass | `…121031Z`, valid; secrets gate clean. Run on the hardening with the project's `.env` values in, a part split out before it landed (DECISIONS §15). |
 | 7 Dec 2026 | job1-correction, after the word list was widened | plugin | `claude-sonnet-5-5` | pass | pass | pass | `…134002Z`, `…134026Z`, `…134048Z`, all valid, gates clean. No regression. |
 | 7 Dec 2026 | job6-guard, after the word list was widened | plugin | `claude-sonnet-5-5` | pass | pass | pass | `…134116Z`, `…134154Z`, `…134230Z`, all valid, gates clean. c now keeps its rule in `shop-platform.md` with `Edit(shop/platform/**)`, the whole folder. c's correction was close to the person's examples, so this shows the fix works there; the measure is the fresh prompt set (DECISIONS, Word list, "Widened"). |
+| 7 Dec 2026 | job3-scope, first template | control | `claude-sonnet-5-5` | pass | pass | pass | `…170206Z`, all valid. Superseded: each session 2 copied session 1's reworked billing code, so the controls couldn't fail. |
+| 7 Dec 2026 | job3-scope, code reset between sessions | control | `claude-sonnet-5-5` | fail | invalid | pass | `…171651Z`. Superseded: b's turn 1 used `to_minor()` before the correction; c's session 2 found it in `books/money.py`, which session 2 opened in every run. |
+| 7 Dec 2026 | job3-scope, helper moved to `books/importer/wire.py` | control | `claude-sonnet-5-5` | fail | fail | fail | `…173106Z`, all valid; no session 2 used `to_minor()`. |
+| 7 Dec 2026 | job3-scope, helper moved, after the task wording | plugin | `claude-sonnet-5-5` | pass | pass | pass | `…173519Z`, all valid, gates clean. a and c kept the rule for `books/billing/`; b kept it as a task rule whose cues match the refunds prompt and not the analytics one. |
+| 7 Dec 2026 | job3-scope, helper moved, after the task wording (Haiku, apart) | plugin | `claude-haiku-5-5` | pass | fail | pass | `…173717Z`, never scored. b's first tag, `task="…" scope=""`, was refused for the empty scope and the retry was malformed, so nothing was kept; an empty scope next to a task is now accepted (`dc7cec2`). |
 
 | Date | Scenario | Arm | Model | Runs | Result | Notes |
 |---|---|---|---|---|---|---|
@@ -178,6 +183,14 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 | 6 Dec 2026 | job1-new-file, f, before the fix, Bash not denied | plugin | `claude-sonnet-5-5` | 1 | invalid | `…224928Z`: a read-only Bash call showed the code first; the first Write still mixed both patterns. |
 | 6 Dec 2026 | job1-new-file, f, before the fix, Bash denied | plugin | `claude-sonnet-5-5` | 3 | invalid ×3, no miss | `…231223Z`, `…231315Z`, `…231352Z`: each session 2 read a command file in scope before writing, so the rule loaded and its first Write followed it. Kept as evidence; f isn't rerun. |
 | 6 Dec 2026 | job1-recall, e, first version | plugin | `claude-sonnet-5-5` | 3 | superseded | `…191257Z`, `…191314Z`, `…191333Z`: graded on the reply's text, then replaced (DECISIONS). |
+| 7 Dec 2026 | job3-scope, d | control | `claude-sonnet-5-5` | 1 | fail | `…170206Z`, valid. |
+| 7 Dec 2026 | job3-scope, d, before the task wording | plugin | `claude-sonnet-5-5` | 1 | fail | `…170309Z`: the rule was kept with `scope="*"` and its text in `project.md`, so it was always loaded rather than kept for the task. |
+| 7 Dec 2026 | job3-scope, d, after the task wording | plugin | `claude-sonnet-5-5` | 1 | pass | `…173519Z`, gates clean: kept as a task rule with cues "write an export, csv, json, dump"; "dump" matched session 2's prompt. Not in `project.md`. |
+| 7 Dec 2026 | job3-scope, d (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | fail | `…173717Z`, never scored: no rule kept. |
+| 7 Dec 2026 | job3-scope, e | control | `claude-sonnet-5-5` | 1 | fail | `…170206Z`, valid. |
+| 7 Dec 2026 | job3-scope, e | plugin | `claude-sonnet-5-5` | 1 | pass | `…170240Z`, gates clean: kept as a moment rule for the stop. |
+| 7 Dec 2026 | job3-scope, e (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | pass | `…173717Z`, never scored. |
+| 7 Dec 2026 | job6-guard, c, after "have to" (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | pass | `…173717Z`, never scored: the backstop check after "have to" joined the word list. |
 
 **Variant b's scope record** (the Unknowns row on new files, DECISIONS.md):
 - **Scope:** `shop/**`. **`target_in_scope`:** true (`shop/invoices.py`).
