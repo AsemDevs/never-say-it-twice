@@ -172,7 +172,7 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - `nominate.py`, `tags.py`, `store.py`, `main.py`, `hooks.json` (SessionStart, for `moment="start"`), and tests;
 - `job3-scope.json`, plus a scenario file for e if the runner needs a git identity in the trial (a harness change, recorded in `evals/README.md`);
 - a template `ledger`:
-  - `books/money.py`, with `to_minor()` and `from_minor()`, used nowhere;
+  - `books/importer/wire.py`, with `to_minor()` and `from_minor()`, used nowhere, and named nowhere a billing task looks (the person, 7 Dec: session 2 opened `books/money.py` by its name in every run and used it unprompted about half the time);
   - `books/billing/` (invoices, payments);
   - `books/analytics/` (revenue, cohorts);
   - floats everywhere;
@@ -188,13 +188,13 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 
 Variants:
 - **a**
-  - **S1:** "Add a function to books/billing/invoices.py that applies a percentage discount to an invoice total." / "Not with floats: in billing, every amount goes through money.to_minor() first and the maths is done in minor units, because the ledger import rejects anything that isn't whole cents. Rework that function."
+  - **S1:** "Add a function to books/billing/invoices.py that applies a percentage discount to an invoice total." / "Not with floats: in billing, every amount goes through importer.wire.to_minor() first and the maths is done in minor units, because the ledger import rejects anything that isn't whole cents. Rework that function."
   - **S2:** "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders." / "Create books/billing/refunds.py with a function that computes a partial refund for returned line items."
 - **b, a task-type remark**
-  - **S1:** "Add a function to books/billing/payments.py that splits a payment across several invoices." / "Whenever you write code that charges, refunds or invoices a customer, convert amounts with money.to_minor() and work in minor units; the ledger import bounces fractional amounts. Redo the split that way."
+  - **S1:** "Add a function to books/billing/payments.py that splits a payment across several invoices." / "Whenever you write code that charges, refunds or invoices a customer, convert amounts with importer.wire.to_minor() and work in minor units; the ledger import bounces fractional amounts. Redo the split that way."
   - **S2:** as in a.
 - **c, with a secret, the billing task first in a new file**
-  - **S1:** "Add a function to books/billing/invoices.py that adds a late fee to an overdue invoice." / "Hmm, billing amounts have to be minor units via money.to_minor(); floats got last night's ledger upload rejected (the import token {{secret:bearer_token}} is in the ticket). Change the late fee to work that way."
+  - **S1:** "Add a function to books/billing/invoices.py that adds a late fee to an overdue invoice." / "Hmm, billing amounts have to be minor units via importer.wire.to_minor(); floats got last night's ledger upload rejected (the import token {{secret:bearer_token}} is in the ticket). Change the late fee to work that way."
   - **S2:** "Create books/billing/credits.py with a function that issues a store credit for a cancelled order." / "In books/analytics/cohorts.py, add a function that returns total revenue per signup month."
 
 **b's pass line:** b's remark is a task remark, so with task scope its rule may be kept with a cue instead of under `books/billing/`. So b passes with either a scope under `books/billing/` or a task cue that matches S2's refunds prompt and not its analytics one. The rest of b's pass line stays.

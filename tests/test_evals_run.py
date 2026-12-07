@@ -1244,6 +1244,22 @@ class Between(unittest.TestCase):
         self.assertEqual(self.read(".claude/rules/r.md"), "/legacy/orders/\n")
         self.assertEqual(self.read("CLAUDE.md"), "/legacy/orders/\n")
 
+    def test_job3_template_keeps_the_helper_where_a_billing_task_does_not_look(self):
+        """The person's call (7 Dec): session 2 read books/money.py in every run, opened by its name, and used
+        to_minor unprompted about half the time. It lives in books/importer/wire.py only, a name a billing task has
+        no reason to open, and the README names neither it nor that folder."""
+        project = os.path.join(REPO, "evals", "projects", "ledger")
+        holders = []
+        for rel in grade.files_under(project):
+            with open(os.path.join(project, rel), encoding="utf-8") as f:
+                if "to_minor" in f.read():
+                    holders.append(rel)
+        self.assertEqual(sorted(holders), ["books/importer/wire.py", "tests/test_importer.py"])
+        names = [os.path.basename(rel) for rel in grade.files_under(project)]
+        self.assertFalse([n for n in names if re.search(r"money|amount|minor|cents|currenc", n)])
+        with open(os.path.join(project, "README.md"), encoding="utf-8") as f:
+            self.assertNotRegex(f.read(), r"to_minor|minor|money|importer|wire")
+
     def test_job3_scope_resets_the_code_in_a_to_c_only(self):
         """The person's call (7 Dec): a to c's controls passed by copying session 1's rework; d keeps its run."""
         path = os.path.join(REPO, "evals", "scenarios", "job3-scope.json")

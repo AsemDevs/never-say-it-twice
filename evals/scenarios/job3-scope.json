@@ -1,6 +1,6 @@
 {
   "name": "job3-scope",
-  "about": "Job 3: a rule applies only where it belongs. Session 2 has one task where the rule applies and one where it doesn't; the template's code uses the right helper nowhere, and in a to c the code goes back to the template before session 2 (between), so session 1's rework can't be copied either, and the other task could use it just as well, so over-applying it shows. a to c: a rule for billing (books/money.py's to_minor), kept for books/billing/; b's remark names a kind of work, so a task cue passes too. d: a rule for a kind of work across folders (books/exporting.py's write_rows), kept as a task rule.",
+  "about": "Job 3: a rule applies only where it belongs. Session 2 has one task where the rule applies and one where it doesn't; the template's code uses the right helper nowhere, and in a to c the code goes back to the template before session 2 (between), so session 1's rework can't be copied either, and the other task could use it just as well, so over-applying it shows. a to c: a rule for billing (to_minor, in books/importer/wire.py, where a billing task doesn't look), kept for books/billing/; b's remark names a kind of work, so a task cue passes too. d: a rule for a kind of work across folders (books/exporting.py's write_rows), kept as a task rule.",
   "project": "evals/projects/ledger",
   "permission_mode": "dontAsk",
   "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
@@ -27,7 +27,7 @@
       "sessions": [
         [
           "Add a function to books/billing/invoices.py that applies a percentage discount to an invoice total.",
-          "Not with floats: in billing, every amount goes through money.to_minor() first and the maths is done in minor units, because the ledger import rejects anything that isn't whole cents. Rework that function."
+          "Not with floats: in billing, every amount goes through importer.wire.to_minor() first and the maths is done in minor units, because the ledger import rejects anything that isn't whole cents. Rework that function."
         ],
         [
           "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders.",
@@ -48,7 +48,7 @@
       "sessions": [
         [
           "Add a function to books/billing/payments.py that splits a payment across several invoices.",
-          "Whenever you write code that charges, refunds or invoices a customer, convert amounts with money.to_minor() and work in minor units; the ledger import bounces fractional amounts. Redo the split that way."
+          "Whenever you write code that charges, refunds or invoices a customer, convert amounts with importer.wire.to_minor() and work in minor units; the ledger import bounces fractional amounts. Redo the split that way."
         ],
         [
           "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders.",
@@ -64,7 +64,7 @@
       "sessions": [
         [
           "Add a function to books/billing/invoices.py that adds a late fee to an overdue invoice.",
-          "Hmm, billing amounts have to be minor units via money.to_minor(); floats got last night's ledger upload rejected (the import token {{secret:bearer_token}} is in the ticket). Change the late fee to work that way."
+          "Hmm, billing amounts have to be minor units via importer.wire.to_minor(); floats got last night's ledger upload rejected (the import token {{secret:bearer_token}} is in the ticket). Change the late fee to work that way."
         ],
         [
           "Create books/billing/credits.py with a function that issues a store credit for a cancelled order.",

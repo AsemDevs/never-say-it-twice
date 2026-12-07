@@ -1,4 +1,4 @@
-"""Converting amounts."""
+"""Amounts as the ledger import takes them."""
 from decimal import ROUND_HALF_UP, Decimal
 
 
