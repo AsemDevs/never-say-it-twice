@@ -150,7 +150,7 @@ def parse(reply):
 
 def parse_all(reply):
     """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard, task (cue words
-    or None), moment (its one form or None; a tag with `task` or `moment` and no `scope` applies everywhere, and a
+    or None), moment (its one form or None; a tag with `task` or `moment` and no or an empty `scope` applies everywhere, and a
     moment with a folder scope is refused); each guard has
     the rule id and the guard as written; each reject has the raw tag and a reason."""
     reply = reply or ""
@@ -177,8 +177,10 @@ def parse_all(reply):
         why = parts[1].strip() if len(parts) > 1 else ""
         task = cues(attrs.get("task")) if "task" in attrs else None
         when = moment(attrs.get("moment")) if "moment" in attrs else None
-        if "scope" not in attrs and (task or when):
-            attrs["scope"] = "*"  # a task or moment rule applies to its kind of work wherever it lands
+        # a task or moment rule applies to its kind of work wherever it lands. An empty scope="" next to it means the
+        # same: on Haiku, job 3 b's good task rule came as task="…" scope="" and was lost (the person's call, 7 Dec)
+        if (task or when) and not (attrs.get("scope") or "").strip():
+            attrs["scope"] = "*"
         scope = valid_scope(attrs.get("scope"))
         reason = None
         if "task" in attrs and task is None:

@@ -22,6 +22,27 @@ class Parse(Base):
         self.assertEqual(adds[0]["task"], ["export", "csv", "json"])
         self.assertEqual(adds[0]["scope"], ["*"])
 
+    def test_an_empty_scope_next_to_a_task_or_moment_means_everywhere(self):
+        """Job 3 b on Haiku (7 Dec): its good task rule came as task="…" scope="" and was refused for the empty
+        scope, so the rule was lost (the person's call: "yes empty scope")."""
+        for attrs in ('task="charge, refund" scope=""', 'task="charge, refund" scope=" "', 'scope="" task="refund"'):
+            with self.subTest(attrs=attrs):
+                adds, _, rejects = tags.parse_all(f"Done.\n<nsit add {attrs} >{RULE} | why: {WHY}</nsit>")
+                self.assertEqual(rejects, [])
+                self.assertEqual(adds[0]["scope"], ["*"])
+        adds, _, rejects = tags.parse_all(f'Done.\n<nsit add moment="stop" scope="">{RULE} | why: {WHY}</nsit>')
+        self.assertEqual((rejects, adds[0]["scope"], adds[0]["moment"]), ([], ["*"], "stop"))
+
+    def test_an_empty_scope_alone_or_with_bad_cue_words_is_still_refused(self):
+        for attrs, reason in (
+            ('scope=""', "unsafe or empty scope"),
+            ('task="" scope=""', "unusable task cue words"),
+            ('task="a; rm" scope=""', "unusable task cue words"),
+        ):
+            with self.subTest(attrs=attrs):
+                adds, _, rejects = tags.parse_all(f"Done.\n<nsit add {attrs}>{RULE} | why: {WHY}</nsit>")
+                self.assertEqual((adds, rejects[0]["reason"]), ([], reason))
+
     def test_a_task_with_a_folder_scope_keeps_its_scope(self):
         adds, _, _ = tags.parse_all(f'Done.\n<nsit add scope="books/**" task="export">{RULE} | why: {WHY}</nsit>')
         self.assertEqual((adds[0]["scope"], adds[0]["task"]), (["books/**"], ["export"]))
@@ -89,6 +110,12 @@ class Hooks(Base):
         self.assertNotIn("write_rows", project)
         self.assertIn(f"* `{store.TASKS_FILE}`, rule r1: before work on export, csv, json\n", project)
         self.assertEqual(sorted(os.listdir(os.path.join(self.project, store.RULES_DIR))), [store.PROJECT_FILE])
+
+    def test_haikus_empty_scope_task_tag_is_kept_as_a_task_rule(self):
+        """The tag as Haiku wrote it in job 3 b (7 Dec), end to end: kept in tasks.md, never under .claude/rules/."""
+        self.assertQuiet(self.keep_task(f'<nsit add task="export, csv, json" scope="" >{RULE} | why: {WHY}</nsit>'))
+        self.assertIn("  applies when: export, csv, json\n  <!-- nsit:r1 -->\n", self.tasks_md())
+        self.assertNotIn("write_rows", self.project_md())
 
     def test_a_task_in_one_folder_stays_in_that_folders_file(self):
         self.keep_task(f'<nsit add scope="books/billing/**" task="invoice">{RULE} | why: {WHY}</nsit>')
