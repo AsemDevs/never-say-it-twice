@@ -1,15 +1,18 @@
 """The hooks' entry point: `python3 -I -B nsit/main.py <Event>`, with the hook's JSON on stdin (DECISIONS §17).
 
+- SessionStart: the `moment="start"` rules as context (job 3).
 - UserPromptSubmit: saves the prompt's excerpt (§6), the date and the prompt_id as this session's note in the
   plugin data folder, and prints the reminder as plain-text context when the prompt may hold a correction (§5).
   A line `nsit allow rN` records a one-use grant for that guarded rule (§13). A task rule whose cue words the
   prompt holds comes in as context (job 3).
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
-  own files (§13), with JSON on stdout.
+  own files (§13), with JSON on stdout. The first call in a session matching a command moment is denied once with
+  its rule; a file tool call marks the turn as one that changed files (job 3).
 - Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
   excerpt as their source, in one store call, so each rule file is written once per turn (§8). A guard, in an add
   tag or a `guard` tag (which fills a missing one), is kept only when this turn's prompt forbids changing files or
-  running a command; then a rule kept without one that names a command or a path blocks the stop once.
+  running a command; then a rule kept without one that names a command or a path blocks the stop once. A turn that
+  changed files blocks once with the `moment="stop"` rules (job 3); every reason goes into one block.
 
 It never blocks by accident: everything is caught, logged as one scrubbed line to stderr and
 `$CLAUDE_PLUGIN_DATA/nsit.log`, and it exits 0. stdout carries only what Claude should see: the context lines, a
@@ -79,14 +82,21 @@ def log(event, message):
         _err(f"never-say-it-twice: could not write {LOG_FILE}: {scrub.scrub(str(e))}")
 
 
-def _note_path(session_id):
-    """The session's note file. The session id becomes a file name, so it's checked here, where it's used."""
+def _note_path(session_id, suffix=".json"):
+    """The session's note file, or another of its files by `suffix`. The session id becomes a file name, so it's
+    checked here, where it's used."""
     data = _data_dir()
     if not data:
         raise Skip("CLAUDE_PLUGIN_DATA is not set to an absolute path, so no note can be kept")
     if not isinstance(session_id, str) or not _SESSION_ID.fullmatch(session_id):
         raise Skip("unusable session_id")
-    return os.path.join(data, SESSIONS_DIR, session_id + ".json")
+    return os.path.join(data, SESSIONS_DIR, session_id + suffix)
+
+
+# Moment rules (job 3): this turn changed files (a stop rule's moment), and the command moments already shown
+# this session (each denies once per session).
+CHANGED = ".changed"
+SHOWN = ".moments.json"
 
 
 def _prompt_id(payload):
@@ -164,13 +174,84 @@ def on_task(payload):
     if not isinstance(prompt, str) or not prompt:
         return []
     lines = []
-    for r in store.task_rules(_project_root(payload)):
+    for r in (r for r in store.task_rules(_project_root(payload)) if r["cues"]):  # a moment rule may have none
         # at the start of a word, so a cue's other forms count too ("export" in "exports", "exporting")
         hit = next((c for c in r["cues"] if re.search(r"(?<!\w)" + re.escape(c), prompt, re.IGNORECASE)), None)
         if hit:
             why = f" (why: {r['why']})" if r["why"] else ""
             lines.append(f"never-say-it-twice: rule {r['id']} applies to this work ({hit}): {r['text']}{why}")
     return lines
+
+
+def on_new_turn(payload):
+    """A new prompt starts a new turn: no files changed in it yet (the stop moment's mark is cleared)."""
+    path = _note_path(payload.get("session_id"), CHANGED)
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+    return []
+
+
+def on_start(payload):
+    """SessionStart: the `moment="start"` rules (job 3), as context lines, read from tasks.md."""
+    lines = []
+    for r in store.task_rules(_project_root(payload)):
+        if r["moment"] == "start":
+            why = f" (why: {r['why']})" if r["why"] else ""
+            lines.append(f"never-say-it-twice: rule {r['id']} applies to every session: {r['text']}{why}")
+    return lines
+
+
+def _read_shown(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            shown = json.load(f)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError) as e:
+        raise Skip(f"the shown moments can't be read ({type(e).__name__}); no moment checked")
+    return shown if isinstance(shown, list) else []
+
+
+def _said(rules):
+    """Moment rules as one line each: `Rule rN: the rule (why: the reason).`"""
+    return " ".join(f"Rule {r['id']}: {r['text']}" + (f" (why: {r['why']})." if r["why"] else ".") for r in rules)
+
+
+def _moment_command(payload, tool, tool_input, root):
+    """The deny reason for the first call in this session that matches a command moment (job 3), else None. The
+    deny is the moment: a PreToolUse context would come too late (§2). It denies once per rule per session, and
+    only once it has recorded that: a mark that can't be written would deny every call."""
+    rules = [r for r in store.task_rules(root) if r["moment"] not in (None, "start", "stop")]
+    hits = [r for r in rules if guards.matches(guards.parse(r["moment"]), tool, tool_input, root)]
+    if not hits:
+        return None
+    path = _note_path(payload.get("session_id"), SHOWN)
+    shown = _read_shown(path)
+    new = [r for r in hits if r["id"] not in shown]
+    if not new:
+        return None
+    try:
+        store.write_file(path, json.dumps(shown + [r["id"] for r in new]) + "\n")
+    except OSError as e:
+        raise Skip(f"could not record the shown moment ({e}); not denied")
+    log("PreToolUse", "moment " + ", ".join(r["id"] for r in new) + " shown")
+    said = _said(new)
+    return (
+        f"never-say-it-twice: a rule applies before this command. {said} Do that first if it isn't done, then run "
+        "the command again; it won't be stopped a second time this session."
+    )
+
+
+def _mark_changed(payload, tool, root):
+    """A file tool call that goes ahead marks this turn as one that changed files, when a stop rule exists. A Bash
+    call that changes files doesn't count (a known limit: a command can't be read for that)."""
+    if tool not in guards.FILE_TOOLS or not any(r["moment"] == "stop" for r in store.task_rules(root)):
+        return
+    path = _note_path(payload.get("session_id"), CHANGED)
+    if not os.path.isfile(path):
+        store.write_file(path, "")
 
 
 def _what(tool, tool_input, root):
@@ -234,6 +315,13 @@ def on_pretool(payload):
             f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}. "
             f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
         )
+    reason = _moment_command(payload, tool, tool_input, root)
+    if reason:
+        return reason
+    try:
+        _mark_changed(payload, tool, root)
+    except (Skip, OSError) as e:
+        log("PreToolUse", f"could not mark the turn as changing files ({e})")
     return None
 
 
@@ -253,9 +341,28 @@ def _no_tag(payload, event, rejects):
     return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
 
 
-def on_stop(payload, event):
-    """Keeps the closing tags' rules and guards. Returns the reason to block the stop once (§5, §12) when a rule
-    kept this turn names a command or a path and has no guard, else None."""
+def on_stop_moment(payload, kept):
+    """The reason to block the stop once with the `moment="stop"` rules (job 3), when this turn changed files, else
+    None. Never after a block (`stop_hook_active`), and never with a rule kept in this same stop (`kept`)."""
+    if payload.get("stop_hook_active") is True:
+        return None
+    if not os.path.isfile(_note_path(payload.get("session_id"), CHANGED)):
+        return None
+    rules = [r for r in store.task_rules(_project_root(payload)) if r["moment"] == "stop" and r["id"] not in kept]
+    if not rules:
+        return None
+    log("Stop", "moment " + ", ".join(r["id"] for r in rules) + " shown before the stop")
+    said = _said(rules)
+    return (
+        f"never-say-it-twice: this turn changed files, and a rule applies before you finish. {said} Do it now if it "
+        "isn't done yet, then finish; you won't be stopped for it again this turn."
+    )
+
+
+def on_stop(payload, event, kept=None):
+    """Keeps the closing tags' rules and guards, adding the ids kept to `kept`. Returns the reason to block the stop
+    once (§5, §12) when a rule kept this turn names a command or a path and has no guard, else None."""
+    kept = [] if kept is None else kept
     reply = payload.get("last_assistant_message")
     if not isinstance(reply, str):
         raise Skip("the input has no last_assistant_message; nothing kept")
@@ -284,6 +391,7 @@ def on_stop(payload, event):
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
     unguarded = []
+    kept.extend(r["id"] for r in results if r["ok"])
     for a, r in zip(adds, results):
         if r["note"]:
             log(event, r["note"])
@@ -326,7 +434,7 @@ def _write(text):
 def main(argv):
     event = argv[1] if len(argv) > 1 else "(none)"
     try:
-        if event not in ("UserPromptSubmit", "PreToolUse", "Stop"):
+        if event not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"):
             raise Skip("unknown event")
         try:
             payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -337,9 +445,14 @@ def main(argv):
     except Skip as e:
         log(event, e)
         return 0
-    if event == "UserPromptSubmit":
+    if event == "SessionStart":
+        context = "\n".join(_safely(event, on_start, payload) or [])
+        if context:
+            _write(context)
+    elif event == "UserPromptSubmit":
         lines = (
-            (_safely(event, on_allow, payload) or [])
+            (_safely(event, on_new_turn, payload) or [])
+            + (_safely(event, on_allow, payload) or [])
             + (_safely(event, on_task, payload) or [])
             + [_safely(event, on_prompt, payload)]
         )
@@ -352,7 +465,13 @@ def main(argv):
             decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
             _write(json.dumps({"hookSpecificOutput": decision}))
     else:
-        reason = _safely(event, lambda p: on_stop(p, event), payload)
+        kept = []
+        # one block at most per turn: every reason goes into it, or a moment would be lost to the other block
+        reasons = [
+            _safely(event, lambda p: on_stop(p, event, kept), payload),
+            _safely(event, lambda p: on_stop_moment(p, kept), payload),
+        ]
+        reason = "\n\n".join(r for r in reasons if r)
         if reason:
             _write(json.dumps({"decision": "block", "reason": reason}))
     return 0

@@ -154,6 +154,7 @@ class State(Base):
                 "anchor": "src/api/client.ts::retryFetch",
                 "guard": "Bash(npm test*)",
                 "task": None,
+                "moment": None,
             },
         )
 

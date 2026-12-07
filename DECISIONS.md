@@ -57,10 +57,23 @@ Doc pages used:
   - **Built** (task rules, 7 Dec; details *mine*):
     - the file is `.claude/never-say-it-twice/tasks.md`, so the own-files guard (§13) already covers it, and a Read of it is allowed;
     - the tag is `task="cue, words"` with no `scope`, or `scope="*"`. A task with a folder scope stays in that folder's file, which already applies only there;
-    - cue words are lower case, at most 8, each at most 40 characters of letters, digits, spaces, `_` and `-`; anything else refuses the tag. So does a cue the scrubber would change, as written or in upper case, checked before it is lowered (§15; review, 7 Dec: cues were kept and printed unscrubbed);
+    - cue words are lower case, at most 8, each at most 40 characters of letters, digits, spaces, `_` and `-`, and no word in a cue longer than 20; anything else refuses the tag. So does a cue the scrubber would change as written, in upper case or in the lower case form that is stored (§15; review, 7 Dec: cues were kept and printed unscrubbed, then an upper-case `DAPI…` key slipped through as `dapi…`; the person: "yes cue fix, scrub the form you store");
     - a cue matches at the start of a word in the prompt, so its other forms count ("export" in "exporting");
     - the pointer line names the file, the rule's id and its cue words, never the rule;
     - duplicate checks and `rule_for` (and so guards) read `tasks.md` too. The reminder's example is "whenever you add a migration", not any eval's wording.
+  - **Built** (moment rules, 7 Dec; details *mine*):
+    - the tag is `moment="start"`, `moment="stop"` or `moment="Bash(the command*)"`, with no `scope` or `scope="*"`; a folder scope, any other value (an `Edit(…)` pattern, `Bash(*)`), or one the scrubber would change in any case refuses the tag. It may carry cue words too (`task="commit"`);
+    - the rule goes to `tasks.md` with an `applies at:` line, read back and checked again from the file on every use, so a rule deleted by hand does nothing. A moment rule with no cue words gets no pointer line: its moment brings it in;
+    - `start`: a new SessionStart hook (every source) prints it as context;
+    - `stop`: when a file tool call went ahead this turn (a mark in the plugin's data folder, cleared by the next prompt), the Stop hook blocks once with the rule, never after a block and never with a rule kept in that same stop. Known limits: a Bash call that changes files doesn't count, and the mark is set before the call runs, so a file tool call that then changes nothing (refused at the prompt, an Edit whose text isn't found) still counts, which costs one extra round;
+    - a command: the first matching call of a session is denied once with the rule, and the next one passes. It denies only after it has recorded the deny, so a data folder it can't write denies nothing. Unit-tested, not scored (spec, job 3, variant e);
+    - one block per stop: the backstop's, the guard ask's and the moment's reasons go into one block, so none is lost to another;
+    - the reminder's example is "always do X before you push", not any eval's wording.
+  - *Agreed* (the person, 7 Dec, from the spec):
+    - variant e scores the stop moment, and the commit deny stays a unit test ("if it still never commits, score the stop moment instead and keep the commit deny as a unit test"), because no probe reached a commit (`evals/README.md`, one refused Bash call);
+    - for d and e, the control arm runs alone first, and the plugin arm only once that control is valid and fails;
+    - a rule corrected a second time earns a guard, even a how-to or a swap (job 5, `notes/spec.md`);
+    - the person's name goes in the source line (Finishing, `notes/spec.md`).
 - **Why:**
   - Claude Code loads these files itself, so scoping costs nothing.
   - They live in the project, and people and the scorer can read them.

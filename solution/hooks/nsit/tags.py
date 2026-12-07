@@ -49,6 +49,24 @@ def cues(task):
     return words
 
 
+def moment(value):
+    """A `moment` attribute (job 3) in its one form: "start", "stop", or a command pattern `Bash(git commit*)`; None
+    when it's none of those, or when the scrubber would change it as written, in upper or in lower case (§15)."""
+    from . import guards  # guards imports this module
+
+    if not isinstance(value, str) or len(value) > 200:
+        return None
+    value = value.strip()
+    if value.lower() in ("start", "stop"):
+        return value.lower()
+    if any(scrub.scrub(f) != f for f in (value, value.upper(), value.lower())):
+        return None
+    parsed = guards.parse(value)
+    if parsed is None or parsed[0] != "bash" or guards.clean(value) != guards.text(parsed):
+        return None
+    return guards.text(parsed)
+
+
 def _split_globs(scope):
     """Comma-separated globs, keeping commas inside braces (`*.{ts,tsx}`). None when braces don't balance."""
     globs, depth, current = [], 0, ""
@@ -132,7 +150,8 @@ def parse(reply):
 
 def parse_all(reply):
     """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard, task (cue words
-    or None; a tag with `task` and no `scope` applies everywhere); each guard has
+    or None), moment (its one form or None; a tag with `task` or `moment` and no `scope` applies everywhere, and a
+    moment with a folder scope is refused); each guard has
     the rule id and the guard as written; each reject has the raw tag and a reason."""
     reply = reply or ""
     found, closing = _closing_tags(reply)
@@ -157,12 +176,17 @@ def parse_all(reply):
         text = parts[0].strip()
         why = parts[1].strip() if len(parts) > 1 else ""
         task = cues(attrs.get("task")) if "task" in attrs else None
-        if "scope" not in attrs and task:
-            attrs["scope"] = "*"  # a task rule applies to its kind of work wherever it lands
+        when = moment(attrs.get("moment")) if "moment" in attrs else None
+        if "scope" not in attrs and (task or when):
+            attrs["scope"] = "*"  # a task or moment rule applies to its kind of work wherever it lands
         scope = valid_scope(attrs.get("scope"))
         reason = None
         if "task" in attrs and task is None:
             reason = "unusable task cue words"
+        elif "moment" in attrs and when is None:
+            reason = 'unusable moment: use "start", "stop" or a command like Bash(git commit*)'
+        elif when and scope != ["*"]:
+            reason = "a moment rule applies everywhere: leave scope out"
         elif "scope" not in attrs:
             reason = "no scope"
         elif scope is None:
@@ -183,6 +207,7 @@ def parse_all(reply):
                 "anchor": attrs.get("anchor"),
                 "guard": attrs.get("guard"),
                 "task": task,
+                "moment": when,
             }
         )
     return adds, guards, rejects

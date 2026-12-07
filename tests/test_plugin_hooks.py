@@ -577,7 +577,8 @@ class HooksJson(unittest.TestCase):
     def test_prompt_pretooluse_and_stop_through_the_launcher_with_a_short_timeout(self):
         with open(os.path.join(ps.HOOKS, "hooks.json"), encoding="utf-8") as f:
             hooks = json.load(f)["hooks"]
-        self.assertEqual(sorted(hooks), ["PreToolUse", "Stop", "UserPromptSubmit"])
+        self.assertEqual(sorted(hooks), ["PreToolUse", "SessionStart", "Stop", "UserPromptSubmit"])
+        self.assertNotIn("matcher", hooks["SessionStart"][0])  # every source: startup, resume, clear, compact
         self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
         for event, groups in hooks.items():
             with self.subTest(event=event):

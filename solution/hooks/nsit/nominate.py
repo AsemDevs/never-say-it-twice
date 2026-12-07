@@ -51,7 +51,9 @@ _TAG_FORM = (
     "the project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
     'everywhere. If the rule is for a kind of work wherever it happens ("whenever you add a migration") rather '
     'than for certain files, write task="a few cue words for that work, with commas between them" in place of '
-    "scope. The tag only records the rule; it doesn't change the task."
+    'scope. If it is for a point in the work instead ("always do X before you push"), write moment="start" (every '
+    'session start), moment="stop" (before you finish a turn that changed files) or moment="Bash(the command*)" '
+    "(before that command) in place of scope. The tag only records the rule; it doesn't change the task."
 )
 # "When unsure, keep it" (the person's call, 7 Dec): on Haiku, "…use gateway.dispatch for that one instead" got no
 # tag in 2 of 5 runs, read as a one-off. A plain request with nothing to correct still gets none.

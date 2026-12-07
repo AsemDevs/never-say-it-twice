@@ -30,8 +30,15 @@ PROJECT_FILE = "project.md"
 TASKS_FILE = STATE_DIR + "/tasks.md"
 KEPT_BY = "Kept by never-say-it-twice."
 PROJECT_HEADER = "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
-TASKS_HEADER = "# Task rules\nEach applies to the kind of work its cue words name, in any folder. " + KEPT_BY + "\n\n"
+TASKS_HEADER = (
+    "# Task rules\nEach applies to the kind of work its cue words name, or at the moment it names, in any folder. "
+    + KEPT_BY
+    + "\n\n"
+)
 _APPLIES = "  applies when: "
+# Moment rules (job 3) share tasks.md: `start` (session start), `stop` (before a turn that changed files ends) or a
+# command pattern (before the first matching call of a session).
+_AT = "  applies at: "
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
@@ -168,21 +175,25 @@ def rule_files(root):
 
 
 def task_rules(root):
-    """[{"id", "text", "why", "cues"}] for every rule in tasks.md, read from the file (the `.md` wins, §7). A rule
-    without an `applies when:` line, or whose cue words are unusable, is skipped."""
+    """[{"id", "text", "why", "cues", "moment"}] for every rule in tasks.md, read from the file (the `.md` wins, §7),
+    so a rule deleted by hand brings nothing in and blocks nothing. Cue words and the moment are checked again as
+    they are read: the file can be edited by hand. A rule with neither usable cue words nor a usable moment is
+    skipped."""
     out, rule = [], None
     for line in (_read(os.path.join(root, TASKS_FILE)) or "").splitlines():
         if line.startswith("- "):
-            rule = {"text": line[2:].strip(), "why": "", "cues": None}
+            rule = {"text": line[2:].strip(), "why": "", "cues": None, "moment": None}
         elif rule is None:
             continue
         elif line.strip().startswith("why:"):
             rule["why"] = line.strip()[4:].split(" · said:")[0].strip()
         elif line.startswith(_APPLIES):
             rule["cues"] = tags.cues(line[len(_APPLIES) :])
+        elif line.startswith(_AT):
+            rule["moment"] = tags.moment(line[len(_AT) :])
         else:
             m = _ID.search(line)
-            if m and rule["cues"]:
+            if m and (rule["cues"] or rule["moment"]):
                 out.append(dict(rule, id=m.group(1)))
             if m:
                 rule = None
@@ -190,9 +201,10 @@ def task_rules(root):
 
 
 def _task_pointer(root):
-    """project.md's lines for task rules: the kind of work in the rule's own cue words, and the file, never the rule."""
+    """project.md's lines for task rules: the kind of work in the rule's own cue words, and the file, never the rule.
+    A moment rule without cue words gets none: its moment brings it in."""
     lines = []
-    for r in task_rules(root):
+    for r in (r for r in task_rules(root) if r["cues"]):
         work = ", ".join(_flat(scrub.scrub(c)) for c in r["cues"])
         lines.append(f"* `{TASKS_FILE}`, rule {r['id']}: before work on {work}\n")
     if not lines:
@@ -316,9 +328,12 @@ def add(root, items, today):
     for it in items:
         text, why, said = _claude_text(it.get("text")), _claude_text(it.get("why")), _one_line(it.get("said"))
         globs = tags.valid_globs(it.get("scope"))  # checked here too: the store never trusts its caller
+        when = tags.moment(it.get("moment")) if it.get("moment") is not None else None
         reason = None
         if globs is None:
             reason = "unsafe or empty scope"
+        elif it.get("moment") is not None and (when is None or globs != ["*"]):
+            reason = "unusable moment"
         elif _empty(said):
             reason = "no source: the excerpt of what was said is missing"
         elif _empty(text) or _empty(why):
@@ -335,13 +350,14 @@ def add(root, items, today):
         seen[normalise(text)] = rid
         # checked here too; a task in one folder stays in that folder's file (it already applies only there)
         cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
-        task_rule = bool(cues) and globs == ["*"]
+        task_rule = bool(cues or when) and globs == ["*"]
         name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, globs_by_file)
         quoted = said.replace('"', "'")
         line = f'  why: {why} · said: "{quoted}" (you, {today})'
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
         applies = f"{_APPLIES}{', '.join(cues)}\n" if task_rule and cues else ""
+        applies += f"{_AT}{when}\n" if when else ""
         appended.setdefault(name, []).append(f"- {text}\n{line}\n{applies}  <!-- nsit:{rid} -->\n")
         rel = TASKS_FILE if task_rule else RULES_DIR + "/" + name
         guard = guards.clean(it.get("guard"))  # an unusable guard is dropped; the rule is still kept
@@ -353,6 +369,7 @@ def add(root, items, today):
             "anchor": scrub.scrub_anchor(it.get("anchor")),
             "guard": guard,
             "task": cues,
+            "moment": when,
         }
         results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard})
     if note and results:
