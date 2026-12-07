@@ -1,7 +1,8 @@
 """PreToolUse guard on Bash: file work goes through the file tools (CLAUDE.md, "Files go through the file tools").
 
 Denies sed and awk, inline python (`-c`, or a program fed on stdin), `perl -e`/`-p`/`-i`, and shell variables, with
-a pointer to Read, Grep, Edit and Write. Commands are matched at command position only (the first word of each
+a pointer to Read, Grep, Edit and Write. Also denies `cd` and a command that starts with NAME=value ("Never `cd`"),
+which the allow rules can't match, so they stop on a permission prompt; the reason says how to rewrite the command. Commands are matched at command position only (the first word of each
 simple command, also after a pipe, `$(`, a backtick, xargs/env-style wrappers, `find -exec` and `sh -c`), never as
 a substring, so a commit message or `grep -n sed file` passes.
 
@@ -39,6 +40,16 @@ POINTER = (
     "one. A check that needs python goes in a script in the repo, run as a file. Write values out in full instead of "
     "shell variables."
 )
+# The allow rules match a command by its first words, so these stop on a permission prompt the person has to click
+# (the person's call, 7 Dec): each reason says how to rewrite the command, so the session fixes it itself.
+CD = "cd"
+ENV = "a variable set before the command (NAME=value)"
+FIXES = {
+    CD: "Never cd: run commands from the repo root as plain `./test`, `git status` and so on, and use `git -C` and "
+    "absolute paths for another folder.",
+    ENV: "Don't start a command with NAME=value: run it plainly. If it truly needs the variable, put that in a "
+    "script in the repo and run the script.",
+}
 
 
 class Command:
@@ -315,6 +326,17 @@ def shell_reason(args, heredocs):
     return "; ".join(r for body in heredocs for r in reasons(body)) or None
 
 
+def position_reason(words):
+    """CD or ENV when this simple command starts with `cd`/`pushd` or a NAME=value word (after shell keywords)."""
+    while words and words[0] in KEYWORDS:
+        words = words[1:]
+    if words and ASSIGNMENT.match(words[0]):
+        return ENV
+    if words and os.path.basename(words[0]) in ("cd", "pushd"):
+        return CD
+    return None
+
+
 def command_reason(words, stdin, heredocs=()):
     while words and (ASSIGNMENT.match(words[0]) or words[0] in KEYWORDS):
         words = words[1:]
@@ -353,9 +375,9 @@ def reasons(command):
     scanner.run()
     found = []
     for cmd in scanner.commands:
-        reason = command_reason(cmd.words, cmd.stdin, cmd.heredocs)
-        if reason and reason not in found:
-            found.append(reason)
+        for reason in (position_reason(cmd.words), command_reason(cmd.words, cmd.stdin, cmd.heredocs)):
+            if reason and reason not in found:
+                found.append(reason)
     if scanner.variables:
         names = ", ".join(sorted(set(scanner.variables)))
         found.append(f"shell variables ({names})")
@@ -366,7 +388,10 @@ def decide(command):
     found = reasons(command)
     if not found:
         return None
-    return f"File-tools rule (CLAUDE.md): this command uses {'; '.join(found)}. {POINTER}"
+    fixes = [FIXES[r] for r in (CD, ENV) if r in found]
+    if any(r not in FIXES for r in found):
+        fixes.append(POINTER)
+    return f"File-tools rule (CLAUDE.md): this command uses {'; '.join(found)}. {' '.join(fixes)}"
 
 
 def main():

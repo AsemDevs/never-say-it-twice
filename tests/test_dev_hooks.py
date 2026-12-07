@@ -659,7 +659,12 @@ class FileToolsGuard(unittest.TestCase):
             "echo $(date)",
             "echo $((1 + 2))",
             "echo a$",
-            "CLAUDE_CONFIG_DIR=/abs evals/run --scenario s.json --variant a",
+            "git -C /Users/Shared/nsit-trials/x status",
+            "ls /Users/Shared/nsit-trials",
+            "echo cd",
+            "git commit -m 'never cd; no FOO=1 prefix'",
+            "grep -rn 'cd ' .",
+            "./test --cd=x",
             self.QUOTED_HEREDOC_COMMIT,
             "git commit -m \"$(cat <<'EOF'\nfeat: x\n\ncosts $5, use sed (not awk)\nEOF\n)\"",
             "evals/run --scenario evals/scenarios/job1-correction.json --variant a",
@@ -675,6 +680,31 @@ class FileToolsGuard(unittest.TestCase):
             "echo done > /dev/null 2>&1",
         ]:
             self.assertIsNone(file_tools_guard.decide(c), c)
+
+    def test_cd_and_a_leading_variable_are_denied_with_the_fix(self):
+        """The allow rules can't match these, so they stop on a prompt the person has to click (the person's call,
+        7 Dec): denied instead, with how to rewrite the command, so the session fixes it itself."""
+        for c, kind in [
+            ("cd evals && ./run", file_tools_guard.CD),
+            ("cd /Users/Shared/nsit-trials/x", file_tools_guard.CD),
+            ("git status && cd x", file_tools_guard.CD),
+            ("(cd x; ls)", file_tools_guard.CD),
+            ("pushd x", file_tools_guard.CD),
+            ("bash -c 'cd x && make'", file_tools_guard.CD),
+            ("if true; then cd x; fi", file_tools_guard.CD),
+            ("CLAUDE_CONFIG_DIR=/abs evals/run --scenario s.json --variant a", file_tools_guard.ENV),
+            ("PYTHONPATH=. python3 -m unittest", file_tools_guard.ENV),
+            ("ls && FOO=1 ./test", file_tools_guard.ENV),
+            ("FOO=1", file_tools_guard.ENV),
+        ]:
+            with self.subTest(c=c):
+                reason = file_tools_guard.decide(c) or ""
+                self.assertIn(f"uses {kind}", reason)
+                self.assertIn(file_tools_guard.FIXES[kind], reason)
+                self.assertNotIn("Use Read to look at a file", reason, "no file-tools pointer when none is broken")
+        both = file_tools_guard.decide("cd x && sed 1q f") or ""
+        self.assertIn(file_tools_guard.FIXES[file_tools_guard.CD], both)
+        self.assertIn("Use Read to look at a file", both)
 
     def test_reason_points_to_the_file_tools(self):
         reason = file_tools_guard.decide("sed -n 1p f")
