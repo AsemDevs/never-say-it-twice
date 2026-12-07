@@ -916,6 +916,9 @@ class KnownOverRedaction(unittest.TestCase):
 
 
 class Speed(unittest.TestCase):
+    """Wall-clock bounds: each is about five times this machine's time or more, so a runner five times slower
+    passes, and stays under the time its slow shape took, so that shape still fails (the person's call, 7 Dec)."""
+
     def test_a_long_word_full_of_keywords_is_linear(self):
         start = ps.time.monotonic()
         scrub.scrub("token" * 20000)
@@ -929,7 +932,7 @@ class Speed(unittest.TestCase):
         scrub.scrub("aB3/" * 25000)
         scrub.scrub("0a" * 50000 + "/")
         scrub.scrub(("ab12" * 8 + " ") * 3000)
-        self.assertLess(ps.time.monotonic() - start, 1.0)
+        self.assertLess(ps.time.monotonic() - start, 2.0)  # 0.28 s here
 
     def test_the_flag_curl_header_and_basic_passes_are_linear(self):
         start = ps.time.monotonic()
@@ -951,7 +954,7 @@ class Speed(unittest.TestCase):
         scrub.scrub("curl -u" + "-a'b'-u" * 15000)  # words starting with `-`, each holding the next `-u`
         scrub.scrub("--token " + "--token " * 20000 + "x")
         scrub.scrub("curl " * 20000 + "\n" + "-u a:b " * 20000)
-        self.assertLess(ps.time.monotonic() - start, 1.0)  # 0.3 s here; an unclosed quote after `-u` took 15 s
+        self.assertLess(ps.time.monotonic() - start, 4.0)  # 0.6 s here; an unclosed quote after `-u` took 15 s
 
     def test_the_header_basic_and_short_value_passes_are_linear(self):
         start = ps.time.monotonic()
@@ -961,7 +964,7 @@ class Speed(unittest.TestCase):
         scrub.scrub("basic YTpi " * 20000)
         scrub.scrub("basic " + "YTpi" * 25000)
         scrub.scrub("password: a1 " * 20000)
-        self.assertLess(ps.time.monotonic() - start, 1.0)
+        self.assertLess(ps.time.monotonic() - start, 2.5)  # 0.35 s here
 
     def test_a_long_run_of_words_joined_by_dots_or_dashes_is_linear(self):
         # the credentials-in-a-URL pass scanned from every word start to the end of the run (CI: 2.9 s, 7 Dec)
@@ -988,7 +991,7 @@ class Speed(unittest.TestCase):
         scrub.scrub("//a:b" * 25000)
         scrub.scrub("//" + "a:" * 50000)
         scrub.scrub("//a" * 33000 + ":b")
-        self.assertLess(ps.time.monotonic() - start, 1.0)  # 0.3 s here; the JWT pass alone took 3.6 s before
+        self.assertLess(ps.time.monotonic() - start, 2.5)  # 0.2 s here; the JWT pass alone took 3.6 s before
 
     def test_the_gitleaks_shapes_are_linear(self):
         # each prefix repeated, and each value repeated without its last character: the inputs that make a pattern
@@ -999,7 +1002,7 @@ class Speed(unittest.TestCase):
                 with self.subTest(rule=rule, text=text[:40]):
                     start = ps.time.monotonic()
                     scrub._gitleaks(text)
-                    self.assertLess(ps.time.monotonic() - start, 0.15)
+                    self.assertLess(ps.time.monotonic() - start, 0.3)  # under the old JWT pattern's 0.43 s
 
     def test_every_gitleaks_literal_is_in_its_pattern(self):
         # a shape runs only when its literal is in the text, so a literal that its own match can't hold would turn
@@ -1352,7 +1355,7 @@ class ProjectEnv(unittest.TestCase):
         self.write(".env", "A_TOKEN=a" + " " * 500000 + "b\n")
         start = ps.time.monotonic()
         self.assertEqual(scrub.use_project(self.tmp), [])
-        self.assertLess(ps.time.monotonic() - start, 1.0)
+        self.assertLess(ps.time.monotonic() - start, 1.5)  # 0.2 s here
 
 
 if __name__ == "__main__":
