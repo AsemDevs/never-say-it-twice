@@ -1,5 +1,6 @@
 """The scrubber (DECISIONS §15). Fake secrets are built at runtime in plugin_support."""
 
+import re
 import unittest
 
 import plugin_support as ps
@@ -35,6 +36,111 @@ def seeded(seed):
     return token, uuid
 
 
+UPPER_ALNUM = ps.string.ascii_uppercase + ps.string.digits
+LOWER_ALNUM = ps.string.ascii_lowercase + ps.string.digits
+WORD = ALNUM + "_-"
+B64 = ALNUM + "+/"
+
+
+def gitleaks_samples():
+    """[(gitleaks rule id, prefix, a value of that shape)] for the shapes taken from gitleaks, built at runtime from
+    their own seed. Each prefix is written in pieces, so no file in the repo holds a key-shaped literal."""
+    t, uuid = seeded(23)
+    teams = uuid() + "@" + uuid() + "/IncomingWebhook/" + t(32, LOWER_ALNUM) + "/" + uuid()
+    rows = [
+        ("1password-secret-key", "A3" + "-", "-".join(t(n, UPPER_ALNUM) for n in (6, 11, 5, 5, 5))),
+        ("1password-service-account-token", "ops" + "_eyJ", t(260, B64)),
+        ("age-secret-key", "AGE-SECRET" + "-KEY-1", t(58, "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L")),
+        ("alibaba-access-key-id", "LT" + "AI", t(20)),
+        ("artifactory-api-key", "AK" + "Cp", t(69)),
+        ("artifactory-reference-token", "cmV" + "md", t(59)),
+        ("atlassian-api-token", "ATA" + "TT3", t(186, WORD)),
+        (
+            "authress-service-client-access-key",
+            "auth" + "ress_",
+            t(10, LOWER_ALNUM) + "." + t(5) + ".acc_" + t(20) + "." + t(40, B64),
+        ),
+        ("aws-access-token", "AS" + "IA", t(16, "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")),
+        ("aws-amazon-bedrock-api-key-long-lived", "AB" + "SK", t(120, B64)),
+        ("aws-amazon-bedrock-api-key-short-lived", "bedrock-api-key-" + "YmVkcm9jay5hbWF6b25hd3MuY29t", t(80, B64)),
+        ("azure-ad-client-secret", t(3) + "8Q" + "~", t(32)),
+        ("clickhouse-cloud-api-secret-key", "4b" + "1d", t(38)),
+        ("clojars-api-token", "CLO" + "JARS_", t(60, LOWER_ALNUM)),
+        ("cloudflare-origin-ca-key", "v1" + ".0-", t(24, HEX) + "-" + t(146, HEX)),
+        ("databricks-api-token", "da" + "pi", t(32, HEX)),
+        ("digitalocean-pat", "dop" + "_v1_", t(64, HEX)),
+        ("doppler-api-token", "dp" + ".pt.", t(43)),
+        ("duffel-api-token", "duf" + "fel_live_", t(43, WORD)),
+        ("dynatrace-api-token", "dt0" + "c01.", t(24, UPPER_ALNUM) + "." + t(64)),
+        ("easypost-api-token", "EZ" + "AK", t(54)),
+        ("facebook-page-access-token", "EA" + "AM", t(120)),
+        ("flutterwave-secret-key", "FLWSECK" + "_TEST-", t(32, "abcdefgh0123456789") + "-X"),
+        ("flyio-access-token", "fo" + "1_", t(43, WORD)),
+        ("frameio-api-token", "fio" + "-u-", t(64, WORD)),
+        ("gitlab-pat", "gl" + "pat-", t(20, WORD)),
+        ("gitlab-pat-routable", "gl" + "pat-", t(27, WORD) + "." + t(9, LOWER_ALNUM)),
+        ("gitlab-runner-authentication-token", "gl" + "rt-", t(20, WORD)),
+        ("gitlab-rrt", "GR13" + "48941", t(20, WORD)),
+        ("grafana-api-key", "eyJr" + "Ijoi", t(80)),
+        ("grafana-cloud-api-token", "gl" + "c_", t(40, B64)),
+        ("grafana-service-account-token", "gl" + "sa_", t(32) + "_" + t(8, HEX)),
+        ("hashicorp-tf-api-token", t(14, LOWER_ALNUM) + ".atlas" + "v1.", t(64, WORD)),
+        ("heroku-api-key-v2", "HRKU" + "-AA", t(58, WORD)),
+        ("huggingface-access-token", "h" + "f_", t(34, ps.string.ascii_letters)),
+        ("infracost-api-token", "ic" + "o-", t(32)),
+        ("intra42-client-secret", "s-s4" + "t2ud-", t(64, HEX)),
+        ("jwt-base64", "ZXl" + "K", t(60, B64)),
+        ("linear-api-key", "lin" + "_api_", t(40)),
+        ("maxmind-license-key", t(6) + "_", t(29) + "_m" + "mk"),
+        ("microsoft-teams-webhook", "https://acme.web" + "hook.office.com/webhookb2/", teams),
+        ("notion-api-token", "nt" + "n_", t(11, "0123456789") + t(35)),
+        ("openshift-user-token", "sha256" + "~", t(43, WORD)),
+        ("perplexity-api-key", "pp" + "lx-", t(48)),
+        ("planetscale-api-token", "pscale" + "_tkn_", t(40, WORD)),
+        ("postman-api-token", "PM" + "AK-", t(24, HEX) + "-" + t(34, HEX)),
+        ("prefect-api-token", "pn" + "u_", t(36)),
+        ("pulumi-api-token", "pu" + "l-", t(40, HEX)),
+        ("pypi-upload-token", "pypi-" + "AgEIcHlwaS5vcmc", t(60, WORD)),
+        ("readme-api-token", "rd" + "me_", t(70, LOWER_ALNUM)),
+        ("rubygems-api-token", "ruby" + "gems_", t(48, HEX)),
+        ("scalingo-api-token", "tk" + "-us-", t(48, WORD)),
+        ("sendgrid-api-token", "S" + "G.", t(22, WORD) + "." + t(43, WORD)),
+        ("sendinblue-api-token", "xkey" + "sib-", t(64, HEX) + "-" + t(16)),
+        ("sentry-org-token", "sntrys" + "_eyJpYXQiO", t(60, B64) + "_" + t(43, B64)),
+        ("sentry-user-token", "sntr" + "yu_", t(64, HEX)),
+        ("settlemint-personal-access-token", "sm" + "_pat_", t(16)),
+        ("shippo-api-token", "shippo" + "_live_", t(40, HEX)),
+        ("shopify-access-token", "shp" + "at_", t(32, HEX)),
+        (
+            "slack-app-token",
+            "xa" + "pp-",
+            "1-" + t(11, UPPER_ALNUM) + "-" + t(13, "0123456789") + "-" + t(64, LOWER_ALNUM),
+        ),
+        ("slack-config-refresh-token", "xo" + "xe-", "1-" + t(146, UPPER_ALNUM)),
+        (
+            "slack-webhook-url",
+            "hooks.slack.com/" + "services/",
+            t(9, UPPER_ALNUM) + "/" + t(11, UPPER_ALNUM) + "/" + t(24),
+        ),
+        ("sourcegraph-access-token", "sg" + "p_", t(16, HEX) + "_" + t(40, HEX)),
+        ("square-access-token", "sq0" + "atp-", t(22, WORD)),
+        ("stripe-access-token", "sk" + "_prod_", t(24)),
+        ("twilio-api-key", "S" + "K", t(32, HEX)),
+        ("vault-batch-token", "hv" + "b.", t(140, WORD)),
+        ("vault-service-token", "hv" + "s.", t(95, WORD)),
+        ("easypost-test-api-token", "EZ" + "TK", t(54)),
+        ("flyio-access-token", "fm" + "2_", t(120, B64)),
+        ("square-access-token", "EA" + "AA", t(30, WORD)),
+        ("digitalocean-refresh-token", "dor" + "_v1_", t(64, HEX)),
+        ("flyio-access-token", "fm" + "1a_", t(120, B64)),
+        ("huggingface-organization-api-token", "api" + "_org_", t(34, ps.string.ascii_letters)),
+        ("adobe-client-secret", "p8" + "e-", t(32)),
+        ("airtable-personnal-access-token", "pa" + "t", t(14) + "." + t(64, HEX)),
+        ("gitlab-session-cookie", "_gitlab_" + "session=", t(32, LOWER_ALNUM)),
+    ]
+    return [(rule, prefix, prefix + body) for rule, prefix, body in rows]
+
+
 class Shapes(unittest.TestCase):
     def test_fake_secrets_are_stable_and_every_value_belongs_to_one(self):
         self.assertEqual(ps.fake_secrets(), ps.fake_secrets())
@@ -60,6 +166,77 @@ class Shapes(unittest.TestCase):
         self.assertTrue(out.startswith("https://"), out)
         self.assertIn("example.com/repo.git", out)
         self.assertNotIn(secret.split(":")[2].split("@")[0], out)
+
+    def test_url_credentials_without_a_scheme_or_after_any_scheme(self):
+        # matched on `//user:pass@` alone, so the scheme's length or characters no longer matter
+        token, _ = seeded(19)
+        secret = token(16)
+        for before in ["", "git+ssh:", "a" * 40 + ":", "Clone from "]:
+            text = before + "//deploy:" + secret + "@example.com/x"
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), before + "//" + scrub.REDACTED + "@example.com/x")
+
+    def test_url_credentials_with_an_empty_user(self):
+        # Redis's usual form: no user, only a password
+        text = "REDIS_URL=redis://:" + "hunter2pass@localhost:6379/0"
+        self.assertEqual(scrub.scrub(text), "REDIS_URL=redis://" + scrub.REDACTED + "@localhost:6379/0")
+
+    def test_a_long_jwt_is_dropped_whole(self):
+        token, _ = seeded(21)
+        jwt = "ey" + "J" + token(36, ALNUM + "_-") + "." + "ey" + "J" + token(6000, WORD) + "." + token(342, WORD)
+        for before in ["", "Use ", "auth=", "Use /"]:
+            with self.subTest(before=before):
+                self.assertEqual(scrub.scrub(before + jwt + " now"), before + scrub.REDACTED + " now")
+
+    def test_a_jwt_glued_to_a_word_is_dropped_with_the_word(self):
+        # the match starts where the run of JWT characters starts, so a word joined by `-` or `_` goes too (the
+        # person's call, 7 Dec: a token dropped before must still be dropped; a few extra characters are fine)
+        token, _ = seeded(27)
+        jwt = "ey" + "J" + token(20) + "." + "ey" + "J" + token(30) + "." + token(30)
+        for before, out in [
+            ("x-", "Send " + scrub.REDACTED + " now."),
+            ("x_", "Send " + scrub.REDACTED + " now."),
+            ("auth-token_", "Send " + scrub.REDACTED + " now."),
+            ("api.example.com/", "Send api.example.com/" + scrub.REDACTED + " now."),
+            ("abcdefghijklmnop.", "Send abcdefghijklmnop." + scrub.REDACTED + " now."),  # a dotted word stays
+        ]:
+            with self.subTest(before=before):
+                self.assertEqual(scrub.scrub("Send " + before + jwt + " now."), out)
+
+    def test_every_gitleaks_shape_is_dropped_whole(self):
+        for rule, prefix, value in gitleaks_samples():
+            kept = prefix if rule == "gitlab-session-cookie" else ""  # a cookie keeps its name, as after `token=`
+            with self.subTest(rule=rule):
+                out = scrub.scrub("before " + value + " after")
+                self.assertEqual(out, "before " + kept + scrub.REDACTED + " after")
+
+    def test_every_gitleaks_pattern_matches_a_sample(self):
+        # so a typo in a pattern without a sample of its own can't turn that shape off unseen
+        values = [value for _, _, value in gitleaks_samples()]
+        for rule, _, pattern in scrub._GITLEAKS_SHAPES:
+            with self.subTest(rule=rule, pattern=pattern):
+                self.assertTrue(any(re.search(pattern, value) for value in values))
+
+    def test_a_gitleaks_value_longer_than_its_rule_is_dropped_whole(self):
+        # gitleaks only needs a hit; a scrubber must take the whole value, so the counts are open-ended
+        more = {"gitlab-pat": "x9-Q", "huggingface-access-token": "abcd", "shopify-access-token": "0f0f"}
+        samples = {rule: value for rule, _, value in gitleaks_samples()}
+        for rule, extra in more.items():
+            with self.subTest(rule=rule):
+                out = scrub.scrub("before " + samples[rule] + extra + " after")
+                self.assertEqual(out, "before " + scrub.REDACTED + " after")
+
+    def test_the_widened_built_in_shapes(self):
+        token, _ = seeded(25)
+        for value in [
+            "AB" + "IA" + token(16, UPPER_ALNUM),  # AWS: ASIA, ABIA, ACCA and A3T join AKIA
+            "AC" + "CA" + token(16, UPPER_ALNUM),
+            "A3" + "TX" + token(16, UPPER_ALNUM),
+            "rk" + "_prod_" + token(12),  # Stripe: `prod`, and 10+ characters
+            "xo" + "xo-" + token(20, ALNUM + "-"),  # Slack: `xoxo-` and `xoxe-`
+        ]:
+            with self.subTest(value=value):
+                self.assertEqual(scrub.scrub("x " + value + " y"), "x " + scrub.REDACTED + " y")
 
     def test_high_entropy_keeps_the_key_name(self):
         out = scrub.scrub(ps.fake_secrets()["high_entropy"])
@@ -110,6 +287,35 @@ class Shapes(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(scrub.scrub(key + "=" + value), key + "=" + scrub.REDACTED)
                 self.assertEqual(scrub.scrub(key + ": " + value), key + ": " + scrub.REDACTED)
+
+    def test_a_quoted_secret_key_drops_its_value(self):
+        # JSON and YAML quote the key, so its closing quote sits between the name and the `:` (a leak the Basics
+        # review found). A quoted value goes whole, whatever its length or spaces, up to its closing quote.
+        value = "Xk9QmLp" + "WzRtBnC"
+        r = scrub.REDACTED
+        for text, out in [
+            ('{"password": "' + value + '"}', '{"password": "' + r + '"}'),
+            ('{"api_key":"' + value + '"}', '{"api_key":"' + r + '"}'),
+            ("'secret' : 'hunter2'", "'secret' : '" + r + "'"),
+            ('"password": "correct horse battery staple",', '"password": "' + r + '",'),
+            ('{"token": "' + value + '", "user": "ada"}', '{"token": "' + r + '", "user": "ada"}'),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_names_outside_the_known_list_drop_their_value(self):
+        # a key's name is split on `_`, `-` and case changes, and a part that says secret on its own counts (a leak
+        # the Basics review found: the names were a closed list)
+        value = "Xk9QmLp" + "WzRtBnC"
+        for key in ["DB_PASS", "SMTP_PASS", "MYSQL_PWD", "dbPass", "REDIS_AUTH", "X-Api-Key", "session_cookie", "JWT"]:
+            with self.subTest(key=key):
+                self.assertEqual(scrub.scrub(key + "=" + value), key + "=" + scrub.REDACTED)
+                self.assertEqual(
+                    scrub.scrub('"' + key + '": "' + value + '"'), '"' + key + '": "' + scrub.REDACTED + '"'
+                )
+        self.assertEqual(
+            scrub.scrub_anchor("config/db_pass::" + value + " x"), "config/db_pass::" + scrub.REDACTED + " x"
+        )
 
     def test_named_secret_keys_after_another_key_or_in_a_url(self):
         value = "Xk9QmLp" + "WzRtBnC"
@@ -277,6 +483,18 @@ class FalsePositives(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), text)
 
+    def test_a_name_that_only_holds_a_secret_word_inside_a_part_keeps_its_value(self):
+        # name parts count whole: `author` isn't `auth`, `bypass` isn't `pass`
+        for text in [
+            "author: JaneSmithson",
+            "bypass_cache=disabledNow",
+            "compass=northwest",
+            '"passenger": "Ada Love"',
+            "sort_key: created_at",  # a bare `key` isn't a secret name; `api_key` and `X-Api-Key` are
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
     def test_hex_and_uuids_inside_paths_and_urls_survive(self):
         token, uuid = seeded(9)
         for text in [
@@ -303,12 +521,18 @@ class KnownGaps(unittest.TestCase):
     """Values the bare pass never judges, because `/`, `.`, `-` or `_` sit inside them as in a path or a name
     (the person's call, 7 Dec: the scrubber rebuilt narrow). Their measured miss rates are BARE_MISSED_OF_500."""
 
+    def test_an_unquoted_value_under_8_characters_after_a_secret_name_is_kept(self):
+        # the 8-character floor (DECISIONS, the build section) keeps prose like `token: none` readable
+        for text in ["DB_PASS=hunter2", "password: abc123"]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
     def test_base64_dotted_and_base64url_keys_alone_in_prose_are_kept(self):
         token, _ = seeded(11)
         for value in [
             token(20) + "/" + token(19),  # base64 with `/`, an AWS secret key's shape
             token(20) + "_" + token(22),  # base64url
-            "SG." + token(22) + "." + token(43),  # a dotted key, SendGrid's shape
+            "AB." + token(22) + "." + token(43),  # a dotted key with no known prefix (SendGrid's `SG.` is a shape)
         ]:
             text = "The backend blocked our token " + value + " over it last week."
             with self.subTest(value=value):
@@ -353,6 +577,25 @@ class KnownOverRedaction(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), out)
 
+    def test_code_after_an_auth_or_session_named_key_is_redacted(self):
+        # `auth` and `session` are secret name parts, so ordinary code after them goes
+        for text, kept in [
+            ("auth: middleware.require_login", "auth: "),
+            ("session_store=RedisStore()", "session_store="),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), kept + scrub.REDACTED)
+
+    def test_words_after_a_widened_slack_or_stripe_prefix_are_redacted(self):
+        # gitleaks' `xoxo-` and `sk_test_` with 10+ characters (16+ before) make these read as keys
+        for text in ["Sign off with xoxo-see-you-soon please.", "Rename sk_test_connection first."]:
+            with self.subTest(text=text):
+                self.assertIn(scrub.REDACTED, scrub.scrub(text))
+
+    def test_two_slashes_then_a_colon_and_an_at_sign_read_as_url_credentials(self):
+        # matched on `//user:pass@` with no scheme, so a comment shaped like it loses that part
+        self.assertEqual(scrub.scrub("see //foo::bar@baz"), "see //" + scrub.REDACTED + "@baz")
+
     def test_code_after_a_secret_named_key_is_redacted(self):
         for text in ["token: process.env.GITHUB_TOKEN", "password=getpass.getpass()", "tokenizer=bert-base-uncased"]:
             with self.subTest(text=text):
@@ -385,9 +628,45 @@ class Speed(unittest.TestCase):
     def test_url_credentials_with_a_long_scheme(self):
         token, _ = seeded(15)  # its own seed: the shared one feeds the fake secrets
         secret = token(16)
-        for scheme in ["postgresql+psycopg2", "oracle+cx_oracle", "redshift+redshift_connector", "a" * 32]:
+        for scheme in ["postgresql+psycopg2", "oracle+cx_oracle", "redshift+redshift_connector", "a" * 32, "a" * 40]:
             with self.subTest(scheme=scheme):
                 self.assertNotIn(secret, scrub.scrub(scheme + "://deploy:" + secret + "@example.com/x"))
+
+    def test_url_credentials_and_jwt_passes_are_linear(self):
+        start = ps.time.monotonic()
+        scrub.scrub("eyJ-" * 25000)
+        scrub.scrub("eyJ_" * 25000)
+        scrub.scrub("eyJ" + "a" * 20 + ".eyJ" + "-eyJ" * 25000)
+        scrub.scrub("a-" * 50000 + "eyJ")
+        scrub.scrub(("x" * 30 + ".eyJ" + "y" * 30 + ".") * 1500)
+        scrub.scrub(("eyJ" + "a" * 12 + ".") * 6000)
+        scrub.scrub("//a:b" * 25000)
+        scrub.scrub("//" + "a:" * 50000)
+        scrub.scrub("//a" * 33000 + ":b")
+        self.assertLess(ps.time.monotonic() - start, 1.0)  # 0.3 s here; the JWT pass alone took 3.6 s before
+
+    def test_the_gitleaks_shapes_are_linear(self):
+        # each prefix repeated, and each value repeated without its last character: the inputs that make a pattern
+        # with a fixed prefix rescan from every start. Timed one by one on the gitleaks pass alone, so one slow shape
+        # can't hide in a total: the old JWT pattern took 0.43 s at this size.
+        for rule, prefix, value in gitleaks_samples():
+            for text in [prefix * (50000 // len(prefix)), value[:-1] * (50000 // len(value))]:
+                with self.subTest(rule=rule, text=text[:40]):
+                    start = ps.time.monotonic()
+                    scrub._gitleaks(text)
+                    self.assertLess(ps.time.monotonic() - start, 0.15)
+
+    def test_every_gitleaks_literal_is_in_its_pattern(self):
+        # a shape runs only when its literal is in the text, so a literal that its own match can't hold would turn
+        # that shape off. The pattern is read as plain text: `[Xx]` becomes `x`, and escapes lose their backslash.
+        either_case = re.compile(r"\[([A-Za-z])([A-Za-z])\]")
+        for rule, literal, pattern in scrub._GITLEAKS_SHAPES:
+            with self.subTest(rule=rule, literal=literal):
+                plain = either_case.sub(
+                    lambda m: m.group(1) if m.group(1).lower() == m.group(2).lower() else m.group(0), pattern
+                )
+                self.assertEqual(literal, literal.lower())
+                self.assertIn(literal, plain.lower().replace("\\", ""))
 
 
 class SecretFiles(unittest.TestCase):
