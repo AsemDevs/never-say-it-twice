@@ -12,11 +12,11 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 
 **Eval runs:**
 - scored runs use `claude-sonnet-5-5`, in `/Users/Shared/nsit-trials`;
-- a job's approved scenario (below) covers its probe run and its 3 control and 3 plugin runs (DECISIONS, "The plan after job 6"). Any other run is asked for first;
+- a job's approved scenario (below) covers its probe run and its building runs: one control run, then one plugin run, per variant (DECISIONS, "Runs while building"). Any other run is asked for first, the final set in Finishing included;
 - one **probe run before any grader**, to see what the real `turnN.jsonl` shows;
 - then the **simplest grader that decides on that data**: only a plain case decides, and anything unclear makes the run invalid.
 
-**Pass bar** (standing): 2 of 3 variants with the plugin, and every control variant fails.
+**Pass bar** (standing): 2 of 3 variants with the plugin, and every control variant fails. In the final set, with 3 runs per variant per arm, a variant passes when 2 of its 3 plugin runs pass, and every control run fails.
 
 **Staged outside the repo** (this session's scratch folder, laid out as `evals/`): the templates and scenario files for jobs 2 to 5. Each moves in with its job's unit. Details settled while building them:
 - `orders-cutover` drops `add_note` from `shop/orders.py`, because job 2 c's session 2 asks for that same function;
@@ -143,7 +143,7 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - [x] the `between` step, built with job 3's reset in the unit after `bc3cef8876bc7e0ff3ccf1bc4c3c7c201751a850` (`evals/README.md`, `between`);
 - [ ] probe;
 - [ ] grader;
-- [ ] 3 + 3 runs;
+- [ ] one control run, then one plugin run, per variant (the full 3 + 3 runs in Finishing);
 - [ ] reviewer, commit, push;
 - [ ] DECISIONS;
 - [ ] job 2's part of the README updated (the stale-line check, expiry and anchors; Known limits' "Rules don't expire yet").
@@ -353,7 +353,7 @@ Variants:
 - [ ] stale `CLAUDE.md` lines as proposals, and the retire rows for job 5, with tests;
 - [ ] probe;
 - [ ] grader;
-- [ ] 3 + 3 runs;
+- [ ] one control run, then one plugin run, per variant (the full 3 + 3 runs in Finishing);
 - [ ] reviewer, commit, push;
 - [ ] job 5's part of the README updated (caps, dedupe, proposals; Known limits' duplicates line).
 
@@ -416,6 +416,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The person's name in the source line** (added 7 Dec): a rule's source reads `(you, 2026-12-07)`; it names the person instead.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
+- [ ] **The full eval set, once, on the final code**: 3 control and 3 plugin Sonnet runs per variant, for all six jobs, plus the Haiku plugin runs reported apart; asked first. A variant passes when 2 of its 3 plugin runs pass; every control run fails (DECISIONS, "Runs while building").
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
 - [ ] **The `plugin-validator` agent**, then a `/security-review`.
