@@ -6,9 +6,10 @@ A wrong retire is worse than a late one, so every check has a third answer, "can
 git missing or slow, not a repository, a path outside the project, a redacted value, a walk cut short.
 
 `until` conditions come from a fixed list: `date:YYYY-MM-DD`, `branch-merged:<name>`, `branch-gone:<name>`,
-`path-exists:<p>`, `path-gone:<p>`. Anything else is asked about, and so is a branch that looks merged: a
-`branch-merged:` rule never ends on its own. Git runs locally and read-only, never fetching (§18), so a merge that
-exists only on the remote goes unnoticed until it's pulled.
+`path-exists:<p>`, `path-gone:<p>`. Anything else is asked about. A `branch-merged:` rule ends when main holds a
+commit only the branch reached (observe_branch records it), and is asked about when that can't be told. Git runs
+locally and read-only, never fetching (§18), so a merge that exists only on the remote goes unnoticed until it's
+pulled.
 
 An anchor is `path::literal` or a bare path (§10), stored scrubbed (scrub.scrub_anchor). The literal is searched by
 exact string in the project's code: never in `.claude/` (the kept rule and state.json name the literal), docs,
@@ -33,6 +34,7 @@ _UNTIL = re.compile(r"(?i)^\s*(date|branch-merged|branch-gone|path-exists|path-g
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # A local branch name git would accept, kept narrow: never an option, never a range or a reflog form.
 _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
+_SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # a SHA-1 or SHA-256 commit id
 _SKIP_DIRS = {".git", ".hg", ".svn", ".claude", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache"}
 _SKIP_DIRS |= {".pytest_cache", ".ruff_cache"}
 _DOCS = (".md", ".mdx", ".markdown", ".rst", ".adoc")
@@ -87,17 +89,18 @@ def _git_env():
     return env
 
 
-def _git(root, *args, deadline=None):
+def _git(root, *args, deadline=None, given=None):
     """(exit code, stdout) of a local, read-only git command, or None when git can't run (not installed, slower than
     GIT_TIMEOUT, or past `deadline`, a time.monotonic() value shared by one review): the caller answers "can't
-    tell"."""
+    tell". `given` is text for its stdin (`rev-list --stdin`), else it reads nothing."""
     timeout = GIT_TIMEOUT if deadline is None else min(GIT_TIMEOUT, deadline - time.monotonic())
     if timeout <= 0:
         return None
+    feed = {"stdin": subprocess.DEVNULL} if given is None else {"input": given}
     try:
         p = subprocess.run(
             ["git", "-C", root, "-c", "core.fsmonitor=false", *args],
-            stdin=subprocess.DEVNULL,
+            **feed,
             capture_output=True,
             text=True,
             errors="replace",  # a Latin-1 config or ref name raised in the decode, and the hook kept nothing
@@ -145,21 +148,34 @@ def _is_repo(root, deadline):
     return out == (0, "true"), "not a git repository"
 
 
-def _merged(root, tip, targets, deadline):
-    """True when `tip` came into one of `targets` through a merge commit: an ancestor of it, and on no target's
-    first-parent line. A branch with no commits of its own (its tip is a commit of main's own line, even when
-    another branch merged main in), a branch stacked under HEAD, and a fast-forward or rebase merge all sit on such
-    a line, and read as not merged (a late retire beats a wrong one). None when git can't tell."""
-    line = set()
+def _main_targets(root, name, deadline):
+    """The commits of main: local and remote-tracking `main` and `master`, and each remote's default branch (its
+    `HEAD`), never the branch `name` itself and never what's checked out (a branch stacked on another isn't in main).
+    [] when there is none; None when git can't tell."""
+    out = _git(root, "for-each-ref", "--format=%(refname)%00%(symref)%00%(objectname)", "refs/heads/",
+               "refs/remotes/", deadline=deadline)  # fmt: skip
+    if out is None or out[0] != 0:
+        return None
+    rows = [line.split("\0") for line in out[1].splitlines()]
+    names = {"main", "master"}
+    for ref, sym, _ in (r for r in rows if len(r) == 3):
+        remote = ref[len("refs/remotes/") : -len("/HEAD")] if ref.startswith("refs/remotes/") else ""
+        if remote and ref.endswith("/HEAD") and sym.startswith(f"refs/remotes/{remote}/"):
+            names.add(sym[len(f"refs/remotes/{remote}/") :])
+    names.discard(name)
+    targets = []
+    for ref, _, sha in (r for r in rows if len(r) == 3):
+        local = ref.startswith("refs/heads/") and ref[len("refs/heads/") :] in names
+        remote = ref.startswith("refs/remotes/") and ref.count("/") >= 3 and ref.split("/", 3)[3] in names
+        if (local or remote) and not ref.endswith("/HEAD") and _SHA.fullmatch(sha) and sha not in targets:
+            targets.append(sha)
+    return targets
+
+
+def _in_any(root, commit, targets, deadline):
+    """True when `commit` is in one of `targets`' history; None when git can't tell."""
     for target in targets:
-        out = _git(root, "rev-list", "--first-parent", target, deadline=deadline)
-        if out is None or out[0] != 0:
-            return None
-        line.update(out[1].splitlines())
-    if tip in line:
-        return False
-    for target in targets:
-        out = _git(root, "merge-base", "--is-ancestor", tip, target, deadline=deadline)
+        out = _git(root, "merge-base", "--is-ancestor", commit, target, deadline=deadline)
         if out is None or out[0] not in (0, 1):
             return None
         if out[0] == 0:
@@ -167,7 +183,71 @@ def _merged(root, tip, targets, deadline):
     return False
 
 
-def _branch(root, kind, name, until, deadline):
+def _own_commit(root, name, tip, deadline):
+    """A commit, not a merge, that only branch `name` reaches from `tip`: proof it has work of its own. Its own refs
+    are exactly `_branch_refs`' (a glob such as `*/name` would also take a teammate's `origin/alice/name`, review);
+    every other branch and remote-tracking ref is left out by name. A catch-up merge of main isn't work of its own
+    (review). None when there is none, or git can't tell. The lower branch of a stack has none (the branch above
+    reaches its commits too), nor has one cut from another branch with no commits."""
+    own = _branch_refs(root, name, deadline)
+    out = _git(root, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/", deadline=deadline)
+    if own is None or out is None or out[0] != 0:
+        return None
+    others = [r for r in out[1].splitlines() if r not in own and not r.endswith("/HEAD")]
+    given = tip + "\n" + "".join(f"^{r}\n" for r in others)
+    out = _git(root, "rev-list", "-n", "1", "--no-merges", "--stdin", deadline=deadline, given=given)
+    return out[1] if out and out[0] == 0 and _SHA.fullmatch(out[1]) else None
+
+
+def branch_record(record):
+    """A rule's branch record as kept in state.json, or None when it isn't one: {"seen": the tip first seen,
+    "proof": a commit only the branch reached (_own_commit) or None, "outside": whether its tip was ever seen
+    outside main}."""
+    if not isinstance(record, dict) or set(record) != {"seen", "proof", "outside"}:
+        return None
+    seen, proof, outside = record["seen"], record["proof"], record["outside"]
+    if not (isinstance(seen, str) and _SHA.fullmatch(seen)) or not isinstance(outside, bool):
+        return None
+    if proof is not None and not (isinstance(proof, str) and _SHA.fullmatch(proof)):
+        return None
+    return dict(record)
+
+
+def merged_branch(until):
+    """The branch name of a usable `branch-merged:` condition, else None."""
+    parsed = parse_until(until)
+    if parsed is None or parsed[0] != "branch-merged" or scrub.REDACTED in until:
+        return None
+    value = parsed[1]
+    if not _BRANCH.fullmatch(value) or value.startswith(("-", "/")) or ".." in value or "//" in value:
+        return None
+    return value.rstrip("/")
+
+
+def observe_branch(root, name, record, deadline=None, new=False):
+    """Branch `name`'s record (branch_record) brought up to date: while its tip is outside main, marked so, with its
+    latest own commit as proof (the person's call, 7 Dec: a branch with no commits of its own never counts). A
+    record is started when there is none: always while the tip is outside main, and with the tip already in main
+    only when `new` (the rule was kept this turn, so a branch already in main has no work of its own yet). Started
+    later, such a tip could be a fresh branch or one merged unseen, and no record keeps that an ask. The record as
+    it was when there is no main, the branch isn't here, or git can't tell."""
+    record = branch_record(record)
+    if not _is_repo(root, deadline)[0]:
+        return record
+    refs = _branch_refs(root, name, deadline)
+    tip = _commit(root, refs[0], deadline) if refs else None
+    targets = _main_targets(root, name, deadline) if tip else None
+    inside = _in_any(root, tip, targets, deadline) if targets else None
+    if inside is None:
+        return record
+    if inside:
+        return record or ({"seen": tip, "proof": None, "outside": False} if new else None)
+    own = _own_commit(root, name, tip, deadline)
+    start = record or {"seen": tip, "proof": None, "outside": False}
+    return dict(start, outside=True, proof=own or start["proof"])
+
+
+def _branch(root, kind, name, until, deadline, record=None):
     usable, why = _is_repo(root, deadline)
     if not usable:
         return "unknown", f"{why}, so {until} can't be checked"
@@ -176,23 +256,42 @@ def _branch(root, kind, name, until, deadline):
         return "unknown", f"git can't list branches in time, so {until} can't be checked"
     if kind == "branch-gone":
         return ("not met", None) if refs else ("met", f"branch `{name}` is gone")
+    # Ends by itself when main holds the branch's own work, by a fast-forward or a merge commit; asked about only
+    # when the plugin can't tell (the person's call, 7 Dec, replacing "yes A").
+    late = f"git can't compare commits in time, so {until} can't be checked"
+    targets = _main_targets(root, name, deadline)
+    if targets is None:
+        return "unknown", late
+    if not targets:
+        return "ask", f"branch `{name}` is merged (there is no main or master here to check)"
     tip = _commit(root, refs[0], deadline) if refs else None
-    if tip is None:
-        return "ask", f"branch `{name}` is merged (it is no longer here, so the plugin can't tell)"
-    # merged into what's checked out, or into a local main or master
-    targets = [_commit(root, t, deadline) for t in ("HEAD", "refs/heads/main", "refs/heads/master")]
-    merged = _merged(root, tip, list(dict.fromkeys(t for t in targets if t)), deadline)
-    if merged is None:
-        return "unknown", f"git can't compare commits in time, so {until} can't be checked"
-    # Never "met": history can't tell a branch merged into main from one merged into a branch that isn't in main
-    # yet, so a merge that shows is asked about, and only the person ends the rule (the person's call, "yes A").
-    return ("ask", f"branch `{name}` is merged (it looks merged now)") if merged else ("not met", None)
+    inside = _in_any(root, tip, targets, deadline) if tip else True
+    if inside is None:
+        return "unknown", late
+    if not inside:
+        return "not met", None
+    record = branch_record(record)
+    proof = record["proof"] if record else None
+    if proof:  # a proof commit this clone lacks (a shared state.json, or pruned after `branch -D`) isn't in main
+        have = _git(root, "cat-file", "-e", proof + "^{commit}", deadline=deadline)
+        if have is None:
+            return "unknown", late
+        proof = proof if have[0] == 0 else None
+    landed = _in_any(root, proof, targets, deadline) if proof else False
+    if landed is None:
+        return "unknown", late
+    if landed:
+        return "met", f"branch `{name}` is merged into main"
+    if record and proof is None and not record["outside"] and tip == record["seen"]:
+        return "not met", None  # never had work of its own: a fresh branch main has moved past
+    return "ask", f"branch `{name}` is merged into main (the plugin can't tell)"
 
 
-def check_until(root, until, today, deadline=None):
+def check_until(root, until, today, deadline=None, record=None):
     """("met", reason) | ("not met", None) | ("ask", what it lasts until) | ("unknown", why it can't be told).
-    `today` is YYYY-MM-DD; `deadline` a time.monotonic() value that git calls share. A condition off the fixed list,
-    or on it but unusable (no such date, an unsafe path or branch name, a redacted value), is asked about."""
+    `today` is YYYY-MM-DD; `deadline` a time.monotonic() value that git calls share; `record` the rule's branch
+    record (observe_branch). A condition off the fixed list, or on it but unusable (no such date, an unsafe path or
+    branch name, a redacted value), is asked about."""
     parsed = parse_until(until)
     if parsed is None or scrub.REDACTED in (until or ""):
         return "ask", until
@@ -215,7 +314,7 @@ def check_until(root, until, today, deadline=None):
         return ("met", f"`{rel}` is gone") if not there else ("not met", None)
     if not _BRANCH.fullmatch(value) or value.startswith(("-", "/")) or ".." in value or "//" in value:
         return "ask", until
-    return _branch(root, kind, value.rstrip("/"), f"{kind}:{value}", deadline)
+    return _branch(root, kind, value.rstrip("/"), f"{kind}:{value}", deadline, record)
 
 
 class Files:
@@ -398,7 +497,13 @@ def review(root, rules, today, files=None, deadline=None):
             continue
         until, anchor = entry.get("until"), entry.get("anchor")
         if isinstance(until, str) and until.strip():
-            status, detail = check_until(root, until, today, deadline)
+            record, name = entry.get("branch"), merged_branch(until)
+            if name:
+                seen = observe_branch(root, name, record, deadline)
+                if seen is not None and seen != record:
+                    out.append({"id": rid, "action": "record", "record": seen})
+                    record = seen
+            status, detail = check_until(root, until, today, deadline, record=record)
             if status == "met":
                 out.append({"id": rid, "action": "retire", "reason": detail})
                 continue

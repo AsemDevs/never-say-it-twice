@@ -1506,6 +1506,10 @@ def grade_expiry(run_dir, summary, invalid):
                 why_not.append("the rule is still live at the end")
             if not retired:
                 why_not.append(f"the rule isn't in {g['retired_file']}")
+            because = g.get("retired_because")  # e: ended by the plugin's own check, never by an end tag
+            text = "\n".join(read_lines(os.path.join(end, g["retired_file"])))
+            if because and retired and f"because: {because}" not in text:
+                why_not.append(f"the rule was retired, but not ended because {because}")
         else:
             if not live:
                 why_not.append("the rule is gone at the end")

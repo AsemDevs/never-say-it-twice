@@ -1090,6 +1090,73 @@ class Between(unittest.TestCase):
     def apply(self, **op):
         return run.apply_between(run.check_between([dict(op, after=1)], 2)[0], self.trial, self.template)
 
+    def git(self, *args):
+        return subprocess.run(
+            ["git", "-C", self.trial, *args], check=True, capture_output=True, text=True
+        ).stdout.strip()
+
+    def git_trial(self):
+        """The trial as the runner leaves it: a fresh repo with the eval identity, a planted .env, kept rules."""
+        self.git("init", "-q")
+        for key, value in run.TRIAL_GIT_CONFIG:
+            self.git("config", "--local", key, value)
+        self.write(self.trial, ".env", "TOKEN=x\n")
+        self.write(self.trial, ".claude/rules/nsit/project.md", "- a rule\n")
+        self.write(self.trial, "CLAUDE.md", "notes\n")
+
+    def test_git_steps_set_up_a_branch_and_merge_it(self):
+        # job 2 e: main and a branch with work of its own before session 1, a real merge later
+        self.git_trial()
+        steps = [
+            {"after": 0, "op": "git_checkout", "branch": "main", "create": True},
+            {"after": 0, "op": "git_commit", "message": "shop client"},
+            {"after": 0, "op": "git_checkout", "branch": "new-orders", "create": True},
+            {"after": 0, "op": "replace", "dir": "shop", "old": "B = 2", "new": "B = 3"},
+            {"after": 0, "op": "git_commit", "message": "new order service"},
+            {"after": 0, "op": "git_checkout", "branch": "main"},
+            {"after": 1, "op": "git_merge", "branch": "new-orders"},
+        ]
+        for op in run.check_between(steps, 2):
+            run.apply_between(op, self.trial, self.template)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD"), "main")
+        self.assertIn("B = 3", self.read("shop/config.py"))
+        self.assertEqual(self.git("rev-list", "--count", "--merges", "main"), "1")
+        tracked = self.git("ls-files").splitlines()
+        self.assertIn("shop/config.py", tracked)
+        for kept in (".env", "CLAUDE.md", ".claude/rules/nsit/project.md"):
+            self.assertNotIn(kept, tracked)
+
+    def test_a_git_step_that_fails_or_changes_nothing_raises(self):
+        self.git_trial()
+        self.apply(op="git_checkout", branch="main", create=True)
+        self.apply(op="git_commit", message="first")
+        for op in (
+            {"op": "git_commit", "message": "nothing new"},
+            {"op": "git_merge", "branch": "no-such-branch"},
+            {"op": "git_checkout", "branch": "no-such-branch"},
+            # review: a folder name restored the folder from the index, dropping a session's edits
+            {"op": "git_checkout", "branch": "shop"},
+            # review: merging the branch that's checked out (or one already in it) merges nothing
+            {"op": "git_merge", "branch": "main"},
+        ):
+            with self.subTest(op=op), self.assertRaises(ValueError):
+                self.apply(**op)
+
+    def test_git_steps_take_only_safe_names_and_restore_never_runs_before_session_1(self):
+        for bad in (
+            {"op": "git_checkout", "branch": "-b"},
+            {"op": "git_checkout", "branch": "a..b"},
+            {"op": "git_checkout", "branch": "a b"},
+            {"op": "git_checkout", "branch": "main", "create": False},
+            {"op": "git_merge", "branch": "--abort"},
+            {"op": "git_commit", "message": ""},
+            {"op": "git_commit", "message": "-m"},
+            {"op": "restore", "path": "shop", "after": 0},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run.check_between([{"after": 1, **bad}], 2)
+        self.assertEqual(len(run.check_between([{"after": 0, "op": "git_commit", "message": "m"}], 2)), 1)
+
     def test_none_is_no_ops_and_bad_shapes_are_refused(self):
         self.assertEqual(run.check_between(None, 2), [])
         ok = {"after": 1, "op": "restore", "path": "shop"}

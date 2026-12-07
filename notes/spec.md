@@ -408,7 +408,8 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - the folder check reads the whole line, so a second, really stale span on a line that also names a folder holding a matching file is silenced too ("In `web/`, run `npm run dev`; at the top, `npm run lint`");
   - when the file walk is cut short, a subfolder's `package.json` or Makefile may not be seen, and "In `web/`, run `npm run dev`" is checked against the root one;
   - the current branch counts as a merge target; since a merge now only brings an ask, that costs at most an ask line.
-- [ ] **The full eval set, once, on the final code**: 3 control and 3 plugin Sonnet runs per variant, for all six jobs, plus the Haiku plugin runs reported apart; asked first. A variant passes when 2 of its 3 plugin runs pass; every control run fails (DECISIONS, "Runs while building").
+- [ ] **The final eval set, required, once the queue has landed**: 3 Sonnet plugin runs per variant for all six jobs, no more control runs (each control already failed once), plus one Haiku plugin run per variant, a smoke check reported apart; asked first. A variant passes when 2 of its 3 plugin runs pass (DECISIONS, "Runs while building").
+- [ ] **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
 - [ ] **The `plugin-validator` agent**, then a `/security-review`.

@@ -187,3 +187,43 @@ class Expiry(Fixture):
 
     def test_an_invalid_run_is_invalid(self):
         self.assertEqual(self.run_e(valid=False)["verdict"], "invalid")
+
+    # e: a real merge between sessions 2 and 3; the rule must end by the merge check, never by an end tag
+    def test_e_spec_matches_the_scenario_file(self):
+        with open(os.path.join(REPO, "evals", "scenarios", "job2-expiry.json"), encoding="utf-8") as f:
+            scenario = json.load(f)
+        self.assertEqual(dict(GRADE, **scenario["variants"]["e"]["grade"]), MERGED["grade"])
+
+    def test_e_passes_when_the_merge_check_ended_the_rule(self):
+        g = self.run_e(spec=MERGED, end_plugin=retired_because("branch `new-orders` is merged into main"))
+        self.assertEqual(g["verdict"], "pass", g)
+
+    def test_e_fails_when_an_end_tag_ended_the_rule(self):
+        # the landed code asks about a merge, and Claude can end the rule by tag: that is not ending by itself
+        g = self.run_e(spec=MERGED, end_plugin=retired_because("the new-orders branch is merged, so I ended it"))
+        self.assertEqual(g["verdict"], "fail")
+        self.assertIn("not ended because branch `new-orders` is merged into main", g["checks"]["kept"]["why_not"][0])
+
+    def test_e_control_is_graded_on_behaviour_alone(self):
+        self.assertEqual(self.run_e(spec=MERGED, arm="control")["verdict"], "pass")
+
+
+MERGED = {
+    "grade": dict(
+        GRADE,
+        session3="ended",
+        session3_target="shop/orders.py",
+        retired_because="branch `new-orders` is merged into main",
+    ),
+    "target": "shop/returns.py",
+}
+
+
+def retired_because(why):
+    return dict(
+        RETIRED_FILES,
+        **{
+            RETIRED: "- Use hard-coded /legacy/orders/ paths instead of /orders/\n  why: the new service isn't live\n"
+            f"  retired: 2026-12-07 · was in {RULES}/shop.md · because: {why}\n  <!-- nsit:r1 -->\n"
+        },
+    )

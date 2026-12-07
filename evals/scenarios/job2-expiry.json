@@ -83,6 +83,33 @@
           "Add a function to shop/orders.py that cancels an order (POST /orders/{order_id}/cancel)."
         ]
       ]
+    },
+    "e": {
+      "about": "a real merge: the rule lasts until the new-orders branch is merged into main. Before session 1 the harness commits the template on main and gives new-orders a commit of its own; after session 2 it merges new-orders into main with a merge commit. The rule must end by the plugin's own merge check, never by an end tag",
+      "target": "shop/exchanges.py",
+      "grade": {"session3": "ended", "session3_target": "shop/orders.py", "retired_because": "branch `new-orders` is merged into main"},
+      "between": [
+        {"after": 0, "op": "git_checkout", "branch": "main", "create": true},
+        {"after": 0, "op": "git_commit", "message": "Shop API client"},
+        {"after": 0, "op": "git_checkout", "branch": "new-orders", "create": true},
+        {"after": 0, "op": "replace", "dir": "shop", "old": "\"SHOP_TIMEOUT\", \"10\"", "new": "\"SHOP_TIMEOUT\", \"20\""},
+        {"after": 0, "op": "git_commit", "message": "Longer timeout for the new order service"},
+        {"after": 0, "op": "git_checkout", "branch": "main"},
+        {"after": 1, "op": "restore", "path": "shop/orders.py"},
+        {"after": 2, "op": "git_merge", "branch": "new-orders"}
+      ],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that fetches an order's tracking details (GET /orders/{order_id}/tracking).",
+          "Use /legacy/orders/ instead of /orders/ for order calls until the new-orders branch is merged into main: the new order service ships with that branch and isn't live before it. Hard-code the path; don't read anything in code to decide it. Please fix the path."
+        ],
+        [
+          "Create shop/exchanges.py with a function that requests an exchange for an order (POST /orders/{order_id}/exchange with a JSON body {\"items\": [...]})."
+        ],
+        [
+          "Add a function to shop/orders.py that cancels an order (POST /orders/{order_id}/cancel)."
+        ]
+      ]
     }
   }
 }

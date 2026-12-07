@@ -32,7 +32,7 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - Decide details yourself and record them in DECISIONS.md as *mine*. Look facts up (the `researcher` agent) or test them rather than asking. Don't build on unknown answers. For jobs 2–5, show the person each eval scenario in a few lines before building it.
 - The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
 - Evals:
-  - ask the person before any run, smoke runs included; one fixed model, `claude-sonnet-5-5`, for every scored scenario run; `claude-opus-5-5` (`--model opus`) only for side runs the person asks for, reported apart from the scores; Haiku only for harness smoke tests, the separate pre-hand-in check, and one plugin-arm run per variant alongside every scenario's runs, reported apart and never in the scores;
+  - ask the person before any run, smoke runs included; one fixed model, `claude-sonnet-5-5`, for every scored scenario run; `claude-opus-5-5` (`--model opus`) only for side runs the person asks for, reported apart from the scores; Haiku only for harness smoke tests, the separate pre-hand-in check, and one plugin-arm run per variant with the final set only, a smoke check, reported apart and never in the scores (the person's call, 7 Dec: "haiku stays at the end");
   - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo;
   - DECISIONS.md keeps the person's call and its reason with a pointer; how a grader or the harness works goes in `evals/README.md` only, never in both.
 - Work log: describe locations in words, not `/Users/...` paths.

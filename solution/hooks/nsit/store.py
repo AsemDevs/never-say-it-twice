@@ -15,7 +15,7 @@ import os
 import re
 import tempfile
 
-from . import guards, scrub, tags
+from . import expiry, guards, scrub, tags
 
 try:
     import fcntl
@@ -754,6 +754,21 @@ def move_anchor(root, rid, old, new, on_disk=None):
     if scope:
         message += f"; its rule file is now {entry['file']}, for files matching {', '.join(scope)}"
     return True, message, scope
+
+
+def set_branch(root, rid, record):
+    """Keep rule `rid`'s branch record (expiry.observe_branch: commit ids and a flag, from local git, never text
+    from Claude), checked here too: the store never trusts its caller (review). Returns the line for the log."""
+    if expiry.branch_record(record) is None:
+        return f"{rid}: not a branch record; not kept"
+    with _locked(root):
+        state, _ = _load_state(root)
+        entry = state["rules"].get(rid)
+        if not isinstance(entry, dict):
+            return f"{rid}: gone meanwhile; its branch record not kept"
+        entry["branch"] = record
+        _write_state(root, state)
+    return f"{rid}: its branch record now {'has' if record.get('proof') else 'has no'} proof of the branch's own work"
 
 
 def set_stale(root, items):

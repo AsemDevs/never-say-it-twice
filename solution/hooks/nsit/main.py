@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sys
+import time
 
 
 def _err(line):
@@ -250,6 +251,8 @@ def on_endings(payload):
                     f"never-say-it-twice: rule {rid} still applies; the code it depends on is now in {d['path']}"
                     f"{now}: {rule['text']}"
                 )
+        elif d["action"] == "record":
+            log("SessionStart", store.set_branch(root, rid, d["record"]))
         elif d["action"] == "ask" and rule:
             lines.append("never-say-it-twice: " + expiry.ask_line(rid, d["until"], rule["text"]))
         elif d["action"] == "unchecked":
@@ -597,6 +600,25 @@ def _checked_end(root, add, files):
     return changes, dropped
 
 
+def on_branches(payload, kept):
+    """Stop (§9): each rule lasting until a branch is merged has its branch looked at, so work committed and merged
+    between two session starts is still seen while it was outside main (expiry.observe_branch). A rule kept this
+    turn (`kept`) starts its record even with the branch in main. Local, read-only git, within one BUDGET; nothing
+    to do in a project with no such rule."""
+    root = _project_root(payload)
+    try:
+        rules = store.read_state(root).get("rules", {})
+    except (OSError, ValueError) as e:
+        raise Skip(f"state.json can't be read ({type(e).__name__}); no branch looked at")
+    deadline = time.monotonic() + expiry.BUDGET
+    for rid, entry in sorted(rules.items()):
+        name = expiry.merged_branch(entry.get("until")) if isinstance(entry, dict) else None
+        if name:
+            record = expiry.observe_branch(root, name, entry.get("branch"), deadline, new=rid in kept)
+            if record is not None and record != entry.get("branch"):
+                log("Stop", store.set_branch(root, rid, record))
+
+
 def on_stop(payload, event, kept=None):
     """Keeps the closing tags' rules and guards, adding the ids kept to `kept`. Returns the reason to block the stop
     once (§5, §12) when a rule kept this turn names a command or a path and has no guard, else None."""
@@ -757,6 +779,7 @@ def main(argv):
             _safely(event, lambda p: on_stop(p, event, kept), payload),
             _safely(event, lambda p: on_stop_moment(p, kept), payload),
         ]
+        _safely(event, lambda p: on_branches(p, kept), payload)  # after keeping: a rule kept now is seen at once
         reason = "\n\n".join(r for r in reasons if r)
         if reason:
             _write(json.dumps({"decision": "block", "reason": reason}))

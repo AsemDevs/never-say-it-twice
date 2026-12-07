@@ -467,10 +467,17 @@ BETWEEN_OPS = {
     "replace": ("dir", "old", "new"),
     "move_line": ("from", "to", "line"),
     "restore": ("path",),
+    # job 2 e: a real branch and merge in the trial's own repo (the person's call, 7 Dec: "yes job 2 e scenario")
+    "git_checkout": ("branch",),
+    "git_commit": ("message",),
+    "git_merge": ("branch",),
 }
 BETWEEN_PATHS = {"file", "dir", "from", "to", "path"}
-# replace's one optional field (job 2): when no file holds `old`, record that and go on (the person's call, 7 Dec)
-BETWEEN_OPTIONAL = {"replace": {"may_match_nothing"}}
+# replace's one optional field (job 2): when no file holds `old`, record that and go on (the person's call, 7 Dec);
+# git_checkout's: make the branch
+BETWEEN_OPTIONAL = {"replace": {"may_match_nothing"}, "git_checkout": {"create"}}
+# a branch name for git: never an option, a range or a ref outside refs/heads
+GIT_BRANCH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._/-]{0,99}")
 # compared without case: a case-insensitive disk (macOS) opens .Claude/ or claude.md as the kept ones
 BETWEEN_NEVER = {n.lower() for n in (".claude", ".env", ".git", *KEPT_IN_TRIAL)}
 
@@ -502,13 +509,19 @@ def check_between(between, sessions):
         if any(op[f] is not True for f in optional & set(op)):
             raise ValueError(f"between: {op['op']}'s {', '.join(sorted(optional))} can only be true")
         after = op["after"]
-        if type(after) is not int or not 1 <= after < sessions:
-            raise ValueError(f"between: after must be a session number from 1 to {sessions - 1}; got {after!r}")
+        # 0 is before session 1 (job 2 e's repo setup); a restore there would only copy the template onto itself
+        first = 1 if op["op"] == "restore" else 0
+        if type(after) is not int or not first <= after < sessions:
+            raise ValueError(f"between: after must be a session number from {first} to {sessions - 1}; got {after!r}")
         for f in fields:
             if not isinstance(op[f], str) or not op[f]:
                 raise ValueError(f"between: {op['op']}'s {f} must be a non-empty string")
             if f in BETWEEN_PATHS:
                 between_path(op[f])
+        if "branch" in fields and (not GIT_BRANCH.fullmatch(op["branch"]) or ".." in op["branch"]):
+            raise ValueError(f"between: {op['op']}'s branch {op['branch']!r} isn't a plain branch name")
+        if op["op"] == "git_commit" and op["message"].startswith("-"):
+            raise ValueError("between: git_commit's message must not start with -")
         # ops that could only ever leave the code as it was
         if op["op"] == "replace" and op["old"] == op["new"]:
             raise ValueError("between: replace's old and new are the same")
@@ -559,10 +572,49 @@ def _take_line(path, rel, line):
     return len(lines) - len(kept)
 
 
+def _trial_git(trial, *args):
+    """A git command in the trial's own repo, with the eval identity make_trial set; ValueError when it fails."""
+    p = subprocess.run(["git", "-C", trial, *args], capture_output=True, text=True, check=False)
+    if p.returncode != 0:
+        raise ValueError(f"between: git {args[0]} failed: {(p.stderr or p.stdout).strip()[-300:]}")
+    return p.stdout.strip()
+
+
+def _git_step(op, trial):
+    """git_checkout, git_commit or git_merge. A commit takes the trial's code only: never .env or a place the
+    plugin keeps rules (BETWEEN_NEVER), checked again on what was staged."""
+    kind = op["op"]
+    if kind == "git_checkout":
+        if op.get("create"):
+            _trial_git(trial, "checkout", "-q", "-b", op["branch"])
+        else:  # a branch only: `git checkout shop` would restore a folder from the index (review)
+            _trial_git(trial, "rev-parse", "--verify", "--quiet", "refs/heads/" + op["branch"])
+            _trial_git(trial, "checkout", "-q", op["branch"], "--")
+        return {"branch": op["branch"]}
+    if kind == "git_merge":
+        before = _trial_git(trial, "rev-parse", "HEAD")
+        _trial_git(trial, "merge", "-q", "--no-ff", "-m", f"Merge branch {op['branch']}", op["branch"])
+        if _trial_git(trial, "rev-parse", "HEAD") == before:  # already in it: nothing merged (review)
+            raise ValueError(f"between: git_merge of {op['branch']} merged nothing")
+        return {"merged": op["branch"]}
+    never = [f":(exclude,icase,glob){p}" for n in BETWEEN_NEVER - {".git"} for p in (f"**/{n}", f"**/{n}/**")]
+    _trial_git(trial, "add", "-A", "--", ".", *never)
+    staged = _trial_git(trial, "diff", "--cached", "--name-only").splitlines()
+    if not staged:
+        raise ValueError("between: git_commit found nothing to commit")
+    kept = [s for s in staged if {x.lower() for x in s.split("/")} & BETWEEN_NEVER]
+    if kept:
+        raise ValueError(f"between: git_commit would take {', '.join(kept)}")
+    _trial_git(trial, "commit", "-q", "-m", op["message"])
+    return {"files": staged}
+
+
 def apply_between(op, trial, template):
     """Apply one checked op to the trial; returns what it changed, for the summary. An op that changes nothing
     raises: a scenario whose step silently missed would grade a session on the wrong code."""
     kind = op["op"]
+    if kind.startswith("git_"):
+        return _git_step(op, trial)
     if kind == "delete_line":
         return {"lines": _take_line(_inside(trial, op["file"]), op["file"], op["line"])}
     if kind == "move_line":

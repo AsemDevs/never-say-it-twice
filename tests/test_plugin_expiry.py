@@ -201,12 +201,12 @@ class Branches(Base):
         self.repo()
         git(self.root, "checkout", "-q", "-b", "redesign")
         self.commit("b.txt", "two\n")
-        # on the branch itself, and on a branch with no commits of its own: not merged
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "not met")
+        # HEAD is never a target, and this repo has no main: never met, asked about at most
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "met")
         git(self.root, "checkout", "-q", "trunk")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "met")
         git(self.root, "merge", "-q", "--no-ff", "-m", "merge", "redesign")
-        # a merge is never taken as the end on its own: the person confirms it (the person's call, "yes A")
+        # merged into a branch that isn't main: the plugin can't tell, so it asks
         status, what = expiry.check_until(self.root, "branch-merged:redesign", TODAY)
         self.assertEqual(status, "ask")
         self.assertIn("redesign", what)
@@ -224,7 +224,7 @@ class Branches(Base):
     def test_a_fresh_branch_with_no_commits_is_not_merged(self):
         self.repo()
         git(self.root, "branch", "redesign")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "met")
 
     def test_a_merged_branch_that_was_deleted_is_asked_about(self):
         self.repo()
@@ -403,7 +403,9 @@ class Review(Base):
 
 
 class ReviewFindings(Base):
-    """The first review's findings, each pinned."""
+    """The first review's findings, each pinned. Since the person's 7 Dec call (a merge into main ends the rule by
+    itself, `test_plugin_branch_merged.py`), a repo with no main, or a rule with no branch record, is asked about:
+    each case here must still never read as met."""
 
     def test_a_stacked_branch_under_head_is_not_merged(self):
         self.repo()
@@ -411,13 +413,13 @@ class ReviewFindings(Base):
         self.commit("b.txt", "a\n")
         git(self.root, "checkout", "-q", "-b", "feature-b")
         self.commit("c.txt", "b\n")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:feature-a", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:feature-a", TODAY)[0], "met")
 
     def test_a_branch_with_no_commits_of_its_own_is_not_merged_after_trunk_moves_on(self):
         self.repo()
         git(self.root, "branch", "feature-x")
         self.commit("b.txt", "two\n")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:feature-x", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:feature-x", TODAY)[0], "met")
 
     def test_a_branch_with_no_commits_of_its_own_is_not_merged_when_another_branch_merges_main_in(self):
         # the fix check's case: feature-a sits on main's own line, and feature-b reaches it through a merge
@@ -430,16 +432,16 @@ class ReviewFindings(Base):
         git(self.root, "branch", "feature-a")
         git(self.root, "checkout", "-q", "feature-b")
         git(self.root, "merge", "-q", "--no-ff", "-m", "catch up", "main")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:feature-a", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:feature-a", TODAY)[0], "met")
 
-    def test_a_fast_forward_merge_reads_as_not_merged(self):
-        # a known limit: only a merge commit shows the branch was merged; a late retire beats a wrong one
+    def test_a_fast_forward_merge_with_nothing_recorded_is_asked_about(self):
+        # with no branch record the plugin can't tell a merged branch from one with no work of its own
         self.repo()
         git(self.root, "checkout", "-q", "-b", "redesign")
         self.commit("b.txt", "two\n")
         git(self.root, "checkout", "-q", "trunk")
         git(self.root, "merge", "-q", "--ff-only", "redesign")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "not met")
+        self.assertEqual(expiry.check_until(self.root, "branch-merged:redesign", TODAY)[0], "ask")
 
     def test_a_branch_named_with_its_remote(self):
         self.repo()
@@ -450,7 +452,7 @@ class ReviewFindings(Base):
         git(self.root, "update-ref", "refs/remotes/origin/feature-y", tip)
         git(self.root, "branch", "-D", "feature-y")
         self.assertEqual(expiry.check_until(self.root, "branch-gone:origin/feature-y", TODAY)[0], "not met")
-        self.assertEqual(expiry.check_until(self.root, "branch-merged:origin/feature-y", TODAY)[0], "not met")
+        self.assertNotEqual(expiry.check_until(self.root, "branch-merged:origin/feature-y", TODAY)[0], "met")
         git(self.root, "merge", "-q", "--no-ff", "-m", "merge", "origin/feature-y")
         self.assertEqual(expiry.check_until(self.root, "branch-merged:origin/feature-y", TODAY)[0], "ask")
 
