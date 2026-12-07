@@ -279,27 +279,59 @@ class Stop(Base):
         self.assertEqual(self.rules(), {})
         self.assertEqual(self.log().count("last_assistant_message"), 2)
 
-    def test_no_tag_changes_nothing(self):
-        self.assertQuiet(self.keep("Done: switched the call to retryFetch."))
+    def asked(self, result):
+        """The reason of the no-tag backstop's block (§5)."""
+        code, out, _ = result
+        self.assertEqual(code, 0)
+        block = json.loads(out)
+        self.assertEqual(block["decision"], "block")
+        self.assertIn("your reply kept no rule", block["reason"])
+        return block["reason"]
+
+    def test_no_tag_in_a_nominated_turn_changes_nothing_and_asks_once(self):
+        reason = self.asked(self.keep("Done: switched the call to retryFetch."))
+        self.assertEqual(self.rules(), {})
+        self.assertIn('<nsit add scope="GLOB">', reason)
+        self.assertIn("unsure whether that's lasting, keep it", reason)
+        self.assertIn("If there is nothing to keep, just say so in one line.", reason)
+        self.assertNotIn("guard", reason)  # the words forbid nothing
+        self.assertIn("no tag in a nominated turn; asked once", self.log())
+        # the extra turn's Stop comes with stop_hook_active: never a second block
+        self.assertQuiet(self.stop("Nothing to keep: it was a one-off.", stop_hook_active=True))
         self.assertEqual(self.rules(), {})
 
-    def test_a_bad_tag_changes_nothing_and_its_reason_is_logged(self):
-        self.assertQuiet(self.keep('Done.\n<nsit add scope="/etc/**">Use retryFetch | why: auth</nsit>'))
+    def test_the_no_tag_ask_carries_the_guard_ask_when_the_words_forbid(self):
+        self.prompt("No, don't change anything in vendor/, it's synced from upstream.")
+        self.assertIn(nominate.GUARD_ASK, self.asked(self.stop("Done: put it back.")))
+
+    def test_no_ask_without_a_nomination_or_for_another_turn(self):
+        self.prompt("Add a dark mode toggle to the settings page.")
+        self.assertQuiet(self.stop("Done: added the toggle."))
+        self.prompt(CORRECTION)
+        self.assertQuiet(self.stop("Done.", prompt_id="p2"))  # the note is from p1
+        self.assertQuiet(self.stop("Done.", session="s9"))  # no note for that session
+        self.assertNotIn("asked once", self.log())
+
+    def test_a_bad_tag_changes_nothing_and_its_reason_is_logged_and_asked(self):
+        reason = self.asked(self.keep('Done.\n<nsit add scope="/etc/**">Use retryFetch | why: auth</nsit>'))
         self.assertEqual(self.rules(), {})
         self.assertIn("unsafe or empty scope", self.log())
+        self.assertIn("Your tag was refused (unsafe or empty scope).", reason)
 
     def test_a_tag_followed_by_text_is_refused_and_logged(self):
-        self.assertQuiet(self.keep("Done.\n" + TAG + "\nLet me know if you need more."))
+        reason = self.asked(self.keep("Done.\n" + TAG + "\nLet me know if you need more."))
         self.assertEqual(self.rules(), {})
         self.assertIn("not at the end of the reply", self.log())
+        self.assertIn("not at the end of the reply", reason)
 
     def test_a_malformed_tag_is_refused_with_its_real_reason(self):
         # Haiku's job 1 a (7 Dec): the tag closed the reply, but was logged as "not at the end of the reply".
         haiku = '<nsit add scope="src/**" guard="Edit(src/http.py)" | why: the http helpers skip the gateway>'
-        self.assertQuiet(self.keep("Done: switched it over.\n\n" + haiku))
+        reason = self.asked(self.keep("Done: switched it over.\n\n" + haiku))
         self.assertEqual(self.rules(), {})
         self.assertIn("tag refused: malformed tag: no closing </nsit>; the form is <nsit add scope=", self.log())
         self.assertNotIn("not at the end", self.log())
+        self.assertIn("Your tag was refused (malformed tag: no closing </nsit>;", reason)
         for tag, problem in (
             ('<nsit add scope="*" Use x | why: y</nsit>', "the opening tag has no >"),
             ('<nsit add scope="*" use x>Use x | why: y</nsit>', 'something other than name="value" attributes'),

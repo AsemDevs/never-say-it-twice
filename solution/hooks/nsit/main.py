@@ -114,6 +114,7 @@ def on_prompt(payload):
         "excerpt": nominate.excerpt(prompt),
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
+        "nominated": nominate.hits(prompt),
     }
     path = _note_path(payload.get("session_id"))
     try:
@@ -220,6 +221,22 @@ def on_pretool(payload):
     return None
 
 
+def _no_tag(payload, event, rejects):
+    """The no-tag backstop (§5): the ask to block the stop once with, when this turn's prompt was nominated and
+    the reply kept no tag, else None. Only for this turn's own note, and never after a block (`stop_hook_active`),
+    so it costs at most one short extra turn. A missing or older note is no reason to block: nothing is logged."""
+    if payload.get("stop_hook_active") is True:
+        return None
+    try:
+        note = _load_note(payload)
+    except Skip:
+        return None
+    if note["prompt_id"] != payload.get("prompt_id") or note.get("nominated") is not True:
+        return None
+    log(event, "no tag in a nominated turn; asked once")
+    return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
+
+
 def on_stop(payload, event):
     """Keeps the closing tags' rules and guards. Returns the reason to block the stop once (§5, §12) when a rule
     kept this turn names a command or a path and has no guard, else None."""
@@ -230,7 +247,7 @@ def on_stop(payload, event):
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
     if not adds and not guard_tags:
-        return None
+        return _no_tag(payload, event, rejects)
     note = _load_note(payload)
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")

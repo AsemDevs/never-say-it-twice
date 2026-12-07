@@ -215,6 +215,7 @@ Variants:
 **Checklist:**
 - [ ] probe;
 - [ ] reminder change with tests. It also fixes a correction getting no tag on Haiku: job 1 c, "…Use gateway.dispatch for that one instead.", had no tag in 2 of 5 Haiku runs (7 Dec). The reminder leans to keeping when unsure. Job 1 c reruns on Haiku 3 times after the change;
+- [ ] **the no-tag backstop (DECISIONS §5), built with the reminder change** (agreed in §5, never scheduled until now): when a turn was nominated (the reminder fired) and the final reply has no tag, the Stop hook blocks once (not when `stop_hook_active`), asking Claude to close with a tag, or to say in one line that nothing is worth keeping. With tests;
 - [ ] task cues and moments with tests;
 - [ ] grader;
 - [ ] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart;
@@ -301,6 +302,7 @@ Variants:
 - `PreToolUse` denies other edits to a pending line;
 - SessionStart shows what is still pending;
 - once accepted, the plugin's own rule on that line retires through job 4's retire path, so one line remains and its blocks end (*mine*);
+- **a rule corrected a second time earns a guard** (added 7 Dec), even when it's a how-to or a tool swap, which otherwise get none (DECISIONS §12, "The ask for a guard"). The second correction is the restatement dedupe already spots (b's shape). A swap's guard is clear (`Bash(npm *)` for "pnpm, not npm"). **Open, to settle before building:** what a how-to's guard matches, since it names no command or path to block ("use dispatch, not get_json"). An `Edit(<scope>)` guard is what blocked correct work on Haiku, so it isn't the answer; a content match on the forbidden text (extension 3's `check` shape) is the candidate;
 - **job 2's stale `CLAUDE.md` lines become proposals** (added 7 Dec): a moved path or command gets "replace with the new one", a gone one gets "remove this line". Tests only: job 2 d grades the catch, and this changes nothing that d grades.
 
 **Files:**
@@ -395,7 +397,8 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The widened word list's edges** (its review, 7 Dec):
   - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can now push the rule itself past the 200-character trim;
   - task shapes not pinned yet: "the endpoint you added yesterday", "put a back button on…", "revert this commit". Each false hit costs one reminder line.
-- [ ] **The forbids test is per turn, not per rule** (its review, 7 Dec): in a turn whose words forbid ("don't change shop/platform/. Also, API calls go through shop/gateway.py dispatch"), a how-to rule kept alongside can keep a guard from its tag and draws the backstop's ask, and a `<nsit guard>` tag for any older unguarded rule is accepted. Also: "no git rebase. ever." is still missed.
+- [ ] **The forbids test is per turn, not per rule** (its review, 7 Dec): in a turn whose words forbid ("don't change shop/platform/. Also, API calls go through shop/gateway.py dispatch"), a how-to rule kept alongside can keep a guard from its tag and draws the backstop's ask, and a `<nsit guard>` tag for any older unguarded rule is accepted. Also: "no git rebase. ever." is still missed. From its fix check, three shapes still count as forbidding: "Stop using npm install, use pnpm install" (`using` slips past the `use` exclusion), "We can't run the integration tests locally" and "Don't forget to run the tests".
+- [ ] **The person's name in the source line** (added 7 Dec): a rule's source reads `(you, 2026-12-07)`; it names the person instead.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.

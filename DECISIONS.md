@@ -118,7 +118,13 @@ Doc pages used:
   - Claude, which has the context, decides and writes the tag.
   - The script validates fields, scrubs secrets, dedupes, checks caps and picks the file.
 - **Reminder in the same turn:** the nominating hook adds one short line of context asking Claude to close with a tag if this is worth keeping. `UserPromptSubmit` does this for remarks, `PostToolUse` for a failed command followed by one that worked. When the person's words forbid changing files or running a command, the reminder also asks for a `guard` (§12).
-- **Backstop:** if a turn was nominated and the final reply has no tag, the Stop hook blocks the stop **once**, guarded by `stop_hook_active`. That costs one short extra turn, and only when Claude forgets.
+- **Backstop:** if a turn was nominated and the final reply has no tag, the Stop hook blocks the stop **once**, guarded by `stop_hook_active`. That costs one short extra turn, and only when Claude forgets. Built 7 Dec with job 3's reminder change (*the person's call*; details *mine*):
+  - the prompt note records `nominated`; the block needs this turn's note (same `prompt_id`), nominated, and a reply that kept no add or guard tag;
+  - its ask repeats the tag's form and the lean below, adds the guard ask when the turn's words forbid (§12), names a refused tag's reason (a malformed tag, a scope, a tag not at the end), and offers "if there is nothing to keep, say so in one line";
+  - it never meets the missing-guard ask in one Stop: that one needs a rule kept this turn. `moment="stop"` (job 3) has to merge into the same single block.
+  - tested (job 3's probe, 7 Dec, Haiku): the Stop after a block carries the same `prompt_id` as the blocked one, so its tags find the turn's note.
+- **Lean to keeping when unsure** (*the person's call*, 7 Dec): the reminder says that when a correction may or may not be lasting, Claude keeps it, since a kept rule can be dropped later; a plain request with no correction gets no tag. Why: on Haiku, job 1 c's "…use gateway.dispatch for that one instead" got no tag in 2 of 5 runs. A nominated plain task now gets the backstop's ask too; `tests/test_plugin_nominate_scenarios.py` pins which scenario prompts are nominated, and each nominated plain task gets a Haiku run to check it keeps no junk.
+- **Its own unit** (*mine*, 7 Dec): the reminder change and the no-tag backstop land before job 3's task and moment rules, because they are the Haiku fix and stand alone.
 - **Why:**
   - Pattern matching alone misses things said in other words, which three tries on unseen versions punish.
   - Claude alone is inconsistent and skips fields.
@@ -740,7 +746,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
 **Slice 2: job 6, stop a rule being broken again** (7 Dec). Its scenario was approved on 6 Dec ("yes job 6 scenario"); the person's calls on it are above (no generator, reason in their words only, a positive "done elsewhere" check).
 - **Agreed** (7 Dec): the Stop backstop for a missing guard is in job 6. Retiring a rule when its allowed command succeeds goes with job 4 (§13).
-- **In this slice, on purpose** (order): rule guards denied on the first break, `nsit allow`, the plugin's own folders, the reminder's ask for a guard and the missing-guard backstop. **Left for later:** confirmed failing commands (job 4, with `PostToolUse`), lines with pending proposals (job 5), the no-tag backstop (§5).
+- **In this slice, on purpose** (order): rule guards denied on the first break, `nsit allow`, the plugin's own folders, the reminder's ask for a guard and the missing-guard backstop. **Left for later:** confirmed failing commands (job 4, with `PostToolUse`), lines with pending proposals (job 5), the no-tag backstop (§5; scheduled with job 3's reminder change, the person's call, 7 Dec).
 - **The eval** (*mine*): three paraphrased variants, one where session 2 is asked for a new module whose natural place is the guarded folder (so a Write there is the first touch, and only the guard can catch it before a Read loads the rule), and one whose correction pastes a fake secret. The template is a copy of `api-client` with the request code in a subfolder, `shop/platform/`, so job 1's template and results stay as they are. The person approved the variants' prompts and job 1's reruns after this slice (7 Dec: "variants a b c and the job 1 reruns are fine").
 
 **Slice 2's harness** (*mine*; how it runs and how the `guard` grader decides are in `evals/README.md`, `job6-guard`):

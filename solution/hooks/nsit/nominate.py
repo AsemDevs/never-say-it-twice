@@ -46,13 +46,20 @@ _FORBIDS = re.compile(
     re.IGNORECASE,
 )
 
+_TAG_FORM = (
+    'one line per rule: <nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is '
+    "the project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
+    "everywhere. The tag only records the rule; it doesn't change the task."
+)
+# "When unsure, keep it" (the person's call, 7 Dec): on Haiku, "…use gateway.dispatch for that one instead" got no
+# tag in 2 of 5 runs, read as a one-off. A plain request with nothing to correct still gets none.
+_LEAN = (
+    "If it corrects how something is done and you're unsure whether that's lasting, keep it: a kept rule can be "
+    "dropped later, a lost one has to be said again. A plain request with no correction or preference gets no tag."
+)
 REMINDER = (
     "never-say-it-twice: if this message corrects how work is done in this project or states a lasting "
-    "preference (not a one-off for this task only), end your final reply with one line per rule: "
-    '<nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is the '
-    "project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
-    "everywhere. The tag only records the rule; it doesn't change the task. If nothing here is worth keeping, add "
-    "no tag."
+    f"preference, end your final reply with {_TAG_FORM} {_LEAN}"
 )
 # Added to the reminder only when the person's words forbid changing files or running a command.
 GUARD_ASK = (
@@ -75,6 +82,18 @@ def forbids(prompt):
 def reminder(prompt):
     """The reminder for this prompt: with the guard ask only when its words forbid something."""
     return REMINDER + " " + GUARD_ASK if forbids(prompt) else REMINDER
+
+
+def no_tag_ask(with_guard, refused=None):
+    """The Stop backstop's ask (§5) when a nominated turn ended with no tag kept: the reminder again, with the
+    guard ask when the turn's words forbid something, and the refused tag's reason when there was one."""
+    why = f"Your tag was refused ({refused}). " if refused else ""
+    guard = " " + GUARD_ASK if with_guard else ""
+    return (
+        f"never-say-it-twice: this turn's message may hold a correction, and your reply kept no rule. {why}If it "
+        f"corrects how work is done in this project or states a lasting preference, end your reply with {_TAG_FORM} "
+        f"{_LEAN}{guard} If there is nothing to keep, just say so in one line."
+    )
 
 
 def _trim(text):

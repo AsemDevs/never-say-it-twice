@@ -112,7 +112,9 @@ class Reminder(unittest.TestCase):
         self.assertIn("<nsit add scope=", r)
         self.assertIn("| why:", r)
         self.assertIn("</nsit>", r)
-        self.assertIn("one-off", r)
+        # lean to keeping when unsure (the person's call, 7 Dec), but a plain request gets no tag
+        self.assertIn("unsure whether that's lasting, keep it", r)
+        self.assertIn("A plain request with no correction or preference gets no tag.", r)
         self.assertNotIn("\n", r)  # one line (§5)
 
     def test_reminder_names_nothing_project_specific(self):

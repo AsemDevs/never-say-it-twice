@@ -41,6 +41,11 @@ SMOKE_MODEL = "claude-haiku-5-5"
 SIDE_MODEL = "claude-opus-5-5"  # --model opus: a side run the person asked for, reported apart from the scores
 PLUGIN_NAME = "never-say-it-twice"
 TRIALS = "/Users/Shared/nsit-trials"
+TRIAL_GIT_CONFIG = (
+    ("user.name", "nsit eval"),
+    ("user.email", "eval@example.invalid"),
+    ("commit.gpgsign", "false"),
+)
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KEY_HELPER = os.path.join(REPO, "evals", "keyhelper.sh")
 RESULTS = os.path.join(REPO, "evals", "results")
@@ -508,6 +513,10 @@ def make_trial(run_id, template):
         os.makedirs(trial)
     if not os.path.isdir(os.path.join(trial, ".git")):
         subprocess.run(["git", "-C", trial, "init", "-q"], check=True)
+    # A commit in the trial (job 3 e) needs an identity: a generic local one, so the person's global name and email
+    # never land in a trial, and a commit can't fail on a missing one or a signing setup. Both arms.
+    for key, value in TRIAL_GIT_CONFIG:
+        subprocess.run(["git", "-C", trial, "config", "--local", key, value], check=True)
     return trial
 
 

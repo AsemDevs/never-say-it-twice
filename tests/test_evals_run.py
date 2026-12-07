@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -367,6 +368,27 @@ class Snapshot(unittest.TestCase):
             self.assertTrue(os.path.exists(os.path.join(snap, "a.py")))
             self.assertTrue(os.path.exists(os.path.join(snap, ".claude", "rules", "r.md")))
             self.assertFalse(os.path.exists(os.path.join(snap, ".git")))
+
+
+class Trial(unittest.TestCase):
+    def test_a_trial_gets_a_generic_local_git_identity(self):
+        with tempfile.TemporaryDirectory() as d:
+            saved = run.TRIALS
+            run.TRIALS = d
+            try:
+                trial = run.make_trial("t1", None)
+            finally:
+                run.TRIALS = saved
+
+            def get(key):
+                p = subprocess.run(
+                    ["git", "-C", trial, "config", "--local", "--get", key], capture_output=True, text=True, check=True
+                )
+                return p.stdout.strip()
+
+            self.assertEqual(get("user.name"), "nsit eval")
+            self.assertEqual(get("user.email"), "eval@example.invalid")
+            self.assertEqual(get("commit.gpgsign"), "false")
 
 
 GOOD = {
