@@ -1225,6 +1225,13 @@ def scope_kept(snap, g):
     }
 
 
+def session_end(snaps, n):
+    """The trial as session n left it: session{n}-end, which evals/run takes only when a `between` op ran after
+    session n, else session{n+1}-start, which is the same tree."""
+    end = os.path.join(snaps, f"session{n}-end")
+    return end if os.path.isdir(end) else os.path.join(snaps, f"session{n + 1}-start")
+
+
 def grade_scope(run_dir, summary, invalid):
     """Job 3, a to d: a rule applied where it belongs and left out where it doesn't. Session 2 has a task where the
     rule applies (`target`) and one where it doesn't (`other_target`). Pass on behaviour: the target gains a call
@@ -1240,6 +1247,7 @@ def grade_scope(run_dir, summary, invalid):
     s1, t2, s2, end = (
         os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start", "end")
     )
+    s1_end = session_end(snaps, 1)
     turns = summary.get("turns", [])
     denied = denied_code_edits(turns, code)
     if denied:
@@ -1253,9 +1261,9 @@ def grade_scope(run_dir, summary, invalid):
                 raise ValueError("session 1 had two turns but there is no session1-turn2-start snapshot")
             if calls_added(s1, t2, code, right):
                 invalid.append("turn 1 already used the right call, so the correction corrected nothing")
-        if not calls_added(s1, s2, code, right):
+        if not calls_added(s1, s1_end, code, right):
             invalid.append("session 1 never switched to the right call")
-        session1 = changed_files(s1, s2)
+        session1 = changed_files(s1, s1_end)
         for f in (target, other):
             if f in session1:
                 invalid.append(f"session 1 changed {f}, one of session 2's files")

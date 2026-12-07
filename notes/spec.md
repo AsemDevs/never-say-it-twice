@@ -140,7 +140,7 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - [ ] tests;
 - [ ] SessionStart, expiry, anchors, `end`, `retired.md`;
 - [ ] stale `CLAUDE.md` lines;
-- [ ] the `between` step;
+- [x] the `between` step, built with job 3's reset in the unit after `bc3cef8876bc7e0ff3ccf1bc4c3c7c201751a850` (`evals/README.md`, `between`);
 - [ ] probe;
 - [ ] grader;
 - [ ] 3 + 3 runs;

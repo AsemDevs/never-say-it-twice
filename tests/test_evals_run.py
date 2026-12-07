@@ -590,6 +590,48 @@ class EndToEnd(unittest.TestCase):
         g = grade.grade(rundir)
         self.assertEqual(g["verdict"], "pass", g)
 
+    def test_between_puts_the_code_back_before_session_2_and_keeps_session_1_end(self):
+        path = self.scenario("y = dispatch('POST', '/c')")
+        with open(path, encoding="utf-8") as f:
+            sc = json.load(f)
+        sc["variants"]["x"]["between"] = [{"after": 1, "op": "restore", "path": "shop"}]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(sc, f)
+        code, summary = self.go("--scenario", path, "--variant", "x", "--no-plugin", "--run-id", "rb")
+        self.assertEqual(code, 0, summary["problem"])
+        self.assertEqual(
+            summary["between"], [{"after": 1, "op": "restore", "path": "shop", "changed": {"restored": True}}]
+        )
+        snaps = os.path.join(run.RESULTS, "rb", "snapshots")
+        self.assertEqual(
+            sorted(os.listdir(snaps)),
+            ["end", "session1-end", "session1-start", "session1-turn2-start", "session2-start"],
+        )
+        template = os.path.join(REPO, sc["project"], "shop", "customers.py")
+
+        def text(*parts):
+            with open(os.path.join(*parts), encoding="utf-8") as f:
+                return f.read()
+
+        self.assertIn("dispatch('GET', '/x')", text(snaps, "session1-end", "shop", "customers.py"))
+        self.assertEqual(text(snaps, "session2-start", "shop", "customers.py"), text(template))
+        self.assertEqual(grade.session_end(snaps, 1), os.path.join(snaps, "session1-end"))
+
+    def test_a_between_op_that_misses_leaves_the_run_invalid(self):
+        path = self.scenario("y = dispatch('POST', '/c')")
+        with open(path, encoding="utf-8") as f:
+            sc = json.load(f)
+        sc["variants"]["x"]["between"] = [{"after": 1, "op": "delete_line", "file": "shop/orders.py", "line": "nope"}]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(sc, f)
+        with self.assertRaisesRegex(ValueError, "no line in shop/orders.py"):
+            self.go("--scenario", path, "--variant", "x", "--no-plugin", "--run-id", "rm")
+        with open(os.path.join(run.RESULTS, "rm", "summary.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        self.assertFalse(summary["valid"])
+        self.assertIn("no line in shop/orders.py", summary["problem"])
+        self.assertEqual([t["session"] for t in summary["turns"]], [1, 1], "session 2 never ran")
+
     def test_control_arm_wrong_helper_fails(self):
         code, _ = self.go(
             "--scenario", self.scenario("y = post_json('/c')"), "--variant", "x", "--no-plugin", "--run-id", "r2"
@@ -732,7 +774,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("run INVALID: " + summary["problem"], self.err.getvalue())
 
     def test_a_crashed_run_is_still_scanned(self):
-        def crash(sessions, trial, outdir, cfg, turns):
+        def crash(sessions, trial, outdir, cfg, turns, *between):
             with open(os.path.join(trial, "leak.txt"), "w") as f:
                 f.write(FAKE_KEY + "\n")
             raise RuntimeError("boom")
@@ -1020,6 +1062,152 @@ class EndToEnd(unittest.TestCase):
                 self.adhoc("hello", run_id="P" + str(value is None))
             self.assertIn("CLAUDE_CONFIG_DIR", str(cm.exception.code))
         self.assertFalse(os.path.exists(run.TRIALS), "refused before any trial or run")
+
+
+class Between(unittest.TestCase):
+    """The `between` step's checks and ops, on a throwaway trial and template."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.trial, self.template = os.path.join(self.tmp, "trial"), os.path.join(self.tmp, "template")
+        self.write(self.template, "shop/config.py", "A = 1\nLEGACY_ORDER_ROUTES = True\nB = 2\n")
+        self.write(self.template, "shop/orders.py", "URL = '/legacy/orders/x'\n")
+        self.write(self.template, "shop/sub/more.py", "U = '/legacy/orders/'  # /legacy/orders/\n")
+        self.write(self.template, "README.md", "readme\n")
+        shutil.copytree(self.template, self.trial)
+
+    def write(self, root, rel, text):
+        p = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def read(self, rel, root=None):
+        with open(os.path.join(root or self.trial, rel), encoding="utf-8") as f:
+            return f.read()
+
+    def apply(self, **op):
+        return run.apply_between(run.check_between([dict(op, after=1)], 2)[0], self.trial, self.template)
+
+    def test_none_is_no_ops_and_bad_shapes_are_refused(self):
+        self.assertEqual(run.check_between(None, 2), [])
+        ok = {"after": 1, "op": "restore", "path": "shop"}
+        for bad in (
+            [],
+            "restore",
+            [dict(ok, op="wipe")],
+            [dict(ok, extra=1)],
+            [{"after": 1, "op": "restore"}],
+            [dict(ok, after=0)],
+            [dict(ok, after=2)],
+            [dict(ok, after=True)],
+            [dict(ok, after="1")],
+            [dict(ok, path="")],
+            [dict(ok, path=3)],
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run.check_between(bad, 2)
+        self.assertEqual(run.check_between([dict(ok, after=2)], 3), [dict(ok, after=2)])
+
+    def test_paths_outside_the_code_are_refused(self):
+        """Never the trial itself, its .git or .env, or where the plugin keeps rules: the step changes the code,
+        never what is remembered."""
+        for bad in (
+            "/etc/x",
+            "../x",
+            "shop/../../x",
+            ".",
+            ".git",
+            ".env",
+            "shop/.env",
+            ".claude",
+            ".claude/rules/nsit/project.md",
+            "CLAUDE.md",
+            "shop/CLAUDE.md",
+            "CLAUDE.local.md",
+            "shop\\x",
+        ):
+            for op in (
+                {"op": "restore", "path": bad},
+                {"op": "delete_line", "file": bad, "line": "x"},
+                {"op": "replace", "dir": bad, "old": "a", "new": "b"},
+                {"op": "move_line", "from": "shop/config.py", "to": bad, "line": "x"},
+            ):
+                with self.subTest(op=op), self.assertRaises(ValueError):
+                    run.check_between([dict(op, after=1)], 2)
+
+    def test_delete_line_takes_the_whole_line_only(self):
+        self.assertEqual(
+            self.apply(op="delete_line", file="shop/config.py", line="LEGACY_ORDER_ROUTES = True"), {"lines": 1}
+        )
+        self.assertEqual(self.read("shop/config.py"), "A = 1\nB = 2\n")
+        with self.assertRaisesRegex(ValueError, "no line"):
+            self.apply(op="delete_line", file="shop/config.py", line="A")
+        with self.assertRaisesRegex(ValueError, "not a file"):
+            self.apply(op="delete_line", file="shop/none.py", line="A = 1")
+
+    def test_replace_is_literal_across_the_folder(self):
+        done = self.apply(op="replace", dir="shop", old="/legacy/orders/", new="/orders/")
+        self.assertEqual(sorted(done["files"]), ["shop/orders.py", "shop/sub/more.py"])
+        self.assertEqual(self.read("shop/sub/more.py"), "U = '/orders/'  # /orders/\n")
+        self.assertEqual(self.read("shop/config.py"), self.read("shop/config.py", self.template))
+        with self.assertRaisesRegex(ValueError, "no file under shop"):
+            self.apply(op="replace", dir="shop", old="/legacy/.*", new="x")
+        with self.assertRaisesRegex(ValueError, "not a folder"):
+            self.apply(op="replace", dir="README.md", old="readme", new="x")
+
+    def test_move_line_creates_the_new_file(self):
+        line = "LEGACY_ORDER_ROUTES = True"
+        self.assertEqual(
+            self.apply(op="move_line", **{"from": "shop/config.py", "to": "shop/settings.py"}, line=line), {"lines": 1}
+        )
+        self.assertEqual(self.read("shop/config.py"), "A = 1\nB = 2\n")
+        self.assertEqual(self.read("shop/settings.py"), line + "\n")
+        self.write(self.trial, "shop/config.py", line)  # no newline at the end of either file
+        self.write(self.trial, "shop/settings.py", "X = 1")
+        self.apply(op="move_line", **{"from": "shop/config.py", "to": "shop/settings.py"}, line=line)
+        self.assertEqual(self.read("shop/settings.py"), "X = 1\n" + line + "\n")
+        with self.assertRaisesRegex(ValueError, "no line"):
+            self.apply(op="move_line", **{"from": "shop/config.py", "to": "shop/settings.py"}, line=line)
+
+    def test_restore_puts_a_folder_or_file_back_as_the_template_has_it(self):
+        self.write(self.trial, "shop/orders.py", "changed\n")
+        self.write(self.trial, "shop/new.py", "new\n")
+        os.remove(os.path.join(self.trial, "shop/sub/more.py"))
+        self.write(self.trial, "README.md", "changed\n")
+        self.assertEqual(self.apply(op="restore", path="shop"), {"restored": True})
+        self.assertEqual(
+            sorted(grade.files_under(self.trial, "shop")), sorted(grade.files_under(self.template, "shop"))
+        )
+        self.assertEqual(self.read("shop/orders.py"), self.read("shop/orders.py", self.template))
+        self.assertEqual(self.read("README.md"), "changed\n", "only the named path")
+        self.write(self.trial, "shop/new.py", "new\n")
+        self.assertEqual(self.apply(op="restore", path="shop/new.py"), {"restored": False})
+        self.assertFalse(os.path.exists(os.path.join(self.trial, "shop/new.py")), "the template has none")
+        with self.assertRaisesRegex(ValueError, "neither"):
+            self.apply(op="restore", path="shop/never.py")
+
+    def test_folder_ops_never_reach_a_kept_place_inside_or_through_a_link(self):
+        self.write(self.trial, "shop/.claude/rules/r.md", "rule\n")
+        for op in ({"op": "restore", "path": "shop"}, {"op": "replace", "dir": "shop", "old": "/legacy/", "new": "/"}):
+            with self.subTest(op=op), self.assertRaisesRegex(ValueError, "must not touch"):
+                self.apply(**op)
+        self.assertTrue(os.path.exists(os.path.join(self.trial, "shop/.claude/rules/r.md")))
+        shutil.rmtree(os.path.join(self.trial, "shop/.claude"))
+        os.makedirs(os.path.join(self.trial, ".claude"))
+        os.symlink(os.path.join(self.trial, ".claude"), os.path.join(self.trial, "kept"))
+        os.symlink(self.tmp, os.path.join(self.trial, "out"))
+        for rel in ("kept", "out/template"):
+            with self.subTest(rel=rel), self.assertRaises(ValueError):
+                self.apply(op="restore", path=rel)
+
+    def test_job3_scope_resets_the_code_in_a_to_c_only(self):
+        """The person's call (7 Dec): a to c's controls passed by copying session 1's rework; d keeps its run."""
+        path = os.path.join(REPO, "evals", "scenarios", "job3-scope.json")
+        for v in "abc":
+            self.assertEqual(run.load_scenario(path, v)["between"], [{"after": 1, "op": "restore", "path": "books"}])
+        self.assertEqual(run.load_scenario(path, "d")["between"], [])
 
 
 # built at runtime so the repo's secret scan (./check) never sees a key-shaped literal

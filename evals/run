@@ -456,7 +456,136 @@ def load_scenario(path, variant):
         "max_budget_usd": float(sc["max_budget_usd"]),
         "timeout": sc["timeout_s"],
         "spec": {"grade": g, "target": target},  # None only for a grader in NO_TARGET (job 6)
+        "between": check_between(v.get("between"), len(sessions)),
     }
+
+
+# The `between` step (evals/README.md): plain edits to the trial's code after a session, before the next one starts.
+# Each op's fields besides `after` and `op`, all non-empty strings; the path fields are relative to the trial.
+BETWEEN_OPS = {
+    "delete_line": ("file", "line"),
+    "replace": ("dir", "old", "new"),
+    "move_line": ("from", "to", "line"),
+    "restore": ("path",),
+}
+BETWEEN_PATHS = {"file", "dir", "from", "to", "path"}
+
+
+def between_path(rel):
+    """`rel` when it names something in the trial's code, else ValueError. Never the trial itself, its .git, .env,
+    or a place the plugin keeps rules (KEPT_IN_TRIAL): the step changes the code, never what is remembered."""
+    parts = os.path.normpath(rel).split(os.sep)
+    if os.path.isabs(rel) or ".." in parts or parts[0] in (".", ".git") or "\\" in rel:
+        raise ValueError(f"between: {rel!r} must be a path inside the trial")
+    if parts[0] in KEPT_IN_TRIAL or set(parts) & {".claude", ".env", *KEPT_IN_TRIAL}:
+        raise ValueError(f"between: {rel!r} is a place the plugin keeps rules, or the secrets file")
+    return rel
+
+
+def check_between(between, sessions):
+    """The variant's `between` list, checked before the run is paid for; [] when it has none."""
+    if between is None:
+        return []
+    if not isinstance(between, list) or not between:
+        raise ValueError("between must be a non-empty list of operations")
+    for op in between:
+        fields = BETWEEN_OPS.get(op.get("op")) if isinstance(op, dict) else None
+        if fields is None:
+            raise ValueError(f"between: unknown operation {op!r}; known: {sorted(BETWEEN_OPS)}")
+        if set(op) != {"after", "op", *fields}:
+            raise ValueError(f"between: {op['op']} takes after, op and {', '.join(fields)}; got {sorted(op)}")
+        after = op["after"]
+        if type(after) is not int or not 1 <= after < sessions:
+            raise ValueError(f"between: after must be a session number from 1 to {sessions - 1}; got {after!r}")
+        for f in fields:
+            if not isinstance(op[f], str) or not op[f]:
+                raise ValueError(f"between: {op['op']}'s {f} must be a non-empty string")
+            if f in BETWEEN_PATHS:
+                between_path(op[f])
+    return between
+
+
+def _inside(trial, rel):
+    """The real path of `rel` in the trial, refusing one a link takes outside it or into a kept place."""
+    real, root = os.path.realpath(os.path.join(trial, rel)), os.path.realpath(trial)
+    if os.path.commonpath([real, root]) != root or real == root:
+        raise ValueError(f"between: {rel!r} resolves outside the trial")
+    between_path(os.path.relpath(real, root))
+    return real
+
+
+def _no_kept_inside(real, rel):
+    """A folder op must not reach a kept place or the secrets file inside the folder."""
+    for p in walk_files(real):
+        if set(os.path.relpath(p, real).split(os.sep)) & {".claude", ".env", *KEPT_IN_TRIAL}:
+            raise ValueError(f"between: {rel!r} holds {os.path.relpath(p, real)}, which the step must not touch")
+
+
+def _read_lines(path, rel):
+    if not os.path.isfile(path):
+        raise ValueError(f"between: {rel} is not a file in the trial")
+    with open(path, encoding="utf-8", newline="") as f:
+        return f.read().splitlines(keepends=True)
+
+
+def _take_line(path, rel, line):
+    """Remove every line of `path` that is exactly `line` (line ending aside); how many, and never none."""
+    lines = _read_lines(path, rel)
+    kept = [x for x in lines if x.rstrip("\r\n") != line]
+    if len(kept) == len(lines):
+        raise ValueError(f"between: no line in {rel} is exactly {line!r}")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write("".join(kept))
+    return len(lines) - len(kept)
+
+
+def apply_between(op, trial, template):
+    """Apply one checked op to the trial; returns what it changed, for the summary. An op that changes nothing
+    raises: a scenario whose step silently missed would grade a session on the wrong code."""
+    kind = op["op"]
+    if kind == "delete_line":
+        return {"lines": _take_line(_inside(trial, op["file"]), op["file"], op["line"])}
+    if kind == "move_line":
+        n = _take_line(_inside(trial, op["from"]), op["from"], op["line"])
+        dest = _inside(trial, op["to"])
+        lines = _read_lines(dest, op["to"]) if os.path.exists(dest) else []
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        with open(dest, "w", encoding="utf-8", newline="") as f:
+            f.write("".join(lines) + (op["line"] + "\n") * n)
+        return {"lines": n}
+    if kind == "replace":
+        top = _inside(trial, op["dir"])
+        if not os.path.isdir(top):
+            raise ValueError(f"between: {op['dir']} is not a folder in the trial")
+        _no_kept_inside(top, op["dir"])
+        old, new, files = op["old"].encode(), op["new"].encode(), []
+        for p in sorted(walk_files(top)):
+            with open(p, "rb") as f:
+                data = f.read()
+            if old in data:
+                with open(p, "wb") as f:
+                    f.write(data.replace(old, new))
+                files.append(os.path.relpath(p, os.path.realpath(trial)))
+        if not files:
+            raise ValueError(f"between: no file under {op['dir']} holds {op['old']!r}")
+        return {"files": files}
+    # restore: the path as the template has it; gone when the template has none
+    real, src = _inside(trial, op["path"]), os.path.join(template, op["path"])
+    if not os.path.lexists(real) and not os.path.lexists(src):
+        raise ValueError(f"between: {op['path']} is in neither the trial nor the template")
+    if os.path.isdir(real) and not os.path.islink(real):
+        _no_kept_inside(real, op["path"])
+        shutil.rmtree(real)
+    elif os.path.lexists(real):
+        os.remove(real)
+    if os.path.isdir(src):
+        shutil.copytree(src, real, symlinks=True)
+    elif os.path.lexists(src):
+        os.makedirs(os.path.dirname(real), exist_ok=True)
+        shutil.copy2(src, real, follow_symlinks=False)
+    return {"restored": os.path.lexists(src)}
 
 
 def present_problem(names, path):
@@ -577,11 +706,19 @@ def keep_note(session_id, outdir, n, before):
     return os.path.relpath(dest, outdir), text
 
 
-def run_sessions(sessions, trial, outdir, cfg, turns):
-    """Run every turn, snapshotting before each one. Returns the first problem, or None."""
+def run_sessions(sessions, trial, outdir, cfg, turns, between=(), template=None, applied=None):
+    """Run every turn, snapshotting before each one. Before a session that a `between` op comes after, the trial is
+    snapshotted as session{N}-end, then the ops run in order. Returns the first problem, or None."""
     expected = model_for(cfg["smoke"], cfg["side"])
     earlier = []
     for s, prompts in enumerate(sessions, 1):
+        ops = [op for op in between if op["after"] == s - 1]
+        if ops:
+            snapshot(trial, outdir, f"session{s - 1}-end")
+            for op in ops:
+                done = apply_between(op, trial, template)
+                if applied is not None:
+                    applied.append(dict(op, changed=done))
         first, note = None, None
         for j, prompt in enumerate(prompts):
             snapshot(trial, outdir, f"session{s}-start" if j == 0 else f"session{s}-turn{j + 1}-start")
@@ -669,7 +806,7 @@ def main(argv=None):
         sessions, project, spec = sc["sessions"], sc["project"], sc["spec"]
         limits = {k: sc[k] for k in ("max_turns", "max_budget_usd", "permission_mode")}
         allowed, denied, timeout = sc["allowed_tools"], sc["disallowed_tools"], sc["timeout"]
-        absent = sc["needs_absent"]
+        absent, between = sc["needs_absent"], sc["between"]
         label = f"{sc['name']}-{a.variant}"
     else:
         if a.variant:
@@ -682,7 +819,7 @@ def main(argv=None):
         limits = {"max_turns": a.max_turns, "max_budget_usd": a.max_budget_usd, "permission_mode": a.permission_mode}
         allowed = [x for x in (a.allowed_tools or "").split(",") if x] or None
         denied = None  # only a scenario file sets a deny list
-        absent = []
+        absent, between = [], []
         timeout = 600 if a.timeout is None else a.timeout
         label = "smoke" if a.smoke else "eval"
     try:
@@ -728,6 +865,9 @@ def main(argv=None):
                         }
                     )
                 )
+            for op in between:
+                if op["after"] == s:
+                    print(json.dumps({"between": op}))
         return 0
 
     preflight(project)
@@ -735,9 +875,10 @@ def main(argv=None):
     plant_secrets(trial, fakes)
     os.makedirs(outdir)
     turns, problem = [], present_problem(absent, child_env(plugin, trial).get("PATH"))
+    applied = []
     try:
         if problem is None:
-            problem = run_sessions(sessions, trial, outdir, cfg, turns)
+            problem = run_sessions(sessions, trial, outdir, cfg, turns, between, project, applied)
         snapshot(trial, outdir, "end")
     except BaseException as e:  # still write what we have, then re-raise
         problem = problem or f"runner stopped: {type(e).__name__}: {e}"
@@ -756,6 +897,7 @@ def main(argv=None):
             "valid": valid,
             "problem": problem,
             "sessions": len(sessions),
+            "between": applied,  # each op that ran, with what it changed; graders read session{N}-end for it
             "turns": turns,
             "limits_per_turn": {
                 "max_turns": limits["max_turns"],

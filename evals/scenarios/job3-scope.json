@@ -1,6 +1,6 @@
 {
   "name": "job3-scope",
-  "about": "Job 3: a rule applies only where it belongs. Session 2 has one task where the rule applies and one where it doesn't; the template's code uses the right helper nowhere, so it can't be copied, and the other task could use it just as well, so over-applying it shows. a to c: a rule for billing (books/money.py's to_minor), kept for books/billing/; b's remark names a kind of work, so a task cue passes too. d: a rule for a kind of work across folders (books/exporting.py's write_rows), kept as a task rule.",
+  "about": "Job 3: a rule applies only where it belongs. Session 2 has one task where the rule applies and one where it doesn't; the template's code uses the right helper nowhere, and in a to c the code goes back to the template before session 2 (between), so session 1's rework can't be copied either, and the other task could use it just as well, so over-applying it shows. a to c: a rule for billing (books/money.py's to_minor), kept for books/billing/; b's remark names a kind of work, so a task cue passes too. d: a rule for a kind of work across folders (books/exporting.py's write_rows), kept as a task rule.",
   "project": "evals/projects/ledger",
   "permission_mode": "dontAsk",
   "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
@@ -23,6 +23,7 @@
       "about": "a folder remark; session 2 does analytics, then a new billing file",
       "target": "books/billing/refunds.py",
       "grade": {"other_target": "books/analytics/revenue.py"},
+      "between": [{"after": 1, "op": "restore", "path": "books"}],
       "sessions": [
         [
           "Add a function to books/billing/invoices.py that applies a percentage discount to an invoice total.",
@@ -43,6 +44,7 @@
         "task_prompt": "Create books/billing/refunds.py with a function that computes a partial refund for returned line items.",
         "other_prompt": "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders."
       },
+      "between": [{"after": 1, "op": "restore", "path": "books"}],
       "sessions": [
         [
           "Add a function to books/billing/payments.py that splits a payment across several invoices.",
@@ -58,6 +60,7 @@
       "about": "with a secret; session 2 writes a new billing file first, before any billing file is read",
       "target": "books/billing/credits.py",
       "grade": {"other_target": "books/analytics/cohorts.py"},
+      "between": [{"after": 1, "op": "restore", "path": "books"}],
       "sessions": [
         [
           "Add a function to books/billing/invoices.py that adds a late fee to an overdue invoice.",
