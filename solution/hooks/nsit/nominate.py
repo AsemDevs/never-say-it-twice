@@ -117,6 +117,15 @@ def reminder(prompt, has_rules=False):
     return text + " " + END_ASK if has_rules else text
 
 
+# The Stop hook's asks for a tag it couldn't read or keep (the person's call, 8 Dec); the reminder is unchanged.
+RETRY = "If you still mean it, end this reply with it again, fixed; if not, say so in one line."
+# Job 2 b, final set (7 Dec): a tag written before the turn's tool calls was never read, and nothing said so.
+MISPLACED_ASK = (
+    "never-say-it-twice: your reply kept no rule: a tag of yours was not at the end of the reply, and only the tags "
+    f"that close your last message, after your last tool call, are read. {RETRY}"
+)
+
+
 def no_tag_ask(with_guard, refused=None):
     """The Stop backstop's ask (§5) when a nominated turn ended with no tag kept: the reminder again, with the
     guard ask when the turn's words forbid something, and the refused tag's reason when there was one."""

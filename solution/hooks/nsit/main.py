@@ -509,8 +509,18 @@ def _no_tag(payload, event, rejects):
     try:
         note = _load_note(payload)
     except Skip:
-        return None
-    if note["prompt_id"] != payload.get("prompt_id") or note.get("nominated") is not True:
+        note = None
+    if note is None or note["prompt_id"] != payload.get("prompt_id") or note.get("nominated") is not True:
+        # a tag that isn't at the end is never read: one ask, so it isn't lost silently (the person's call, 8 Dec)
+        if any(r["reason"] == tags.NOT_AT_END for r in rejects):
+            log(event, "a tag before the end of the reply; asked once")
+            return nominate.MISPLACED_ASK
+        if rejects:  # a closing tag refused when parsed: its own reason, not "misplaced" (landing review)
+            log(event, f"a closing tag refused ({rejects[0]['reason']}); asked once")
+            return f"never-say-it-twice: your tag was refused: {rejects[0]['reason']}. {nominate.RETRY}"
+        if _earlier_tag(payload):
+            log(event, "a tag before the end of the reply; asked once")
+            return nominate.MISPLACED_ASK
         return None
     try:
         unguarded = _unguarded(_project_root(payload), note.get("restated"))
@@ -521,6 +531,43 @@ def _no_tag(payload, event, rejects):
         return _twice_ask(_project_root(payload), unguarded[0])
     log(event, "no tag in a nominated turn; asked once")
     return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
+
+
+# store.add refusals that come from the plugin's own note or record, not from the tag: Claude can't fix them
+_NOT_THE_TAGS = ("unusable date", "no source", "a lesson needs")
+_TRANSCRIPT_TAIL = 4 * 1024 * 1024  # bytes read from the end of the transcript: one turn's messages, not the session
+
+
+def _earlier_tag(payload):
+    """True when one of Claude's messages in this turn holds a tag: only the tags closing the last one are read.
+    The turn starts at the person's prompt, the last user entry with text; a transcript that can't be read is no
+    reason to ask."""
+    path = payload.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        return False
+    try:
+        with open(path, "rb") as f:
+            f.seek(max(0, f.seek(0, os.SEEK_END) - _TRANSCRIPT_TAIL))
+            # split on newlines only: str.splitlines() also cuts at U+2028, which JSONL keeps raw inside a line
+            lines = [raw.decode("utf-8", "replace") for raw in f.read().split(b"\n")]
+    except OSError:
+        return False
+    for line in reversed(lines):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue  # a line cut by the tail, or not JSON
+        if not isinstance(entry, dict) or entry.get("isSidechain") is True or entry.get("isMeta") is True:
+            continue
+        message = entry.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        listed = content if isinstance(content, list) else []
+        blocks = [b for b in listed if isinstance(b, dict) and b.get("type") == "text"]
+        if entry.get("type") == "user" and (isinstance(content, str) or blocks):
+            return False  # the person's prompt: anything before it is another turn
+        if entry.get("type") == "assistant" and any(tags.has_tag(b.get("text")) for b in blocks):
+            return True
+    return False
 
 
 def _unguarded(root, ids):
@@ -857,6 +904,10 @@ def on_stop(payload, event, kept=None):
             )
         if r.get("duplicate_of") and note.get("nominated") is True and r["duplicate_of"] not in restated:
             restated.append(r["duplicate_of"])  # said again: its second correction (job 5)
+        told = r.get("conflicts") or r.get("guarded") or r.get("duplicate_of") in restated
+        if not r["ok"] and not told and not (r["reason"] or "").startswith(_NOT_THE_TAGS):
+            # every other refusal is told back once, so a tag is never dropped silently (the person's call, 8 Dec)
+            asks.append(f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}")
     asks.extend(_twice_ask(root, rid) for rid in _unguarded(root, restated))
     if restated != list(note.get("restated") or []):
         note["restated"] = restated  # so the guard tag that answers the ask, in the stop after the block, counts

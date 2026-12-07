@@ -115,6 +115,9 @@ def valid_globs(globs):
     return ["*"] if any(g in _EVERYWHERE for g in globs) else globs
 
 
+NOT_AT_END = "not at the end of the reply"
+
+
 def _closing_tags(reply):
     """[(start, match or None)] for every `<nsit add` or `<nsit guard=`, and the set of starts that belong to the
     closing block."""
@@ -160,6 +163,11 @@ def _malformed(reply, start):
     return f"malformed tag: {problem}; the form is {form}"
 
 
+def has_tag(text):
+    """True when `text` holds a well-formed tag anywhere, at its end or not."""
+    return isinstance(text, str) and any(m for _, m in _closing_tags(text)[0])
+
+
 def parse(reply):
     """(adds, rejects): parse_all without the guard tags."""
     adds, _, rejects = parse_all(reply)
@@ -186,7 +194,7 @@ def parse_every(reply):
             rejects.append({"tag": raw, "reason": _malformed(reply, start)})
             continue
         if start not in closing:
-            rejects.append({"tag": raw, "reason": "not at the end of the reply"})
+            rejects.append({"tag": raw, "reason": NOT_AT_END})
             continue
         if m.re is _END_TAG:
             rid = (m.group(1) or m.group(2) or "").strip().lower()
