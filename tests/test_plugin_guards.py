@@ -102,10 +102,9 @@ class Parse(unittest.TestCase):
         self.assertEqual(guards.clean("Write(shop/platform/**)"), "Edit(shop/platform/**)")
         self.assertEqual(guards.clean("Bash(npm test:*)"), "Bash(npm test *)")
         self.assertIsNone(guards.clean("Edit(**)"))
+        # a guard holding a secret is refused, never kept: `… Bearer [redacted] …` would match no real command
         token = ps.fake_secrets()["github"]
-        cleaned = guards.clean(f"Bash(curl -H 'Authorization: Bearer {token}' *)")
-        self.assertIsNotNone(cleaned)
-        self.assertNotIn(token, cleaned)
+        self.assertIsNone(guards.clean(f"Bash(curl -H 'Authorization: Bearer {token}' *)"))
 
     def test_a_path_guard_keeps_a_bare_looking_folder_name(self):
         folder = str(uuid.uuid4())  # the bare pass would drop a UUID in prose; a glob is a path (§15 (c))

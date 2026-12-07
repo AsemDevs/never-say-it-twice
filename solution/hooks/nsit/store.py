@@ -355,6 +355,9 @@ def add(root, items, today):
         reason = None
         if globs is None:
             reason = "unsafe or empty scope"
+        elif any(scrub.scrub(g, bare=False) != g for g in globs):
+            # kept as `db/[redacted]/**`, a scope would load nowhere, unseen (a project `.env` value does this)
+            reason = "the scope holds a value the scrubber drops, so it can't be kept as written"
         elif it.get("moment") is not None and (when is None or globs != ["*"]):
             reason = "unusable moment"
         elif lesson is not None and (_empty(lesson["failed"]) or _empty(lesson["worked"])):
@@ -369,7 +372,6 @@ def add(root, items, today):
             results.append({"ok": False, "id": None, "file": None, "reason": reason, "note": None})
             continue
         assert globs is not None
-        globs = [scrub.scrub(g, bare=False) for g in globs]  # a glob is a path: never redacted out of its scope
         rid = f"r{next_id}"
         next_id += 1
         seen[normalise(text)] = rid

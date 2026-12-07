@@ -1,6 +1,10 @@
 """The scrubber (DECISIONS §15). Fake secrets are built at runtime in plugin_support."""
 
+import os
 import re
+import shutil
+import tempfile
+import threading
 import unittest
 
 import plugin_support as ps
@@ -1112,6 +1116,243 @@ class SecretFiles(unittest.TestCase):
 
     def test_no_anchor(self):
         self.assertIsNone(scrub.scrub_anchor(None))
+
+
+_ENV_TOKEN, _ = seeded(29)
+_RANDOM_16, _RANDOM_20, _TAIL = _ENV_TOKEN(16), _ENV_TOKEN(20), _ENV_TOKEN(16)
+_PEM_BODY = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC/xyz+abc"
+_SETTINGS = (
+    "# DB_PASSWORD=" + "oldvalue1\n"
+    "APP_ENV=production\nHOST=localhost\nPORT=3000\n"
+    'API_URL="https://api.example.com"\n'
+    "SESSION_DRIVER=database\nSESSION_COOKIE_AGE=1209600\nAUTH_TRUST_HOST=true\n"
+    "AUTH_URL=http://localhost:3000\nJWT_ALGORITHM=HS256\nTOKEN_TTL=86400\nDB_PASSWORD=none\nDB_PASS=abc\n"
+)
+
+# One row per case: the project's `.env`, a text, what must be gone from it and what must stay. Every row holds in
+# rule text (scrub), in a scope or a guard (scrub, bare=False) and in an anchor's literal (scrub_anchor).
+ENV_TABLE = [
+    # a value only the `.env` pass can catch
+    ("SMTP_PASS=tangerine\n", "No, the mail password is tangerine in production.", ["tangerine"], ["in production."]),
+    ("DB_PASSWORD=hunter\n", "password: hunter", ["hunter"], ["password:"]),
+    ("BASIC_AUTH=admin:hunter22\n", "http -a admin:hunter22 GET example.com", ["hunter22"], ["GET example.com"]),
+    ("REDIS_AUTH=myRedisPassw0rd\n", "redis-cli -a myRedisPassw0rd ping", ["myRedisPassw0rd"], ["redis-cli -a"]),
+    ('SECURE_AUTH_KEY="gr8 !salt words"\n', "salt is gr8 !salt words here", ["gr8 !salt words"], ["salt is"]),
+    ("SESSION_KEY=plainword\n", "the key plainword", ["plainword"], ["the key"]),
+    ("MAIL_PW=" + _RANDOM_20 + "  # local only\n", "local " + _RANDOM_20 + ".", [_RANDOM_20], ["local"]),
+    ("UPLOAD_ID=" + _RANDOM_16 + "\n", "upload " + _RANDOM_16 + " failed", [_RANDOM_16], ["upload", "failed"]),
+    ("export SESSION_SECRET='" + _RANDOM_20 + "'\n", "session " + _RANDOM_20, [_RANDOM_20], ["session"]),
+    # a value another pass would cut short goes whole
+    ('SMTP_PASSWORD="tangerines are orange"\n', "SMTP_PASSWORD=tangerines are orange", ["are orange"], ["SMTP"]),
+    ("API_SECRET=Xk9QmLpWzRtBnCvD8fGh$Tail9876\n", "x: Xk9QmLpWzRtBnCvD8fGh$Tail9876", ["Tail9876"], ["x:"]),
+    ("API_SECRET=secret_Xk9QmLpWzRtB$Tail9876\n", "use secret_Xk9QmLpWzRtB$Tail9876 now", ["Tail9876"], ["now"]),
+    ('COOKIE_SECRET="Strawberry cookie jar"\n', "COOKIE_SECRET: Strawberry cookie jar", ["cookie jar"], ["COOKIE"]),
+    # a value joined to a longer token: the passes judge the whole token first, as without a `.env`
+    ("API_TOKEN=Qz7Wd2Lp\n", "x: Qz7Wd2Lp-" + _TAIL + " and y", ["Qz7Wd2Lp", _TAIL], ["x:", "and y"]),
+    ("API_TOKEN=Qz7Wd2Lp\n", "the Qz7Wd2Lpx value", [], ["the Qz7Wd2Lpx value"]),  # inside a longer word: stays
+    # a value that reads as a key name, a scheme or a marker must not hide it from the other passes
+    ("DB_PASSWORD=password\n", "mysql --password=Str0ngPass99 shop", ["Str0ngPass99"], ["shop"]),
+    ("DB_PASSWORD=password\n", '{"password": "Str0ngPass99"}', ["Str0ngPass99"], []),
+    ("JWT_SECRET=secret\n", "client_secret=Xk9QmLpWzRtB", ["Xk9QmLpWzRtB"], []),
+    ("TOKEN_TYPE=Bearer\n", "Authorization: Bearer abc_def-ghi_jkl-mno_pqr", ["abc_def-ghi_jkl-mno_pqr"], []),
+    ("TOKEN_TYPE=OAuth\n", "Authorization: OAuth Xy7pq2Lm", ["Xy7pq2Lm"], []),
+    ("API_KEY_HEADER=X-Api-Key\n", "X-Api-Key: abc123", ["abc123"], []),
+    (
+        'PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n',
+        "-----BEGIN PRIVATE KEY-----\n" + _PEM_BODY + "\n-----END PRIVATE KEY-----",
+        [_PEM_BODY],
+        [],
+    ),
+    # accepted cost, pinned: such a value goes from the rule's wording too
+    ("DB_PASSWORD=password\n", "never log the password", ["password"], ["never log the"]),
+    # plain settings, a commented-out line, a short value and a longer word stay
+    (_SETTINGS, "never edit database/migrations by hand", [], ["database/migrations"]),
+    (_SETTINGS, "sessions last 1209600 seconds, tokens 86400, trust host is true", [], ["1209600", "86400", "true"]),
+    (_SETTINGS, "sign with HS256 at http://localhost:3000, keep none", [], ["HS256", "localhost:3000", "none"]),
+    (_SETTINGS, "Deploy to production on localhost via https://api.example.com", [], ["production", "api.example"]),
+    (_SETTINGS, "Old one was oldvalue1, see the abc module", [], ["oldvalue1", "abc module"]),
+    ("SMTP_PASS=tangerine\n", "Bring tangerines.", [], ["tangerines"]),
+]
+
+
+class ProjectEnv(unittest.TestCase):
+    """The project's own `.env` values (DECISIONS §15): one under a secret-looking name, or one that reads as random,
+    goes wherever it shows up, as an exact, whole match. Plain settings stay, so a rule's wording isn't eaten."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nsit-env-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.addCleanup(scrub.use_project, None)  # the other classes here run without a project
+
+    def write(self, name, text):
+        with open(os.path.join(self.tmp, name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_the_table(self):
+        for env, text, gone, kept in ENV_TABLE:
+            self.write(".env", env)
+            self.assertEqual(scrub.use_project(self.tmp), [])
+            for where, out in [
+                ("rule text", scrub.scrub(text)),
+                ("scope or guard", scrub.scrub(text, bare=False)),
+                ("anchor", scrub.scrub_anchor("src/app.py::" + text)),
+            ]:
+                with self.subTest(env=env, text=text, where=where):
+                    for g in gone:
+                        self.assertNotIn(g, out)
+                    for k in kept:
+                        self.assertIn(k, out)
+
+    def test_a_guard_or_scope_holding_a_value_is_refused_never_kept_broken(self):
+        # the landing review: `Edit(app/admin)` was kept as `app/[redacted]/**`, a guard that blocks nothing, and a
+        # scope `db/postgres/**` as one that loads nowhere; neither was reported
+        from nsit import guards, store
+
+        self.assertEqual(guards.clean("Edit(app/admin)"), "Edit(app/admin/**)")  # no `.env` yet
+        self.write(".env", "DB_PASSWORD=admin\nPOSTGRES_PASSWORD=postgres\n")
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.assertIsNone(guards.clean("Edit(app/admin)"))
+        self.assertIsNone(guards.clean("Bash(psql -U postgres *)"))
+        self.assertEqual(guards.clean("Edit(shop/platform)"), "Edit(shop/platform/**)")
+        item = {
+            "scope": ["db/postgres/**"],
+            "text": "Run migrations with the migrate script",
+            "why": "the raw SQL path skips the lock",
+            "said": "use the migrate script",
+            "until": None,
+            "anchor": None,
+            "guard": None,
+        }
+        [r] = store.add(self.tmp, [item], "2026-12-07")
+        self.assertFalse(r["ok"])
+        self.assertIn("scope", r["reason"])
+        self.assertFalse(os.path.isdir(os.path.join(self.tmp, store.RULES_DIR)))
+
+    def test_an_env_value_never_hides_what_the_other_passes_drop(self):
+        # Every 4+ character word of the text, other than the secret, sits under a secret name in the `.env`. Dropping
+        # any of them first hid a key name, a flag or a marker from the other passes, which then kept the secret.
+        ssh_body = "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQ"
+        for text, secret in [
+            ("admin_password: correcthorse99", "correcthorse99"),
+            ("export admin_password=hunter2", "hunter2"),
+            ("mytool --admin-password hunter22", "hunter22"),
+            ("admin-token: Xk3abcde", "Xk3abcde"),
+            ("postgres_password: letmein123", "letmein123"),
+            ("mysql root-password=s3cr3tpw", "s3cr3tpw"),
+            ("admin password: hunter22", "hunter22"),
+            ("curl -u admin:hunter22 https://example.com", "hunter22"),
+            ("Authorization: OAuth Xy7pq2Lm", "Xy7pq2Lm"),
+            ("-----BEGIN OPENSSH PRIVATE KEY-----\n" + ssh_body + "\n-----END OPENSSH PRIVATE KEY-----", ssh_body),
+        ]:
+            words = sorted({w for w in re.findall(r"[A-Za-z0-9]{4,}", text) if w not in secret})
+            env = "".join(f"W{i}_PASSWORD={w}\n" for i, w in enumerate(words))
+            self.write(".env", env + 'PHRASE_PASSWORD="admin password"\n')
+            self.assertEqual(scrub.use_project(self.tmp), [])
+            for where, out in [
+                ("rule text", scrub.scrub(text)),
+                ("scope or guard", scrub.scrub(text, bare=False)),
+                ("anchor", scrub.scrub_anchor("src/app.py::" + text)),
+            ]:
+                with self.subTest(text=text, where=where):
+                    self.assertNotIn(secret, out)
+
+    def test_an_anchor_value_cut_short_goes_whole(self):
+        self.write(".env", 'SMTP_PASSWORD="tangerines are orange"\n')
+        scrub.use_project(self.tmp)
+        out = scrub.scrub_anchor("config/smtp_password::tangerines are orange")
+        self.assertNotIn("orange", out)
+        self.assertTrue(out.startswith("config/smtp_password::"), out)
+
+    def test_known_gap_an_escaped_quote_cuts_the_value_short(self):
+        # read up to the first `"`, escaped or not, so the value as the program sees it isn't dropped
+        self.write(".env", 'DB_PASSWORD="s3cr\\"et99"\n')
+        scrub.use_project(self.tmp)
+        self.assertIn('s3cr"et99', scrub.scrub('the password is s3cr"et99 there'))
+
+    def test_known_costs_and_gap_of_what_is_left(self):
+        # accepted cost: any `[redacted]` in a text that holds a value whole counts as a cut in it, so a part of the
+        # value next to an unrelated one goes too; a value is matched with `_` as a break, so a key name is cut
+        self.write(".env", 'SMTP_PASSWORD="correct horse battery"\nDB_PASSWORD=admin\n')
+        scrub.use_project(self.tmp)
+        out = scrub.scrub("pw correct horse battery. Also API_KEY=Xk9QmLpWzRtBnCvD8fGh battery is low")
+        self.assertNotIn("battery is low", out)
+        self.assertEqual(scrub.scrub("set admin_password in config"), "set " + scrub.REDACTED + "_password in config")
+        # known gap: a value cut twice keeps its middle (no worse than with no `.env`)
+        token, _ = seeded(37)
+        a, b = "ghp_" + token(36), "ghp_" + token(36)
+        self.write(".env", f'DB_PASSWORD="alpha {a} middleword {b} omega"\n')
+        scrub.use_project(self.tmp)
+        self.assertIn("middleword", scrub.scrub(f"x alpha {a} middleword {b} omega y"))
+
+    def test_which_files_are_read(self):
+        self.write(".env", "SMTP_PASS=tangerine\n")
+        self.write(".env.local", "MAIL_PW=clementine\n")
+        self.write(".envrc", "export DEPLOY_TOKEN=kumquat9\n")
+        self.write(".Env.Prod", "PROD_TOKEN=yuzu4567\n")  # any case, as is_secret_file reads names
+        self.write(".env.example", "EXAMPLE_TOKEN=satsuma1\n")  # placeholders, not the project's secrets
+        self.write(".ENV.SAMPLE", "SAMPLE_TOKEN=mandarin\n")
+        os.mkdir(os.path.join(self.tmp, "app"))
+        self.write("app/.env", "NESTED_PASS=pomelo12\n")  # only the top folder is read
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        out = scrub.scrub("tangerine clementine kumquat9 yuzu4567 satsuma1 mandarin pomelo12")
+        self.assertEqual(out, " ".join([scrub.REDACTED] * 4) + " satsuma1 mandarin pomelo12")
+
+    def test_no_project_or_no_env_file_drops_nothing_more(self):
+        self.write(".env", "SMTP_PASS=tangerine\n")
+        scrub.use_project(self.tmp)
+        empty = tempfile.mkdtemp(prefix="nsit-env-empty-")
+        self.addCleanup(shutil.rmtree, empty)
+        for root in (None, empty):
+            with self.subTest(root=root):
+                self.assertEqual(scrub.use_project(root), [])
+                self.assertEqual(scrub.scrub("mail tangerine"), "mail tangerine")
+
+    def test_a_folder_or_named_pipe_named_like_an_env_file_is_reported_by_name_and_never_opened(self):
+        self.write(".env", "SMTP_PASS=tangerine\n")
+        os.mkdir(os.path.join(self.tmp, ".env.d"))
+        os.mkfifo(os.path.join(self.tmp, ".env.pipe"))  # an open would block until something writes to it
+        result = []
+        reader = threading.Thread(target=lambda: result.append(scrub.use_project(self.tmp)), daemon=True)
+        reader.start()
+        reader.join(5)
+        self.assertFalse(reader.is_alive(), "use_project blocked on a named pipe")
+        problems = result[0]
+        self.assertEqual(len(problems), 2, problems)
+        self.assertIn(".env.d", problems[0])
+        self.assertIn(".env.pipe", problems[1])
+        self.assertNotIn("tangerine", " ".join(problems))
+        self.assertEqual(scrub.scrub("tangerine"), scrub.REDACTED)  # the regular file still counts
+
+    def test_a_file_over_1_mb_is_reported_and_not_read(self):
+        self.write(".env", "SMTP_PASS=tangerine\n" + "#" * (1 << 20))
+        problems = scrub.use_project(self.tmp)
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn(".env", problems[0])
+        self.assertEqual(scrub.scrub("tangerine"), "tangerine")
+
+    def test_many_values_on_long_text_stay_fast(self):
+        token, _ = seeded(31)
+        self.write(".env", "".join(f"K{i}_TOKEN={token(20)}\n" for i in range(300)) + "SMTP_PASS=tangerine\n")
+        scrub.use_project(self.tmp)
+        for text in ["Xk9 " * 25000, "tangerine-" * 25000, "tangerine" + "-a" * 50000, "a-" * 50000 + "tangerine"]:
+            with self.subTest(text=text[:20]):
+                start = ps.time.monotonic()
+                scrub.scrub(text)
+                self.assertLess(ps.time.monotonic() - start, 1.0)
+
+    def test_what_is_left_of_a_value_cut_short_is_found_fast(self):
+        spaced = " ".join(["ab"] * 85)
+        self.write(".env", f'P_PASSWORD="{spaced}"\n')
+        scrub.use_project(self.tmp)
+        start = ps.time.monotonic()
+        scrub.scrub(spaced + " " + ("password: abcdefgh1 " + spaced[:200]) * 2000)
+        self.assertLess(ps.time.monotonic() - start, 1.0)
+
+    def test_a_run_of_spaces_in_a_value_reads_fast(self):
+        self.write(".env", "A_TOKEN=a" + " " * 500000 + "b\n")
+        start = ps.time.monotonic()
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.assertLess(ps.time.monotonic() - start, 1.0)
 
 
 if __name__ == "__main__":

@@ -378,6 +378,19 @@ class Secrets(Base):
                 self.assertNotIn(s, text, where)
         self.assertEqual(ps.files_containing(self.tmp, ps.secret_values()), [])
 
+    def test_a_value_from_the_projects_env_never_reaches_the_note_or_log(self):
+        # a plain word under a secret name: no other pass would drop it (the person's call, 7 Dec)
+        with open(os.path.join(self.project, ".env"), "w", encoding="utf-8") as f:
+            f.write("APP_ENV=production\nSMTP_PASS=" + "tangerine\n")
+        os.mkfifo(os.path.join(self.project, ".env.pipe"))  # logged by name, never opened
+        code, _, err = self.prompt("No, the mail password is tangerine in production. Remember to use the relay.")
+        self.assertEqual(code, 0)
+        note = self.note()["excerpt"]
+        self.assertNotIn("tangerine", note)
+        self.assertIn("production", note)
+        self.assertNotIn("tangerine", err + self.log())
+        self.assertIn(".env.pipe isn't a regular file", self.log())
+
     def test_a_crash_whose_message_holds_a_secret_is_scrubbed(self):
         # The data folder's path holds a token, and `sessions` is a file, so saving the note fails with an error
         # that quotes the path.

@@ -689,6 +689,17 @@ def _safely(event, handler, payload):
     return None
 
 
+def _use_project(payload):
+    """Tell the scrubber the project's folder, so the project's own `.env` values are dropped from all it keeps
+    (§15). Without a usable folder, nothing more is dropped; a file that couldn't be read is logged by name."""
+    try:
+        root = _project_root(payload)
+    except Skip:
+        root = None
+    for problem in scrub.use_project(root):
+        log("env", problem)
+
+
 def _write(text):
     sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
 
@@ -707,6 +718,7 @@ def main(argv):
     except Skip as e:
         log(event, e)
         return 0
+    _safely(event, _use_project, payload)
     if event == "SessionStart":
         # endings first, so a moment rule that just ended isn't shown
         lines = (_safely(event, on_endings, payload) or []) + (_safely(event, on_start, payload) or [])

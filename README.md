@@ -99,7 +99,7 @@ Only the plugin's hook scripts write these files. Claude hands rules over throug
 
 ## Secrets
 
-Everything the plugin keeps goes through one scrubber first: rule text, why, excerpts, scopes, guards, logs and session notes. It looks for things such as known key and token shapes, private-key blocks, passwords in URLs, bearer tokens, `Authorization` headers, curl logins, values after secret-sounding names and flags, and long random-looking strings, and replaces what it finds with `[redacted]`.
+Everything the plugin keeps goes through one scrubber first: rule text, why, excerpts, scopes, guards, logs and session notes. It looks for things such as known key and token shapes, private-key blocks, passwords in URLs, bearer tokens, `Authorization` headers, curl logins, values after secret-sounding names and flags, and long random-looking strings, and replaces what it finds with `[redacted]`. It also reads the `.env` files in your project's top folder, locally, and drops their values that sit under secret-looking names or look random, wherever they show up in what it keeps.
 
 It is a pattern scrubber, so it can't promise to catch every secret: a short or unusually written one can get through. It errs on the safe side, so some harmless values get dropped too, such as a git sha in prose. Avoid pasting secrets into a chat where you can. What it covers, and its measured gaps, are in [DECISIONS.md §15](DECISIONS.md).
 

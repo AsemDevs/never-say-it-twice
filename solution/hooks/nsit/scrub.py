@@ -2,14 +2,16 @@
 
 Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, the
 credential in an `Authorization:` header, curl's `-u user:password`, the value after a secret flag (`--token …`) or
-a secret name (short ones too), and long high-entropy values after `=` or `:` or standing alone in prose. Names are
-kept, values never.
+a secret name (short ones too), and long high-entropy values after `=` or `:` or standing alone in prose. It also
+drops the project's own `.env` values that sit under a secret-looking name or read as random, wherever they show up
+(use_project). Names are kept, values never.
 """
 
 import base64
 import math
 import os
 import re
+import stat
 
 REDACTED = "[redacted]"
 
@@ -490,11 +492,13 @@ def _bare(m):
     return REDACTED if _looks_random(value) or (has_letter and len(_DIGIT_RUN.findall(value)) >= 3) else m.group(0)
 
 
-def scrub(text, bare=True):
+def scrub(text, bare=True, source=None):
     """`text` with every secret replaced by REDACTED. None stays None. `bare=False` skips the bare pass, for a
-    scope glob or an anchor's path, so a path is never redacted out of a scope."""
+    scope glob or an anchor's path, so a path is never redacted out of a scope. `source` is the text as it was
+    before a caller cut it (scrub_anchor), for _drop_env_values."""
     if not text:
         return text
+    original = text if source is None else source
     text = _PRIVATE_KEY.sub(REDACTED, text)
     text = _URL_CREDENTIALS.sub("//" + REDACTED + "@", text)
     text = _BEARER.sub(lambda m: m.group(1) + REDACTED, text)
@@ -507,7 +511,11 @@ def scrub(text, bare=True):
     text = _drop_flag_values(text)
     text = _drop_named_values(text)
     text = _AFTER_ASSIGN.sub(_assign, text)
-    return _bare_pass(text) if bare else text
+    if bare:
+        text = _bare_pass(text)
+    # The project's `.env` values go last, so they can only take more: dropped first, a value that is part of a key
+    # name, a flag or a marker (`admin` in `admin_password`) hid it from the passes above, which kept the secret.
+    return _drop_env_values(text, original)
 
 
 def _bare_pass(text):
@@ -521,6 +529,168 @@ def is_secret_file(path):
     case-insensitive file system `.ENV` is `.env`."""
     name = os.path.basename(path.replace("\\", "/")).lower()
     return bool(_SECRET_FILE.match(name)) and not _NOT_SECRET_FILE.match(name)
+
+
+# The project's own `.env` values (the person's call, 7 Dec). A value under a secret-looking name (_env_secret_name),
+# or one that reads as random (_looks_random), goes wherever it shows up, as an exact match that isn't part of a
+# longer word or number. Plain settings (`production`, `localhost`, a port, a URL) stay, so a rule's wording isn't
+# eaten. Set once per hook call by use_project; empty until then. The line pattern takes the name and `=` only, and
+# the value is the rest, stripped: a pattern that also took the value was quadratic on a run of spaces in it.
+_ENV_LINE = re.compile(r"[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=")
+_ENV_MIN_VALUE = 4  # shorter values are too common to drop everywhere
+_ENV_MAX_BYTES = 1 << 20
+# In a `.env` these often open a group of settings (`SESSION_DRIVER`, `AUTH_URL`, `JWT_ALGORITHM`). So there they
+# say secret only as the name's last part (`REDIS_AUTH`) or right before `key` (`SECURE_AUTH_KEY`, `SESSION_KEY`).
+_ENV_GROUP_PARTS = frozenset(["auth", "session", "sid", "cookie", "jwt", "bearer", "otp"])
+# Only a token-shaped value is judged random, as after `=` (_AFTER_ASSIGN): a URL with a port has few vowels too.
+_ENV_TOKEN = re.compile(r"[A-Za-z0-9+/_.~-]+={0,2}")
+# What a pass left of a value it cut short is looked for only in values up to this long, which keeps that look cheap.
+_ENV_MAX_CUT = 256
+_ALNUM = re.compile(r"[A-Za-z0-9]")
+_env_values = ()  # (value, pattern), longest first
+
+
+def _env_secret_name(name):
+    """_secret_name for a `.env` name: a settings-group part counts only last, or right before `key`."""
+    if _SECRET_NAME.search(name):
+        return True
+    parts = [p.lower() for p in _NAME_PART.findall(name)]
+    return any(
+        p in _SECRET_PARTS and (p not in _ENV_GROUP_PARTS or i == len(parts) - 1 or parts[i + 1] == "key")
+        for i, p in enumerate(parts)
+    )
+
+
+def _env_dropped(name, value):
+    if len(value) < _ENV_MIN_VALUE:
+        return False
+    if _ENV_TOKEN.fullmatch(value) and _looks_random(value):
+        return True
+    # a number or a yes/no word is a setting whatever its name says (`TOKEN_TTL=86400`, `DB_PASSWORD=none`)
+    return _env_secret_name(name) and not value.isdigit() and value.lower() not in _LITERALS
+
+
+def use_project(root):
+    """Read the `.env*` files in the project's top folder (never `.env.example`, `.sample` or `.template`), and drop
+    their secret values from everything scrubbed after this. None clears them. Returns one line per problem, naming
+    the file, never a value."""
+    global _env_values
+    _env_values = ()
+    if root is None:
+        return []
+    try:
+        names = sorted(n for n in os.listdir(root) if n.lower().startswith(".env") and is_secret_file(n))
+    except OSError as e:
+        return [f"could not list the project folder for .env files ({type(e).__name__}); their values aren't dropped"]
+    values, problems = set(), []
+    for name in names:
+        text, problem = _read_env(os.path.join(root, name), name)
+        if problem:
+            problems.append(problem)
+            continue
+        for line in text.splitlines():
+            m = _ENV_LINE.match(line)
+            if m:
+                value = _env_value(line[m.end() :].strip())
+                if _env_dropped(m.group(1), value):
+                    values.add(value)
+    _env_values = _env_patterns(values)
+    return problems
+
+
+def _read_env(path, name):
+    """(text, None), or (None, a problem). Only a regular file under 1 MB is opened: a named pipe would block every
+    hook call. The open doesn't wait either, and the type is checked again on what was opened."""
+    skipped = "its values aren't dropped"
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None, f"{name} isn't a regular file, so it wasn't read; {skipped}"
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
+        with os.fdopen(fd, "rb") as f:
+            info = os.fstat(f.fileno())
+            if not stat.S_ISREG(info.st_mode):
+                return None, f"{name} isn't a regular file, so it wasn't read; {skipped}"
+            if info.st_size > _ENV_MAX_BYTES:
+                return None, f"{name} is over 1 MB, so it wasn't read; {skipped}"
+            data = f.read(_ENV_MAX_BYTES + 1)
+    except OSError as e:
+        return None, f"could not read {name} ({type(e).__name__}); {skipped}"
+    if len(data) > _ENV_MAX_BYTES:
+        return None, f"{name} is over 1 MB, so it wasn't read; {skipped}"
+    return data.decode("utf-8", "replace"), None
+
+
+def _env_value(raw):
+    """A `.env` value as the program sees it: quotes taken off, or a trailing ` # comment` cut."""
+    if raw[:1] in ("'", '"'):
+        end = raw.find(raw[0], 1)
+        return raw[1:end] if end > 0 else raw[1:]
+    return raw.split(" #", 1)[0].split("\t#", 1)[0].rstrip()
+
+
+def _env_patterns(values):
+    # longest first, so a value that holds a shorter one goes whole
+    return tuple(
+        (v, re.compile(r"(?<![A-Za-z0-9])" + re.escape(v) + r"(?![A-Za-z0-9])"))
+        for v in sorted(values, key=len, reverse=True)
+    )
+
+
+def _drop_env_values(text, original):
+    """Drop each `.env` value that was whole in `original` from `text`, the passes' output. A value a pass cut short
+    (a passphrase after its name loses its first word; `…$Tail9876` its head) loses what is left of it too: a part
+    of the value right before or right after a REDACTED."""
+    for value, pattern in _env_values:
+        if value not in original:  # a plain `in` first: most text holds none of them, and it costs next to nothing
+            continue
+        text = pattern.sub(REDACTED, text)
+        if len(value) <= _ENV_MAX_CUT and REDACTED in text:
+            text = _drop_what_is_left(text, value)
+    return text
+
+
+def _drop_what_is_left(text, value):
+    out, pos = [], 0
+    i = text.find(REDACTED)
+    while i != -1:
+        j = i + len(REDACTED)
+        before, after = _left_before(text, pos, i, value), _left_after(text, j, value)
+        if (before or after) and before + after < len(value):
+            out.append(text[pos : i - before] + REDACTED)
+            pos = j = j + after
+        i = text.find(REDACTED, j)
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def _left_before(text, floor, end, value):
+    """The length of the longest proper start of `value` that ends at `end` and starts a word, or 0."""
+    for n in range(min(len(value) - 1, end - floor), 0, -1):
+        start = end - n
+        if (
+            text[start] == value[0]
+            and text.startswith(value[:n], start)
+            and _ALNUM.search(value, 0, n)
+            and not (start and text[start - 1].isalnum())
+        ):
+            return n
+    return 0
+
+
+def _left_after(text, start, value):
+    """The length of the longest proper end of `value` that starts at `start` and ends a word, or 0."""
+    if start >= len(text):
+        return 0
+    for k in range(1, len(value)):
+        end = start + len(value) - k
+        if (
+            value[k] == text[start]
+            and text.startswith(value[k:], start)
+            and _ALNUM.search(value, k)
+            and not (end < len(text) and text[end].isalnum())
+        ):
+            return len(value) - k
+    return 0
 
 
 def scrub_anchor(anchor):
@@ -544,4 +714,6 @@ def scrub_anchor(anchor):
         if core and _short_secret(core, False):
             literal = literal[: short.start(1)] + REDACTED + literal[short.start(1) + len(core) :]
     # no pass consumes a leading `:` (each needs a word before it, or keeps the `:` it matched), so [1:] drops it
-    return scrub(path, bare=False) + sep + _bare_pass(scrub(":" + literal, bare=False)[1:])
+    # the `.env` values are looked for in the literal as written, before its first value was cut above
+    literal = _bare_pass(scrub(":" + literal, bare=False, source=anchor)[1:])
+    return scrub(path, bare=False) + sep + _drop_env_values(literal, anchor)

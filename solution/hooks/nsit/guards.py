@@ -67,14 +67,17 @@ def text(parsed):
 
 
 def clean(guard):
-    """The guard to keep, scrubbed and in its one form, or None when it isn't usable. A path guard is scrubbed as a
-    glob is (no bare pass, §15 (c)), so a path is never redacted out of it; a command guard gets the full scrub."""
+    """The guard to keep, in its one form, or None when it isn't usable. A path guard is checked as a glob is (no bare
+    pass, §15 (c)), so a path is never redacted out of it; a command guard gets the full scrub. A guard the scrubber
+    would change is refused, never kept: `app/[redacted]/**` would match nothing and block nothing, unseen (a project
+    `.env` value such as `DB_PASSWORD=admin` does this to `Edit(app/admin)`), and the no-guard ask then fires."""
     parsed = parse(guard)
     if parsed is None:
         return None
     kind, pattern = parsed
-    again = parse(text((kind, scrub.scrub(pattern, bare=(kind == "bash")))))
-    return text(again) if again is not None else None
+    if scrub.scrub(pattern, bare=(kind == "bash")) != pattern:
+        return None
+    return text(parsed)
 
 
 # The glob matcher: a copy of evals/grade.py's glob_match (the plugin can't import eval code). A contract test

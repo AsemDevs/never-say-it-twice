@@ -393,14 +393,6 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - a passphrase after a secret-sounding name can be kept, whole or in part (`password: correct horse battery staple` is kept whole, because its first word is under 8 characters).
 
   Both are in the README's Known limits until then, and come out of it when they're fixed.
-- [ ] **The project's own `.env` values** (DECISIONS §15), split out of the hardening. The last version and its tests are in the trials folder's `env-values/`. Built test-first around **one table test**: rows of `.env` line, text, and what must go or stay. It starts with every case the three reviews raised:
-  - a value that is a key name or a marker (`DB_PASSWORD=password`, `TOKEN_TYPE=Bearer`, a PEM's first line) must not hide that name from the other passes;
-  - a value another pass would cut short (a passphrase, `…$Tail9876`, `secret_…$Tail9876`, `Strawberry cookie jar`) goes whole;
-  - plain settings under settings-group names (`SESSION_DRIVER=database`, `AUTH_URL=http://localhost:3000`, `TOKEN_TTL=86400`) stay, in rule text, scopes, guards and anchors;
-  - `REDIS_AUTH`, `BASIC_AUTH`, `SECURE_AUTH_KEY` and `SESSION_KEY` still count as secret;
-  - a named pipe or folder named `.env*` is never opened.
-
-  The design to start from: every value is dropped first, while whole, except a single-word value (letters, digits, `_`) that is a secret name, `bearer` or `basic`, or a PEM marker line, which is dropped last. The README's sentence says only what it does: values under secret-looking names, and random-looking ones.
 - [ ] **Command-line shapes the scrubber misses** (the second hardening's fix checks, 7 Dec), pinned in `KnownGaps`: a curl `-u` login after a multi-line quoted body, a single-quoted value starting with `$`, spaces after a `\` line end, values in an argv list, an escaped space inside a value, an unclosed quote, a curl login or secret-flag value starting with `-` (a fix for the curl one broke `-u --user\` over a continued line and was undone).
 - [ ] **The new secret-name parts reach code** (DECISIONS §15): after `auth`, `session` or `jwt` names, `auth::verify_token`, `session: AsyncSession` and Laravel's `Auth::attempt(…)` are dropped, and a command guard like `Bash(npm run auth:generate-keys*)` loses its tail and never matches. Pin or narrow, test first.
 - [ ] **The widened word list's edges** (its review, 7 Dec):
