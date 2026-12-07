@@ -330,9 +330,22 @@ class Speed(unittest.TestCase):
         scrub.scrub("x" + "." * 100000)
         scrub.scrub("aB3/" * 25000)
         scrub.scrub("0a" * 50000 + "/")
-        scrub.scrub(("ab12" * 8 + "-") * 3000)
         scrub.scrub(("ab12" * 8 + " ") * 3000)
         self.assertLess(ps.time.monotonic() - start, 1.0)
+
+    def test_a_long_run_of_words_joined_by_dots_or_dashes_is_linear(self):
+        # the credentials-in-a-URL pass scanned from every word start to the end of the run (CI: 2.9 s, 7 Dec)
+        start = ps.time.monotonic()
+        scrub.scrub(("ab12" * 8 + "-") * 3000)
+        scrub.scrub("aB3." * 25000)
+        self.assertLess(ps.time.monotonic() - start, 0.5)
+
+    def test_url_credentials_with_a_long_scheme(self):
+        token, _ = seeded(15)  # its own seed: the shared one feeds the fake secrets
+        secret = token(16)
+        for scheme in ["postgresql+psycopg2", "oracle+cx_oracle", "redshift+redshift_connector", "a" * 32]:
+            with self.subTest(scheme=scheme):
+                self.assertNotIn(secret, scrub.scrub(scheme + "://deploy:" + secret + "@example.com/x"))
 
 
 class SecretFiles(unittest.TestCase):

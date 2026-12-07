@@ -25,7 +25,9 @@ _SHAPES = re.compile(
 _PRIVATE_KEY = re.compile(
     r"-{5}BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}.*?(?:-{5}END [A-Z ]*PRIVATE KEY(?: BLOCK)?-{5}|\Z)", re.DOTALL
 )
-_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+.-]*:/{2})[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
+# The scheme is capped at 32 characters (`postgresql+psycopg2` is 19): uncapped, a scan from every word start over
+# a long run of letters, digits, `.` and `-` was quadratic. It takes `_` for SQLAlchemy drivers (`oracle+cx_oracle`).
+_URL_CREDENTIALS = re.compile(r"\b([a-z][a-z0-9+._-]{0,31}:/{2})[^/\s:@]+:[^/\s@]+@", re.IGNORECASE)
 _BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*", re.IGNORECASE)
 # Basic auth: base64 that holds a digit, `+`, `/` or `=`, so "basic configuration" stays.
 _BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}", re.IGNORECASE)
