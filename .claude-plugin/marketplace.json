@@ -6,7 +6,7 @@
     {
       "name": "never-say-it-twice",
       "source": "./solution",
-      "description": "Keeps the corrections you make in passing as project rules, with why, your words and the date, scoped to the files they apply to, and blocks a guarded rule from being broken again. Hooks only: no model or network calls."
+      "description": "Keeps the corrections you make in passing as project rules, with why, your words and the date, loaded only where they apply: some files, a kind of work, or a moment. Ends a rule when its date, branch or code is gone, learns from a command that failed, refuses repeats and proposes CLAUDE.md fixes it applies only on your yes, and blocks a guarded rule from being broken again. Hooks only: no model or network calls."
     }
   ]
 }

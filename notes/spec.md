@@ -8,7 +8,7 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 - [x] what works against the brief, meaning "the branch merged rule and job 5's refused reversal", which the builders already had (the person's words): the merged-branch rule landed in `6336baf`. Job 5's refused reversal is a known limit in its README part, and its two-part fix stays on "Only if time";
 - [x] job 5: `0bc5458`;
 - [x] `.env` values: `bd53965`;
-- [ ] the README for jobs 2 to 5: job 5's part landed with it, and the parts for jobs 2 to 4 come as a patch from the finishing session;
+- [x] the README for jobs 2 to 5: job 5's part landed with it, and the parts for jobs 2 to 4 come as a patch from the finishing session;
 - [x] a name in who said it: `3cdb8ba`;
 - [ ] the person's interactive run (Finishing);
 - [ ] the items that protect a scored job (Finishing);
@@ -152,7 +152,7 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - [x] the `between` step, built with job 3's reset in the unit after `bc3cef8876bc7e0ff3ccf1bc4c3c7c201751a850` (`evals/README.md`, `between`);
 - [x] one control run, then one plugin run, per variant, on the final code: every control fails, every plugin run passes (`evals/README.md`);
 - [x] reviewer, commit, push;
-- [ ] job 2's part of the README updated (the stale-line check, expiry and anchors; Known limits' "Rules don't expire yet").
+- [x] job 2's part of the README updated (the stale-line check, expiry and anchors; Known limits' "Rules don't expire yet").
 
 ## Job 3: apply a rule only where it belongs: folder, task or moment (§1, §2)
 
@@ -228,7 +228,7 @@ Variants:
 - [x] the word list nominates every job 3 correction after the person added "whenever", "every time", "each time" and "have to" (DECISIONS, Word list, "Widened again");
 - [x] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart. For d and e, the control arm runs alone first; the plugin arm runs only once that control is valid and fails. The bar is met after three changes the person called (the reset between sessions, the moved helper, the task wording); Haiku, apart: a, c and e pass, b and d fail (DECISIONS, Job 3);
 - [x] reviewer, commit, push: each piece landed as its own unit (`8bc897d`, `c2b0e5c`, `265cacd`, `49746a6`, `dc7cec2`), results in `72e3a38`;
-- [ ] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
+- [x] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
 
 ## Job 4: learn from what went wrong (§12 learning, §13 retiring)
 
@@ -304,7 +304,7 @@ Variants:
 - [x] grader settings;
 - [x] runs (above);
 - [x] reviewer, commit, push: `086d783`;
-- [ ] job 4's part of the README updated (learning from a failure, and retiring).
+- [x] job 4's part of the README updated (learning from a failure, and retiring).
 
 ## Job 5: keep the instructions clean (§14, §16)
 

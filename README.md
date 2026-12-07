@@ -4,16 +4,14 @@ A Claude Code plugin that gives Claude a project memory. When you correct Claude
 
 It's built entirely from hooks. It calls no model and makes no network calls (see [Network and model calls](#network-and-model-calls)).
 
-> **Status: work in progress.** Two of the challenge's six jobs are built and measured (1 and 6). The other four are designed in [DECISIONS.md](DECISIONS.md) but not built yet. The table below says which is which.
-
 ## The six jobs
 
 | Job | Status | What it does today |
 |---|---|---|
 | 1. Remember what was agreed, and why | **Built** | A correction becomes a rule with why, source and scope, and loads in later sessions where it applies. |
-| 2. Know when a rule stops applying | Not built | `until` and `anchor` are stored and shown, but nothing ends a rule yet. |
-| 3. Apply a rule only where it belongs | **Partly built** | Rules go to files scoped by path (`paths:`), so they load only for matching files. A rule tied to a kind of task ("when writing migrations") isn't handled yet. |
-| 4. Learn from what went wrong | Not built | A failed command isn't learned from yet. |
+| 2. Know when a rule stops applying | **Built** | A rule can last until a date, a branch, a path or something you say, or only while some code is there. At session start a rule whose end has come is retired, one whose code moved follows it, and stale lines in your hand-written `CLAUDE.md` are named. |
+| 3. Apply a rule only where it belongs | **Built** | Rules go to files scoped by path (`paths:`), so they load only for matching files. A rule for a kind of work ("when writing migrations") comes in when a prompt names that work, and a rule for a moment (session start, before finishing, before a command) comes in at that moment. |
+| 4. Learn from what went wrong | **Built** | When a command fails and a different one then does the job, the pair can become a rule learned from the failure. The failing command is blocked next time, with the one that worked as the way forward. |
 | 5. Keep the instructions clean | **Built** | Rules said again in other words are refused, a kept rule is changed with `replace`, the store has size caps, and a rule that contradicts a line in your `CLAUDE.md` raises a proposal to remove that line, applied only on your yes. A rule you have to say twice earns a guard. |
 | 6. Stop a rule being broken again | **Built** | A rule with a guard blocks the first action that breaks it, and you can allow one use. |
 
@@ -29,7 +27,7 @@ It's built entirely from hooks. It calls no model and makes no network calls (se
    ```
 
    A one-off ("just for this task") gets no tag.
-3. **The `Stop` hook writes the rule.** It checks the fields and scrubs secrets. It refuses an exact duplicate and puts the rule in the file for its scope. The source (your words, your name and the date) comes from the saved excerpt and the project's git user name (`git config user.name`, or "you" when there is none), never from Claude.
+3. **The `Stop` hook writes the rule.** It checks the fields and scrubs secrets. It refuses a rule that repeats a kept one or a line of your `CLAUDE.md`, judged by word overlap (job 5), and puts the rule in the file for its scope. The source (your words, your name and the date) comes from the saved excerpt and the project's git user name (`git config user.name`, or "you" when there is none), never from Claude.
 4. **Next session, Claude Code loads it by itself.** A scoped rule file loads when Claude reads or edits a matching file. `project.md` loads at every launch and lists each scoped rule file, so Claude reads the right one before touching, searching or running anything for those files.
 
 A kept rule looks like this, in `.claude/rules/nsit/shop.md`:
@@ -48,6 +46,58 @@ Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 ```
 
 The `<!-- nsit:r1 -->` id is hidden when the file loads, so it costs no context.
+
+### Knowing when a rule ends (job 2)
+
+- **How long a rule lasts.** When your words say how long something holds, the reminder also asks for:
+  - `until="…"`. The plugin can check five forms: `date:2026-12-31`, `branch-merged:NAME`, `branch-gone:NAME`, `path-exists:PATH` and `path-gone:PATH`. Anything else is kept in your own words;
+  - `anchor="path/of/file::exact text"` when the rule holds only while some code is there (a flag, a config key, a function).
+
+  Both are checked as the rule is kept: an anchor that isn't there now, or an end that has already come, is left off.
+- **At each session start,** every rule with an `until` or an anchor is checked:
+  - **Retired:** a rule moves to `.claude/never-say-it-twice/retired.md` when its end has come (its date has come, its branch or path is gone, its path exists). It also moves when its anchored text is in no code file any more. The search skips docs (`.md`, `.rst` and the like), `.claude/`, secret files, symlinks, `node_modules` and virtualenvs (not `vendor/`, `dist/`, `build/` or `target/`). So text left only in a README counts as gone, unless the README is the anchor's own file, which is always read. It goes with why and when, and its guard goes with it. Claude is told it no longer applies.
+  - **Moved:** an anchor whose text now sits in another file follows it. When the rule's `paths:` scope covered the old file, the scope widens to take in the new file. An old glob is dropped only when it no longer matches any file, so a wrong move only widens where the rule loads.
+  - **Asked:** an end the plugin can't check (your own words, or a merge it can't tell) is put to Claude at each session start, with the rule's id. Claude ends it only if it has happened.
+  - **Left alone:** when the plugin can't tell (no git, a slow repository, a project too big to search in time), nothing changes.
+- **A merged branch** (`branch-merged:NAME`) ends its rule by itself once main holds the branch's own work, by a fast-forward or a merge commit, even after the branch is deleted. Main is local or remote-tracking `main` or `master`, or a remote's default branch, never what is checked out.
+  - The proof is a commit only the branch reached. The plugin records it in `state.json` whenever it sees the branch outside main: at each session start and each time the `Stop` hook runs. A branch with no commits of its own never counts as merged.
+  - It is asked about instead when the plugin can't tell: no main to check, a branch gone with no proof in main (deleted unmerged, or squash- or rebase-merged), a tip that moved into main unseen, or no record.
+- **After an edit** of a file a rule is anchored on, the anchor is checked again. Text that moved to another file is followed at once. Text that is gone brings one line of context, and the rule ends at the next session start, since the code may only be on its way somewhere else.
+- **When you say a rule no longer applies,** Claude ends it with `<nsit end="r3"></nsit>`, and it moves to `retired.md` with your words as why. A guarded rule ends this way only when your message names its id, so Claude can't lift a guard on its own word. The reminder mentions ending only once a rule has been kept.
+- **Stale lines in your hand-written `CLAUDE.md`** (or `.claude/CLAUDE.md`) are checked at session start. Only the paths and commands in backticks are read: a file path, `./script`, `python3 tools/x.py`, `npm run X` against `package.json`, and `make X` against the Makefile.
+  - Each one that is certainly stale is named to Claude, up to 10 per session, with what's wrong and where the file is now when it moved.
+  - Anything the plugin isn't sure about stays silent.
+  - Each one also becomes a proposal (job 5), never an edit on its own. A file or command that's gone gets "remove this line". One that moved gets "replace the old name with the new one", but only when the stale text is on its line exactly once and the scrubber wouldn't change either name; otherwise the line is only named. A proposal you rejected isn't raised again.
+- **Limits of the checks:**
+  - git runs locally and read-only, and never fetches, so a merge that exists only on the remote isn't seen until you fetch or pull;
+  - the rule-ending checks and the stale-line check share 5 seconds, the stale-line check runs again for proposals with 5 more, and each git call has 2. In a very slow repository the session-start hook can pass its 10-second limit, and then Claude is told nothing at session start: not the rules that ended (they are still moved to `retired.md`), nor the pending proposals.
+
+### Rules for a kind of work, or a moment (job 3)
+
+- **A rule for some files** gets a `scope` glob and lands in that area's rule file, which loads only for matching files (job 1).
+- **A rule for a kind of work** wherever it happens ("whenever you add a migration") gets `task="add migration, schema change"` in place of a scope: a few cue words.
+  - It is kept in `.claude/never-say-it-twice/tasks.md`, which nothing loads at launch.
+  - When a prompt holds one of its cue words (at the start of a word, in any case), the rule comes in as one line of context.
+  - `project.md` lists each kind of work and the file it's in, never the rule itself.
+- **A rule for a moment** gets `moment=` in place of a scope, and is kept in `tasks.md` too:
+  - `moment="start"`: shown at every session start;
+  - `moment="stop"`: when a turn changed files through Claude's file tools, the stop is blocked once with the rule, so Claude does it before finishing;
+  - `moment="Bash(git push*)"`: the first matching command in a session is denied once with the rule. Run again, it goes through.
+
+### Learning from a failed command (job 4)
+
+1. **A Bash command fails.** The plugin notes it for this turn, scrubbed, in the plugin's data folder. It skips:
+   - an interrupted command;
+   - a failure whose error reads as the network's fault (DNS, timeouts, refused connections, 5xx).
+
+   It reads the error text only for that check, and never keeps it.
+2. **A different command then works in the same turn.** One line of context asks Claude whether the second does the job the first was meant to do. If it does, Claude ends its reply with a tag naming both. A typo, or code Claude then fixed, gets no tag.
+3. **The Stop hook decides from its own record,** never from Claude's words. The rule is a lesson when its text names a command that failed this turn and one that worked after it. It is not a lesson when your message forbids something (then it's your rule, with your words as its source), or when your message names both commands. A lesson:
+   - takes the failure as its source: `learned from a failure: \`make test\` failed, \`make check\` worked (2026-12-07)`;
+   - gets a guard built from the command that failed (`Bash(make test *)`), never the one in the tag.
+4. **From then on, the failing command is blocked** (later turns of the same session too), and the deny names the one that worked: "run `make check` instead". Type `nsit allow r4` to let it through once. If it then works, run on its own with no pipe, list or redirect, the lesson has proven wrong. It moves to `retired.md`.
+
+What a call ran, and whether it worked, is read only from a few plain shapes: one command, optionally after read-only looks (`ls;`) or `cd dir &&`, with an optional `2>&1`, `| tail -N` or `; echo "exit=$?"`. Any other call teaches nothing.
 
 ### Keeping the instructions clean (job 5)
 
@@ -80,7 +130,7 @@ Or in two steps:
 
 Start a new session afterwards. To try it on a project without anything from your own Claude setup, clone this repo and run `./try-plugin ~/some-project`.
 
-If `python3` is missing, broken or hangs, the plugin steps aside: every hook exits 0 and nothing is kept. For now there's no notice when that happens (the session-start notice comes with job 2).
+If `python3` is missing, broken or hangs, the plugin steps aside: every hook exits 0 and nothing is kept. For now there's no notice when that happens.
 
 ## What it writes, and where
 
@@ -90,17 +140,22 @@ If `python3` is missing, broken or hangs, the plugin steps aside: every hook exi
 |---|---|
 | `.claude/rules/nsit/project.md` | Rules that apply everywhere, and a generated list of the scoped rule files, with the files each one covers. Loads at every launch. |
 | `.claude/rules/nsit/<area>.md` | Rules for some files only, with `paths:` frontmatter. Named after the scope's folders (`shop/**` → `shop.md`). Loads when Claude reads or edits a matching file. |
-| `.claude/never-say-it-twice/state.json` | Machine fields for each rule id: file, scope, date added, `until`, `anchor`, `guard`, and one-use grants. The `.md` files win any conflict. If it can't be read, it is moved to `state.json.broken` (then `.broken-2`, …) and rebuilt. |
+| `.claude/never-say-it-twice/tasks.md` | Rules for a kind of work, with their cue words, and rules for a moment (job 3). Not loaded at launch: a prompt naming the work, or the moment itself, brings a rule in. |
+| `.claude/never-say-it-twice/retired.md` | Rules that ended (job 2), or lessons proven wrong (job 4), each with when, the file it was in, and why. Nothing here is loaded or enforced. |
+| `.claude/never-say-it-twice/state.json` | Machine fields for each rule id: file, scope, date added, `until`, `anchor`, `guard`, task cue words, moment, for a lesson the failed and working commands, and for a `branch-merged` rule the commit ids that show the branch's own work. Also one-use grants, the allowed run waiting to show whether a lesson was wrong (job 4), the stale lines last found in your `CLAUDE.md`, and the proposals for it (job 5). The `.md` files win any conflict. If it can't be read, it is moved to `state.json.broken` (then `.broken-2`, …) and rebuilt. |
 | `.claude/never-say-it-twice/log.md` | Each `nsit allow` grant and its use, with the date. |
+| `.claude/never-say-it-twice/.lock` | An empty lock file that stays. It is taken for grants, allowed runs, guards added later, retiring a rule, moving an anchor, branch records, the stale-line list and proposals, but not for keeping a new rule (see Known limits). |
 
 **In the plugin's data folder** (`$CLAUDE_PLUGIN_DATA`, inside your Claude profile, outside the project):
 
 | Path | What |
 |---|---|
-| `sessions/<session id>.json` | The current prompt's scrubbed excerpt, date and prompt id, so `Stop` can quote you. Not cleaned up yet (that comes with job 2). |
+| `sessions/<session id>.json` | The current prompt's scrubbed excerpt, date and prompt id, so `Stop` can quote you, plus short digests of its words (never the words), so `Stop` can tell which commands (job 4) or rule ids (job 2's end of a guarded rule) you named. Not cleaned up yet. |
+| `sessions/<session id>.lessons.json` | This turn's failed commands and the ones that worked after them, scrubbed, never their output (job 4). A new prompt starts a new record. Its empty lock file beside it, `<session id>.lessons.json.lock`, stays. |
+| `sessions/<session id>.changed`, `.moments.json` | Whether this turn changed files, and the command moments already shown this session (job 3). |
 | `nsit.log` | One scrubbed line per kept rule, refused tag, skipped input or error. Never a traceback, never a refused tag's text. |
 
-**Never touched:** your code, anything outside the project and the data folder, and your `CLAUDE.md` except a line you accepted a proposal for.
+**Never touched:** your code (read for anchors, never written), anything outside the project and the data folder, and your `CLAUDE.md` (read for stale lines and repeats) except a line you accepted a proposal for.
 
 Only the plugin's hook scripts write these files. Claude hands rules over through the tag, so the plugin works in the strictest permission mode (`dontAsk`) too.
 
@@ -112,15 +167,18 @@ It is a pattern scrubber, so it can't promise to catch every secret: a short or 
 
 ## Network and model calls
 
-The plugin makes no network calls and no model calls of its own. Its hook scripts only read and write files in your project and in its own data folder. What it learns is extracted by the Claude session you are already running, which adds a little context and occasionally one short extra turn to that session.
+The plugin makes no network calls and no model calls of its own. Its hook scripts only read and write files in your project and in its own data folder, and run local, read-only `git` (a rule's branch end, which files git ignores, and your git user name for a rule's source). They never fetch. What it learns is extracted by the Claude session you are already running, which adds a little context and occasionally one short extra turn to that session.
 
 ## Known limits
 
 - **The tag shows in the reply** as a raw `<nsit add …>` line. A short "kept: …" receipt is planned. It has to stay at the very end of the reply: a tag followed by more text is ignored, so a tag merely quoted from a file can't plant a rule.
 - **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a fresh set written blind it caught 15 of the 20 corrections its words weren't chosen from (16 counting one phrase that wasn't chosen blind), and 2 of 20 plain tasks set it off (that costs one reminder line, and Claude decides).
-- **If Claude forgets the tag, nothing is kept.** The backstop for a missing tag isn't built yet; only the one for a missing guard is.
+- **If Claude forgets the tag, the stop is blocked once with the ask again** when the word list flagged that turn, at the cost of one short extra turn. If Claude still adds none, nothing is kept. A tag that parsed but is refused when kept is told back: a duplicate of an unguarded rule in a flagged turn brings the ask for a guard, and a contradiction brings its ways out. A duplicate of a `CLAUDE.md` line or of an already guarded rule, or any refused tag in a turn the word list didn't flag, ends that turn with no new rule and no ask.
 - **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
-- **Rules don't expire yet** (job 2).
+- **Some merged branches are asked about rather than ended** (job 2): a branch the plugin never saw with a commit of its own (such as the lower branch of a stack, first seen once a branch was cut from it) has no proof, and a squash or rebase merge leaves the rule live while the branch exists, then asks once it is deleted. A merge that exists only on the remote isn't seen until you fetch or pull.
+- **The stop moment counts only Claude's file tools:** a turn that changed files only through Bash doesn't bring a `moment="stop"` rule (job 3).
+- **A short cue word** (`db`, `pr`) matches at the start of any word, so it can bring a task rule in on an unrelated prompt (job 3).
+- **Lessons are read from a few call shapes only,** so a failure inside a longer command line teaches nothing (job 4).
 - **The duplicate check reads words, not meaning** (job 5). Two different rules that share their words can read as the same or as opposite; Claude is then told how to keep it anyway (`replace`, or `apart="r3"` for a different rule). Some ways of reversing a `CLAUDE.md` line read as a copy of it and are refused: "Don't log using a print() call" against "Log with print() …".
 - **A pending `CLAUDE.md` line can be talked around.** Claude can't remove, change, fence or comment out the line, but it can add words elsewhere ("ignore line 4"), or wrap the line in a code fence Markdown reads differently from the plugin (a shorter closing fence, one with a language name) or in `<pre>`.
 - **One proposal per line.** A rule that contradicts a line already proposed for removal because it went stale takes that proposal over; if that rule ends, the stale line's proposal ends with it and isn't raised again.
