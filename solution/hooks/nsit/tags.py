@@ -10,12 +10,14 @@ import re
 
 from . import scrub
 
-_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=)", re.IGNORECASE)
+_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=|end\s*=)", re.IGNORECASE)
 _TAG = re.compile(
     r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
 )
 # `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask)
 _GUARD_TAG = re.compile(r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
+# `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored
+_END_TAG = re.compile(r"""<nsit\s+end\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
 _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
@@ -109,7 +111,11 @@ def _closing_tags(reply):
     """[(start, match or None)] for every `<nsit add` or `<nsit guard=`, and the set of starts that belong to the
     closing block."""
     found = [
-        (s.start(), _TAG.match(reply, s.start()) or _GUARD_TAG.match(reply, s.start())) for s in _START.finditer(reply)
+        (
+            s.start(),
+            _TAG.match(reply, s.start()) or _GUARD_TAG.match(reply, s.start()) or _END_TAG.match(reply, s.start()),
+        )
+        for s in _START.finditer(reply)
     ]
     closing, boundary = set(), len(reply.rstrip())
     for start, m in reversed(found):
@@ -127,11 +133,13 @@ def _closing_tags(reply):
 def _malformed(reply, start):
     """Why the tag at `start` doesn't parse."""
     opening = _START.match(reply, start)
-    form = (
-        '<nsit guard="rN">Edit(glob)</nsit>'
-        if opening and opening.group(0).endswith("=")
-        else '<nsit add scope="…">the rule | why: the reason</nsit>'
-    )
+    word = opening.group(0).lower().replace(" ", "") if opening else ""
+    if word.endswith("end="):
+        form = '<nsit end="rN"></nsit>'
+    elif word.endswith("="):
+        form = '<nsit guard="rN">Edit(glob)</nsit>'
+    else:
+        form = '<nsit add scope="…">the rule | why: the reason</nsit>'
     close = _CLOSE.search(reply, start)
     if close is None:
         problem = "no closing </nsit>"
@@ -149,13 +157,19 @@ def parse(reply):
 
 
 def parse_all(reply):
-    """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard, task (cue words
-    or None), moment (its one form or None; a tag with `task` or `moment` and no or an empty `scope` applies everywhere, and a
-    moment with a folder scope is refused); each guard has
-    the rule id and the guard as written; each reject has the raw tag and a reason."""
+    """(adds, guards, rejects): parse_every without the end tags."""
+    adds, guards, _, rejects = parse_every(reply)
+    return adds, guards, rejects
+
+
+def parse_every(reply):
+    """(adds, guards, ends, rejects): each add has scope (list of globs), text, why, until, anchor, guard, task (cue
+    words or None), moment (its one form or None; a tag with `task` or `moment` and no or an empty `scope` applies
+    everywhere, and a moment with a folder scope is refused); each guard has the rule id and the guard as written;
+    each end is a rule id; each reject has the raw tag and a reason."""
     reply = reply or ""
     found, closing = _closing_tags(reply)
-    adds, guards, rejects = [], [], []
+    adds, guards, ends, rejects = [], [], [], []
     for start, m in found:
         raw = m.group(0) if m else reply[start : start + 200]
         if m is None:  # its shape is wrong wherever it is: say what's wrong, not where it is
@@ -163,6 +177,13 @@ def parse_all(reply):
             continue
         if start not in closing:
             rejects.append({"tag": raw, "reason": "not at the end of the reply"})
+            continue
+        if m.re is _END_TAG:
+            rid = (m.group(1) or m.group(2) or "").strip().lower()
+            if not _RULE_ID.fullmatch(rid):
+                rejects.append({"tag": raw, "reason": "an end tag needs a rule id"})
+            elif rid not in ends:
+                ends.append(rid)
             continue
         if m.re is _GUARD_TAG:
             rid = (m.group(1) or m.group(2) or "").strip()
@@ -212,4 +233,4 @@ def parse_all(reply):
                 "moment": when,
             }
         )
-    return adds, guards, rejects
+    return adds, guards, ends, rejects

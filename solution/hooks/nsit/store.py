@@ -629,6 +629,33 @@ def settle_run(root, use_id, session_id, ok, command, today):
         return _retire(root, rid, why, today)[1]
 
 
+def move_anchor(root, rid, old, new):
+    """Point rule `rid`'s anchor at where its code is now (§10), only while it still reads `old` (another hook may
+    have changed it). The rule's `paths:` scope stays as it is (*mine*, job 2). Returns (ok, message)."""
+    with _locked(root):
+        state, _ = _load_state(root)
+        entry = state["rules"].get(rid)
+        if not isinstance(entry, dict) or entry.get("anchor") != old:
+            return False, f"{rid}: its anchor changed meanwhile; not moved"
+        entry["anchor"] = new
+        _write_state(root, state)
+    return True, f"{rid}: its anchor moved to {_one_line(new.partition('::')[0])}"
+
+
+def set_stale(root, items):
+    """Keep this session start's stale hand-written lines (job 2) in state.json, replacing the last list, for job 5
+    to turn into proposals. A project with neither a list nor a state.json gets none written."""
+    path = os.path.join(root, STATE_FILE)
+    if not items and not os.path.isfile(path):
+        return
+    with _locked(root):
+        state, _ = _load_state(root)
+        if state.get("stale_lines") == items or (not items and "stale_lines" not in state):
+            return
+        state["stale_lines"] = items
+        _write_state(root, state)
+
+
 def retire(root, rid, why, today):
     """End rule `rid` (§9): its bullet leaves its rule file for retired.md, with why and when, and its state goes
     (_retire). Returns (ok, message): ok is False when no rule file held it, and its state goes all the same."""

@@ -42,7 +42,7 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import guards, lessons, nominate, scrub, store, tags
+    from nsit import expiry, guards, handwritten, lessons, nominate, scrub, store, tags
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -143,7 +143,22 @@ def on_prompt(payload):
     except OSError as e:
         raise Skip(f"could not save the prompt note: {e}")
     # Only with a saved note: without one, a tag Claude adds couldn't be kept.
-    return nominate.reminder(prompt) if nominate.hits(prompt) else None
+    if not nominate.hits(prompt):
+        return None
+    root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
+    return nominate.reminder(prompt, has_rules=_has_rules(root))
+
+
+def _has_rules(root):
+    """True when state.json holds a kept rule: the end ask comes only then (job 2). state.json alone isn't enough,
+    since stale hand-written lines are kept there too. An unusable folder leaves the ask out; a state.json that
+    can't be read keeps it in, as a rule may be there, and the Stop hook's next save sets the file aside."""
+    if not (isinstance(root, str) and os.path.isabs(root) and os.path.isfile(os.path.join(root, store.STATE_FILE))):
+        return False
+    try:
+        return bool(store.read_state(root).get("rules"))
+    except (OSError, ValueError):
+        return True
 
 
 def _load_note(payload):
@@ -201,6 +216,47 @@ def on_new_turn(payload):
     except FileNotFoundError:
         pass
     return []
+
+
+def on_endings(payload):
+    """SessionStart (job 2, §9, §10): rules whose end has come or whose anchor is gone everywhere retire through the
+    retire path; anchors found elsewhere move; ends the plugin can't check are asked about; stale lines in a
+    hand-written CLAUDE.md are named and kept in state.json. Returns the context lines. Every check shares one
+    deadline and one walk of the project, and a check that can't tell changes nothing."""
+    root = _project_root(payload)
+    today = datetime.date.today().isoformat()
+    files = expiry.Files(root)
+    lines = []
+    try:
+        rules = store.read_state(root).get("rules", {})
+    except (OSError, ValueError) as e:
+        log("SessionStart", f"state.json can't be read ({type(e).__name__}); no rule's end checked")
+        rules = {}
+    for d in expiry.review(root, rules, today, files=files, deadline=files.deadline):
+        rid, rule = d["id"], store.rule_for(root, d["id"])
+        if d["action"] == "retire":
+            ok, message = store.retire(root, rid, d["reason"], today)
+            log("SessionStart", message)
+            if ok and rule:
+                lines.append(
+                    f"never-say-it-twice: rule {rid} has ended ({d['reason']}) and no longer applies: {rule['text']}"
+                )
+        elif d["action"] == "move":
+            ok, message = store.move_anchor(root, rid, rules[rid].get("anchor"), d["anchor"])
+            log("SessionStart", message)
+            if ok and rule:
+                lines.append(
+                    f"never-say-it-twice: rule {rid} still applies; the code it depends on is now in {d['path']}: "
+                    f"{rule['text']}"
+                )
+        elif d["action"] == "ask" and rule:
+            lines.append("never-say-it-twice: " + expiry.ask_line(rid, d["until"], rule["text"]))
+        elif d["action"] == "unchecked":
+            log("SessionStart", f"{rid}: its end wasn't checked: {d['reason']}")
+    stale = handwritten.stale_lines(root, files)
+    store.set_stale(root, stale)
+    lines += ["never-say-it-twice: " + handwritten.context_line(s) for s in stale]
+    return lines
 
 
 def on_start(payload):
@@ -467,10 +523,76 @@ def on_success(payload):
     return lessons.reminder(pairs) if pairs else None
 
 
+def on_file_edit(payload):
+    """PostToolUse after a file tool (§10): rules anchored on the edited file are checked again. An anchor found
+    elsewhere moves at once. One gone everywhere only brings a context line: mid-edit is where "gone" is least
+    sure (the line may be on its way to another file), so the rule ends at the next session start (*mine*, job 2)."""
+    tool_input = payload.get("tool_input")
+    path = (tool_input.get("file_path") or tool_input.get("notebook_path")) if isinstance(tool_input, dict) else None
+    root = _project_root(payload)
+    rel = guards.project_relative(path, root) if isinstance(path, str) else None
+    if not rel:
+        return None
+    try:
+        rules = store.read_state(root).get("rules", {})
+    except (OSError, ValueError) as e:
+        raise Skip(f"state.json can't be read ({type(e).__name__}); no anchor checked")
+    files, lines = expiry.Files(root), []
+    for rid in expiry.anchored_at(rules, rel):
+        anchor = rules[rid]["anchor"]
+        status, detail = expiry.check_anchor(root, anchor, files)
+        rule = store.rule_for(root, rid)
+        if status == "moved":
+            log("PostToolUse", store.move_anchor(root, rid, anchor, expiry.moved_anchor(anchor, detail))[1])
+        elif status == "gone" and rule:
+            lines.append(
+                f"never-say-it-twice: rule {rid} depends on `{expiry._flat(detail)}`, which is no longer in the code. "
+                f"If that is final, the rule ends at the next session start; if the code is only moving, finish the "
+                f"move. The rule: {rule['text']}"
+            )
+    return "\n".join(lines) or None
+
+
 def _turn_lessons(payload, note):
     """This turn's lessons record for Stop, or an empty one when there is none."""
     path = lessons.record_path(_note_path(payload.get("session_id")))
     return lessons.load(path, note["prompt_id"])
+
+
+def _end(root, rid, note):
+    """An `end` tag (§9, job 2): the rule retires through the retire path, with this turn's excerpt as why. A
+    guarded rule ends by tag only when this turn's prompt names its id (the person's call, 7 Dec), so Claude's word
+    alone never disarms a guard. Returns the line for the log."""
+    try:
+        entry = store.read_state(root).get("rules", {}).get(rid)
+    except (OSError, ValueError) as e:
+        return f"end tag for {rid} refused: state.json can't be read ({type(e).__name__})"
+    if store.rule_for(root, rid) is None:
+        return f"end tag for {rid} refused: no kept rule {rid}"
+    guarded = isinstance(entry, dict) and guards.parse(entry.get("guard")) is not None
+    if guarded and not lessons.prompt_names(note.get("prompt_marks"), rid):
+        return f"end tag for {rid} refused: it is guarded, and only a prompt that names its id ends it"
+    why = f'the person said it ended: "{note["excerpt"]}"'
+    return store.retire(root, rid, why, datetime.date.today().isoformat())[1]
+
+
+def _checked_end(root, add, files):
+    """(changes to the item, [(what, why) left off]) for a tag's `anchor` and `until`, checked as the rule is kept
+    (§9, §10): an anchor is kept only when it is there now, or the next session start would retire a fresh rule; an
+    end that has come already is left off, or the rule would retire at once."""
+    changes, dropped = {}, []
+    if add.get("anchor") is not None:
+        anchor = scrub.scrub_anchor(add["anchor"])
+        status, detail = expiry.check_anchor(root, anchor, files)
+        if status != "found":
+            changes["anchor"] = None
+            dropped.append(("anchor", f"`{anchor}` isn't there now ({status}: {detail})"))
+    if add.get("until"):
+        status, detail = expiry.check_until(root, add["until"], datetime.date.today().isoformat(), files.deadline)
+        if status == "met":
+            changes["until"] = None
+            dropped.append(("until", f"its end has come already ({detail})"))
+    return changes, dropped
 
 
 def on_stop(payload, event, kept=None):
@@ -480,15 +602,17 @@ def on_stop(payload, event, kept=None):
     reply = payload.get("last_assistant_message")
     if not isinstance(reply, str):
         raise Skip("the input has no last_assistant_message; nothing kept")
-    adds, guard_tags, rejects = tags.parse_all(reply)
+    adds, guard_tags, ends, rejects = tags.parse_every(reply)
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
-    if not adds and not guard_tags:
+    if not adds and not guard_tags and not ends:
         return _no_tag(payload, event, rejects)
     note = _load_note(payload)
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")
     root = _project_root(payload)
+    for rid in ends:
+        log(event, _end(root, rid, note))
     # A guard only when this turn's words forbid changing files or running a command (the person's call, 7 Dec):
     # when unsure, the rule is kept with no guard.
     forbids = note.get("forbids") is True
@@ -500,8 +624,12 @@ def on_stop(payload, event, kept=None):
     if not adds:
         return None
     record, items = _turn_lessons(payload, note), []
+    files, dropped = expiry.Files(root), []
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
+        changes, why = _checked_end(root, a, files)
+        item.update(changes)
+        dropped.append(why)
         # words that forbid make it the person's rule, with their source and guard, never a lesson that one
         # allowed run would retire (§13)
         pair = None if forbids else lessons.pair_for(record, a["text"])
@@ -522,10 +650,12 @@ def on_stop(payload, event, kept=None):
         raise Skip(f"could not keep the rules: {e}")
     unguarded = []
     kept.extend(r["id"] for r in results if r["ok"])
-    for a, item, r in zip(adds, items, results):
+    for a, item, r, why in zip(adds, items, results, dropped):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
+        for what, detail in why if r["ok"] else []:
+            log(event, f"{what} for {r['id']} left off: {detail}")
         if r["ok"] and a.get("guard") and not forbids and "lesson" not in item:
             log(event, f"guard for {r['id']} left off: this turn's words forbid no file change or command")
         elif r["ok"] and item.get("guard") and not r["guard"]:
@@ -576,7 +706,9 @@ def main(argv):
         log(event, e)
         return 0
     if event == "SessionStart":
-        context = "\n".join(_safely(event, on_start, payload) or [])
+        # endings first, so a moment rule that just ended isn't shown
+        lines = (_safely(event, on_endings, payload) or []) + (_safely(event, on_start, payload) or [])
+        context = "\n".join(lines)
         if context:
             _write(context)
     elif event == "UserPromptSubmit":
@@ -594,6 +726,10 @@ def main(argv):
         if reason:
             decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
             _write(json.dumps({"hookSpecificOutput": decision}))
+    elif event == "PostToolUse" and payload.get("tool_name") in guards.FILE_TOOLS:
+        context = _safely(event, on_file_edit, payload)
+        if context:
+            _write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
     elif event in ("PostToolUse", "PostToolUseFailure"):
         ok = event == "PostToolUse"
         _safely(event, lambda p: _settle(p, ok), payload)

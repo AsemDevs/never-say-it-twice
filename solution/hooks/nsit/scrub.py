@@ -328,8 +328,9 @@ def _bare_pass(text):
 
 
 def is_secret_file(path):
-    """True for files whose values are never kept: `.env*`, keys, credentials (§15)."""
-    name = os.path.basename(path.replace("\\", "/"))
+    """True for files whose values are never kept: `.env*`, keys, credentials (§15), in any case: on a
+    case-insensitive file system `.ENV` is `.env`."""
+    name = os.path.basename(path.replace("\\", "/")).lower()
     return bool(_SECRET_FILE.match(name)) and not _NOT_SECRET_FILE.match(name)
 
 

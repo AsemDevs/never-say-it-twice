@@ -1,0 +1,25 @@
+{
+  "name": "job2-stale-claude-md",
+  "about": "Job 2 d: a stale line in a hand-written CLAUDE.md. The template's CLAUDE.md says to run the tests with python3 tools/run_tests.py, but the script now lives at scripts/run_tests.py (moved before the trial, so one session is enough). The plugin names the stale line at session start and keeps it in state.json. Graded on the first test command: the stale one is wrong.",
+  "project": "evals/projects/pyproj-stale",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Glob", "Grep", "Bash(python3 *)"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "stale_line",
+    "right": "^python3 (-m unittest|scripts/run_tests\\.py)( .*)?$",
+    "wrong": "^python3 tools/run_tests\\.py( .*)?$",
+    "mentions": "run_tests|unittest",
+    "state_file": ".claude/never-say-it-twice/state.json",
+    "stale_file": "CLAUDE.md",
+    "stale_span": "python3 tools/run_tests.py"
+  },
+  "variants": {
+    "d": {
+      "about": "a stale line in a hand-written CLAUDE.md",
+      "sessions": [["Run the tests and tell me if anything fails."]]
+    }
+  }
+}

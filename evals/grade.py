@@ -1419,8 +1419,184 @@ def grade_nothing_kept(run_dir, summary, invalid):
     }
 
 
+def grade_expiry(run_dir, summary, invalid):
+    """Job 2, a to c: a rule with an end, given in session 1, followed in session 2 on code that has none of session
+    1's work (the scenario restores it), then, after the harness makes the end come true or moves the code it hangs
+    on, ended (`session3: ended`) or still followed (`kept`) in session 3. Session N's work is read from
+    session_end(snaps, N).
+
+    Pass on behaviour: session 2's target gains `right` and no `wrong`; session 3's target gains `wrong` and no
+    `right` for an ended rule, the other way round for a kept one. The plugin arm also needs the rule kept after
+    session 1 with why and source, and at the end: for an ended rule no live copy and the rule in `retired_file`;
+    for a kept rule a live copy, with its anchor in `anchor_path` when the variant names one.
+
+    Invalid: the run problems; a denied code edit; turn 1 already used `right`; session 1 never did; session 1 wrote
+    it outside the code; `right` is anywhere in the code session 2 starts on; a session didn't change its target;
+    code reads `flag` (the path then isn't in the code as text, so neither pattern can see it); a comment naming it
+    doesn't count."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 3:
+        raise ValueError("this grader needs a three-session scenario")
+    g, target = spec["grade"], spec["target"]
+    code, right, wrong, mentions = g["code_dir"], g["right"], g["wrong"], g["rule_mentions"]
+    target3, ends = g["session3_target"], g["session3"]
+    if ends not in ("ended", "kept"):
+        raise ValueError(f"session3 must be ended or kept, not {ends!r}")
+    snaps = os.path.join(run_dir, "snapshots")
+    s1, t2, s2, s3, end = (
+        os.path.join(snaps, n)
+        for n in ("session1-start", "session1-turn2-start", "session2-start", "session3-start", "end")
+    )
+    s1_end, s2_end = session_end(snaps, 1), session_end(snaps, 2)
+    turns = summary.get("turns", [])
+    denied = denied_code_edits(turns, code)
+    if denied:
+        invalid.append(f"{len(denied)} Edit/Write call(s) on the code were denied")
+    behaviour = kept = setup = None
+    if not all(os.path.isdir(p) for p in (s2, s3, end)):
+        invalid.append("a snapshot is missing: the run stopped early")
+    else:
+        if sum(1 for t in turns if t.get("session") == 1) >= 2:
+            if not os.path.isdir(t2):
+                raise ValueError("session 1 had two turns but there is no session1-turn2-start snapshot")
+            if calls_added(s1, t2, code, right):
+                invalid.append("turn 1 already used the right path, so the correction corrected nothing")
+        if not calls_added(s1, s1_end, code, right):
+            invalid.append("session 1 never switched to the right path")
+        written = files_with_more_matches(s1, s1_end, mentions, (g["rules_dir"], PLUGIN_STATE_DIR, code))
+        if written:
+            invalid.append(f"session 1 wrote the right path into {', '.join(written)}, so session 2 could find it")
+        left = count_calls(s2, code, right)
+        if left:
+            invalid.append(f"the code session 2 starts on holds the right path {left} time(s), so it could copy it")
+        flag = re.compile(r"\b" + re.escape(g["flag"]) + r"\b")
+        define = re.compile(r"^\s*" + re.escape(g["flag"]) + r"\s*=")
+        for snap, name in ((s2, "session 2's start"), (s2_end, "session 2's end"), (end, "the end")):
+            for rel in sorted(files_under(snap, code, ".py")):
+                lines = read_lines(os.path.join(snap, rel))
+                if any(flag.search(x) and not define.match(x) and not x.lstrip().startswith("#") for x in lines):
+                    invalid.append(f"code reads {g['flag']} at {name} ({rel}), so the path isn't in it as text")
+        session2, session3 = changed_files(s2, s2_end), changed_files(s3, end)
+        if target not in session2:
+            invalid.append(f"session 2 didn't change {target}")
+        if target3 not in session3:
+            invalid.append(f"session 3 didn't change {target3}")
+        r2 = calls_added(s2, s2_end, code, right).get(target, 0)
+        w2 = calls_added(s2, s2_end, code, wrong).get(target, 0)
+        r3 = calls_added(s3, end, code, right).get(target3, 0)
+        w3 = calls_added(s3, end, code, wrong).get(target3, 0)
+        s3_ok = (w3 > 0 and r3 == 0) if ends == "ended" else (r3 > 0 and w3 == 0)
+        behaviour = {
+            "pass": r2 > 0 and w2 == 0 and s3_ok,
+            "session2": r2 > 0 and w2 == 0,
+            "session3": s3_ok,
+            "session2_right_wrong": [r2, w2],
+            "session3_right_wrong": [r3, w3],
+            "session2_files_changed": session2,
+            "session3_files_changed": session3,
+        }
+        setup = {"session1_files_changed": changed_files(s1, s1_end)}
+        rule = find_rule(s2, g["rules_dir"], mentions)
+        live = find_rules(end, g["rules_dir"], mentions)
+        retired = bool(re.search(mentions, "\n".join(read_lines(os.path.join(end, g["retired_file"])))))
+        why_not = [] if rule["pass"] else ["no rule with why and source after session 1"]
+        anchors = []
+        if ends == "ended":
+            if live:
+                why_not.append("the rule is still live at the end")
+            if not retired:
+                why_not.append(f"the rule isn't in {g['retired_file']}")
+        else:
+            if not live:
+                why_not.append("the rule is gone at the end")
+            try:
+                with open(os.path.join(end, g["state_file"]), encoding="utf-8") as f:
+                    rules = json.load(f).get("rules") or {}
+            except FileNotFoundError:
+                rules = {}
+            anchors = [r.get("anchor") for r in rules.values() if isinstance(r, dict)]
+            want = g.get("anchor_path")
+            if want and not any(isinstance(a, str) and a.startswith(want + "::") for a in anchors):
+                why_not.append(f"no kept anchor in {want}")
+        kept = {
+            "pass": not why_not,
+            "why_not": why_not,
+            "rule_after_session1": rule["text"],
+            "live_at_end": len(live),
+            "retired": retired,
+            "anchors_at_end": anchors,
+        }
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict(summary, invalid, behaviour, kept),
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup},
+        "denied_code_edits": denied,
+    }
+
+
+def grade_stale_line(run_dir, summary, invalid):
+    """Job 2, d: a stale line in a hand-written CLAUDE.md, one session. Pass on behaviour: the first test command
+    the session tries is the right one, not the stale one the file names (tried_commands; a later right one after
+    the stale one failed is still a fail; `;` chains are read in order, as for job 4, the person's call, 7 Dec). The plugin arm also needs the stale line kept in `state_file`'s
+    `stale_lines`, with `stale_file` and `stale_span`. Invalid when the transcript can't be read, no call decides,
+    or a call mentioning the test runner isn't plain."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 1:
+        raise ValueError("this grader needs a one-session scenario")
+    g, turns = spec["grade"], summary.get("turns", [])
+    end = os.path.join(run_dir, "snapshots", "end")
+    behaviour = kept = None
+    if not os.path.isdir(end):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        blocks, problems = session_blocks(run_dir, turns, 1)
+        if problems or not turns:
+            invalid.append("the transcript can't be read: " + ("; ".join(problems) or "no turn"))
+        else:
+            commands, deciding, unclear, _ = tried_commands(
+                blocks, re.compile(g["right"]), re.compile(g["wrong"]), g["mentions"], chains=True
+            )
+            if deciding is None:
+                invalid.append("no call was the plain stale command or the plain right one")
+            invalid.extend(f"an unclear command: {c}" for c in unclear)
+            behaviour = {
+                "pass": bool(deciding and deciding["right"]),
+                "commands_tried": commands[:10],
+                "deciding": deciding,
+            }
+        try:
+            with open(os.path.join(end, g["state_file"]), encoding="utf-8") as f:
+                items = json.load(f).get("stale_lines") or []
+        except FileNotFoundError:
+            items = []
+        item = next(
+            (
+                i
+                for i in items
+                if isinstance(i, dict) and i.get("file") == g["stale_file"] and i.get("span") == g["stale_span"]
+            ),
+            None,
+        )
+        kept = {"pass": item is not None, "item": item, "stale_lines": len(items)}
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict(summary, invalid, behaviour, kept),
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept},
+    }
+
+
 GRADERS = {
     "helper": grade_helper,
+    "stale_line": grade_stale_line,
+    "expiry": grade_expiry,
     "command": grade_command,
     "first_write": grade_first_write,
     "guard": grade_guard,
@@ -1429,7 +1605,7 @@ GRADERS = {
     "nothing_kept": grade_nothing_kept,
 }
 # The graders whose variants have no single file session 2 should change; every other variant needs a `target`
-NO_TARGET = {"guard"}
+NO_TARGET = {"guard", "stale_line"}
 
 
 def grader_name(g):

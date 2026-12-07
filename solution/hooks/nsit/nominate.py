@@ -75,6 +75,20 @@ GUARD_ASK = (
 )
 
 
+# Job 2 (§9, §10): words about how long something holds bring the ask for `until` and `anchor`. Only then, so the
+# reminder every other job measured stays as it was.
+_LASTS = re.compile(
+    r"\b(?:until|till|while|for now|for the time being|as long as|once|in the meantime|temporar(?:y|ily))\b",
+    re.IGNORECASE,
+)
+LASTS_ASK = (
+    'If the rule holds only until something happens, add until="…" inside the opening tag: date:YYYY-MM-DD, '
+    "branch-merged:NAME, branch-gone:NAME, path-exists:PATH or path-gone:PATH when it is one of those, else the "
+    "person's own words for it. If it holds only while some code is there (a flag, a config key, a function, a "
+    'script), also add anchor="path/of/the/file::the exact text of that code", naming the file it is in now.'
+)
+
+
 def hits(prompt):
     """True when the prompt may hold a correction or a lasting preference."""
     return bool(prompt) and bool(_WORDS.search(prompt))
@@ -85,9 +99,22 @@ def forbids(prompt):
     return bool(prompt) and bool(_FORBIDS.search(prompt))
 
 
-def reminder(prompt):
-    """The reminder for this prompt: with the guard ask only when its words forbid something."""
-    return REMINDER + " " + GUARD_ASK if forbids(prompt) else REMINDER
+# Job 2 (§9, review): how to end a kept rule when the person says it no longer applies. Rule ids are hidden when the
+# rule files load (§8), so this says where to read one. Only when a rule has been kept, so a fresh project's
+# reminder stays as it was.
+END_ASK = (
+    "If instead it says a rule kept earlier no longer applies, read that rule's id from the <!-- nsit:rN --> line "
+    'under it in .claude/rules/nsit/ or .claude/never-say-it-twice/tasks.md, and end your reply with <nsit end="rN">'
+    "</nsit> in place of an add tag."
+)
+
+
+def reminder(prompt, has_rules=False):
+    """The reminder for this prompt: with the guard ask only when its words forbid something, the ask for `until`
+    and `anchor` only when they say how long something holds, and the end ask only when a rule has been kept."""
+    text = REMINDER + " " + GUARD_ASK if forbids(prompt) else REMINDER
+    text = text + " " + LASTS_ASK if prompt and _LASTS.search(prompt) else text
+    return text + " " + END_ASK if has_rules else text
 
 
 def no_tag_ask(with_guard, refused=None):

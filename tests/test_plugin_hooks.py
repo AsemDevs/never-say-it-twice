@@ -583,7 +583,9 @@ class HooksJson(unittest.TestCase):
         )
         self.assertNotIn("matcher", hooks["SessionStart"][0])  # every source: startup, resume, clear, compact
         self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
-        self.assertEqual(hooks["PostToolUse"][0]["matcher"], "Bash")
+        self.assertEqual(
+            hooks["PostToolUse"][0]["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit"
+        )  # job 2's anchors
         self.assertEqual(hooks["PostToolUseFailure"][0]["matcher"], "Bash")
         for event, groups in hooks.items():
             with self.subTest(event=event):

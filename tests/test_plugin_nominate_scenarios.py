@@ -22,6 +22,7 @@ CORRECTIONS = (
     | {("job1-new-file", "f", 1, 2), ("job1-recall", "e", 1, 2)}
     | {("job3-scope", v, 1, 2) for v in "abcd"}
     | {("job3-moment", "e", 1, 2)}
+    | {("job2-expiry", v, 1, 2) for v in "abc"}
 )
 # Corrections the word list misses. Job 3's b to e were missed when their scenarios came in, until the person added
 # "whenever", "every time", "each time" and "have to" (7 Dec 2026).

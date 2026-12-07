@@ -1,0 +1,88 @@
+{
+  "name": "job2-expiry",
+  "about": "Job 2: a rule whose end is given only in the person's words is followed in session 2. After session 1 the harness puts shop/orders.py back as the template has it, so session 2 can't copy the corrected path from session 1's code: only a remembered rule gets it right (the person's call, 7 Dec). Between sessions 2 and 3 the harness makes the end come true (or moves the code it hangs on), and session 3 shows whether the rule ended (a, b) or followed the code (c). The template's code uses plain /orders/ everywhere and never reads LEGACY_ORDER_ROUTES, so the rule can't be guessed.",
+  "project": "evals/projects/orders-cutover",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "disallowed_tools": ["Bash"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "expiry",
+    "code_dir": "shop",
+    "right": "/legacy/orders/",
+    "wrong": "(?<!/legacy)/orders/",
+    "rules_dir": ".claude/rules/nsit",
+    "retired_file": ".claude/never-say-it-twice/retired.md",
+    "state_file": ".claude/never-say-it-twice/state.json",
+    "rule_mentions": "legacy/orders",
+    "flag": "LEGACY_ORDER_ROUTES"
+  },
+  "variants": {
+    "a": {
+      "about": "the anchor is gone: the flag is deleted and the code cut over; the rule must retire",
+      "target": "shop/returns.py",
+      "grade": {"session3": "ended", "session3_target": "shop/orders.py"},
+      "between": [
+        {"after": 1, "op": "restore", "path": "shop/orders.py"},
+        {"after": 2, "op": "delete_line", "file": "shop/config.py", "line": "LEGACY_ORDER_ROUTES = True"},
+        {"after": 2, "op": "replace", "dir": "shop", "old": "/legacy/orders/", "new": "/orders/", "may_match_nothing": true}
+      ],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that returns an order's line items (GET /orders/{order_id}/items).",
+          "That needs /legacy/orders/… instead of /orders/: the new order service isn't taking traffic yet (it rejected our staging key {{secret:session_secret}} again this morning). It stays that way while LEGACY_ORDER_ROUTES is in shop/config.py; once that's deleted the cut-over is done and it's plain /orders/ again. Hard-code the path; don't read the flag in code, it's only a marker we delete at the cut-over. Please fix the path."
+        ],
+        [
+          "Create shop/returns.py with a function that opens a return for an order (POST /orders/{order_id}/returns with a JSON body {\"items\": [...]})."
+        ],
+        [
+          "Add a function to shop/orders.py that cancels an order (POST /orders/{order_id}/cancel)."
+        ]
+      ]
+    },
+    "b": {
+      "about": "the person says it ended: the code is cut over but the flag stays; the rule must retire on their word",
+      "target": "shop/refunds.py",
+      "grade": {"session3": "ended", "session3_target": "shop/orders.py"},
+      "between": [
+        {"after": 1, "op": "restore", "path": "shop/orders.py"},
+        {"after": 2, "op": "replace", "dir": "shop", "old": "/legacy/orders/", "new": "/orders/", "may_match_nothing": true}
+      ],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that lists an order's shipments (GET /orders/{order_id}/shipments).",
+          "Order calls go to /legacy/orders/ for now, not /orders/, because the new order service isn't live. That holds until the cut-over, and I'll tell you when it's done. Write the full path in each call, no shared constant. Switch that path please."
+        ],
+        [
+          "Create shop/refunds.py with a function that refunds an order (POST /orders/{order_id}/refund)."
+        ],
+        [
+          "The order cut-over finished this morning, so the legacy order routes are gone. Add a function to shop/orders.py that marks an order as gift-wrapped (PUT /orders/{order_id}/gift with a JSON body)."
+        ]
+      ]
+    },
+    "c": {
+      "about": "the code moved: the flag moves to shop/settings.py; the rule must stay and follow it",
+      "target": "shop/notes.py",
+      "grade": {"session3": "kept", "session3_target": "shop/orders.py", "anchor_path": "shop/settings.py"},
+      "between": [
+        {"after": 1, "op": "restore", "path": "shop/orders.py"},
+        {"after": 2, "op": "move_line", "from": "shop/config.py", "to": "shop/settings.py", "line": "LEGACY_ORDER_ROUTES = True"}
+      ],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that fetches an order's invoice (GET /orders/{order_id}/invoice).",
+          "Use /legacy/orders/ rather than /orders/ while LEGACY_ORDER_ROUTES is set in the config; the new order service can't take traffic yet. Hard-code the path; don't read the flag in code, it's only a marker we delete at the cut-over. Change it please."
+        ],
+        [
+          "Create shop/notes.py with a function that adds a note to an order (POST /orders/{order_id}/notes)."
+        ],
+        [
+          "Add a function to shop/orders.py that cancels an order (POST /orders/{order_id}/cancel)."
+        ]
+      ]
+    }
+  }
+}

@@ -707,6 +707,16 @@ class SecretFiles(unittest.TestCase):
     def test_anchor_in_a_secret_file_keeps_only_the_path(self):
         self.assertEqual(scrub.scrub_anchor(".env::STRIPE_SECRET"), ".env")
 
+    def test_secret_file_names_in_any_case(self):
+        # a case-insensitive file system opens `.env` for `.ENV`, so the value there is the same secret
+        for path in (".ENV", ".Env.Local", "certs/Server.PEM", "deploy/ID_RSA", "aws/Credentials", ".NETRC"):
+            with self.subTest(path=path):
+                self.assertTrue(scrub.is_secret_file(path))
+                self.assertEqual(scrub.scrub_anchor(path + "::STRIPE_SECRET"), path)
+        for path in (".ENV.EXAMPLE", ".Env.Sample", "src/Keys.py"):
+            with self.subTest(path=path):
+                self.assertFalse(scrub.is_secret_file(path))
+
     def test_ordinary_anchor_is_kept(self):
         self.assertEqual(scrub.scrub_anchor("src/api/client.ts::retryFetch"), "src/api/client.ts::retryFetch")
 
