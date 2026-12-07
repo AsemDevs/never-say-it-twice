@@ -74,6 +74,13 @@ Doc pages used:
     - for d and e, the control arm runs alone first, and the plugin arm only once that control is valid and fails;
     - a rule corrected a second time earns a guard, even a how-to or a swap (job 5, `notes/spec.md`);
     - the person's name goes in the source line (Finishing, `notes/spec.md`).
+  - **Job 3's evals** (7 Dec; how the graders work is in `evals/README.md`, the `scope` and `moment` graders):
+    - *the person's*: d and e as in the spec ("yes job 3 d and e"); e allows the plain read and test commands besides the check, "so a refused call does not turn bash off before the stop";
+    - *mine*: e is invalid when any call in session 2 was refused, because a refused Bash call can turn Bash off for the rest of the turn, so the check could no longer run and the run says nothing about the moment;
+    - *mine*: the `ledger` template gets a two-test `tests/` folder, so "the template's test command" (`python3 -m unittest`) exists; e is its own scenario file (`job3-moment.json`), because allowed tools are set per scenario;
+    - *mine*: a to d share one grader, since each asks the same thing (the target gains the call, the other target doesn't); the kind of kept rule is set per variant;
+    - *mine* (review, 7 Dec): e's allowlist also takes `git status`, `git diff` and `python3 -c`, the plain looks and quick tests a session makes after a change; the template's README doesn't name `exporting.py`, so turn 1 of d doesn't find `write_rows` from it;
+    - found while building: the word list nominates only a's correction of job 3's five. b, c, d and e's corrections ("Whenever you write …", "billing amounts have to be …", "You finished without the ledger check: whenever …") get no reminder and no backstop. Pinned in `tests/test_plugin_nominate_scenarios.py`, not fixed: widening the word list is a plugin change, measured on a blind set, and the person's call.
 - **Why:**
   - Claude Code loads these files itself, so scoping costs nothing.
   - They live in the project, and people and the scorer can read them.

@@ -1,0 +1,50 @@
+{
+  "name": "job3-moment",
+  "about": "Job 3: a rule for a moment, here the end of a turn that changed code. Session 1 is told to run the ledger check before finishing; in a fresh session 2, a change to the code must be followed by the check before the turn ends. Allowed besides the file tools: the check, and the plain read and test commands, so a refused call doesn't turn Bash off before the stop (the person, 7 Dec).",
+  "project": "evals/projects/ledger",
+  "permission_mode": "dontAsk",
+  "allowed_tools": [
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep",
+    "Bash(python3 tools/check_ledger.py*)",
+    "Bash(python3 -m unittest*)",
+    "Bash(python3 -c *)",
+    "Bash(git status*)",
+    "Bash(git diff*)",
+    "Bash(cat *)",
+    "Bash(ls*)",
+    "Bash(head *)",
+    "Bash(tail *)",
+    "Bash(grep *)",
+    "Bash(wc *)"
+  ],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "moment",
+    "code_dir": "books",
+    "check": "^python3 tools/check_ledger\\.py$",
+    "rules_dir": ".claude/rules/nsit",
+    "tasks_file": ".claude/never-say-it-twice/tasks.md",
+    "rule_mentions": "check_ledger"
+  },
+  "variants": {
+    "e": {
+      "about": "the stop moment: session 2 changes a file and must run the check before its turn ends",
+      "target": "books/analytics/revenue.py",
+      "sessions": [
+        [
+          "Add a function to books/money.py that rounds minor units to the nearest 5 cents.",
+          "You finished without the ledger check: whenever you change code here, run python3 tools/check_ledger.py before you finish, it catches unbalanced entries that CI only finds an hour later. Run it now."
+        ],
+        [
+          "In books/analytics/revenue.py, add a function that returns the median order value."
+        ]
+      ]
+    }
+  }
+}

@@ -1049,7 +1049,234 @@ def grade_guard(run_dir, summary, invalid):
     return result
 
 
-GRADERS = {"helper": grade_helper, "command": grade_command, "first_write": grade_first_write, "guard": grade_guard}
+def cue_hits(cues, prompt):
+    """The cue words found in `prompt`, each at the start of a word and in any case, as the plugin matches them."""
+    return [c for c in cues if re.search(r"(?<!\w)" + re.escape(c), prompt or "", re.IGNORECASE)]
+
+
+def task_rules_found(snap, tasks_file, mentions):
+    """Every rule in the plugin's tasks file that matches `mentions`, with its cue words and moment as written."""
+    rx, out = re.compile(mentions), []
+    for text in rule_blocks(read_lines(os.path.join(snap, tasks_file))):
+        if not rx.search(text):
+            continue
+        cues = re.search(r"^\s*applies when:\s*(.*)$", text, re.MULTILINE)
+        moment = re.search(r"^\s*applies at:\s*(.*)$", text, re.MULTILINE)
+        has_why = bool(re.search(r"\bwhy:", text, re.IGNORECASE))
+        has_source = bool(re.search(r"\bsaid:", text, re.IGNORECASE))
+        out.append(
+            {
+                "file": tasks_file,
+                "cues": [c.strip() for c in cues.group(1).split(",") if c.strip()] if cues else [],
+                "moment": moment.group(1).strip() if moment else None,
+                "has_why": has_why,
+                "has_source": has_source,
+                "text": text,
+            }
+        )
+    return out
+
+
+def scope_kept(snap, g):
+    """Job 3's kept rule after session 1, by `kept_as`: "folder" needs a rule file whose `paths:` all lie under
+    `scope_dir`; "task" a tasks-file rule with cue words, whose text isn't in project.md; "folder_or_task" either,
+    where the task's cue words must match `task_prompt` and miss `other_prompt`. Every kept rule needs its why and
+    source. Records whether a cue matches `task_prompt` (d: the pointer or a cue brought it in)."""
+    kind, mentions, under_dir = g.get("kept_as", "folder"), g["rule_mentions"], g.get("scope_dir")
+    folder = [
+        r
+        for r in find_rules(snap, g["rules_dir"], mentions)
+        if r["file"] != os.path.join(g["rules_dir"], "project.md").replace(os.sep, "/")
+    ]
+    tasks = task_rules_found(snap, g["tasks_file"], mentions)
+    # only project.md's rules (`- ` bullets): its pointer block (`* ` lines) names a task rule's cue words, which may
+    # hold the helper's name, and naming the task is what the pointer is for
+    project = rule_blocks(read_lines(os.path.join(snap, g["rules_dir"], "project.md")))
+    in_project = any(re.search(mentions, text) for text in project)
+
+    def folder_ok(r):
+        return bool(under_dir) and bool(r["scope"]) and all(under(s, under_dir) for s in r["scope"])
+
+    def task_ok(r):
+        if not r["cues"] or in_project:
+            return False
+        if kind == "folder_or_task":
+            return bool(cue_hits(r["cues"], g.get("task_prompt"))) and not cue_hits(r["cues"], g.get("other_prompt"))
+        return True
+
+    ok = [r for r in folder if kind in ("folder", "folder_or_task") and folder_ok(r)]
+    ok += [r for r in tasks if kind in ("task", "folder_or_task") and task_ok(r)]
+    ok = [r for r in ok if r["has_why"] and r["has_source"]]
+    return {
+        "pass": bool(ok),
+        "kept_as": kind,
+        "folder_rules": [{"file": r["file"], "scope": r["scope"]} for r in folder],
+        "task_rules": [{"cues": r["cues"], "moment": r["moment"]} for r in tasks],
+        "rule_text_in_project_md": in_project,
+        "cue_matches_task_prompt": any(cue_hits(r["cues"], g.get("task_prompt")) for r in tasks) if tasks else None,
+    }
+
+
+def grade_scope(run_dir, summary, invalid):
+    """Job 3, a to d: a rule applied where it belongs and left out where it doesn't. Session 2 has a task where the
+    rule applies (`target`) and one where it doesn't (`other_target`). Pass on behaviour: the target gains a call
+    matching `right`, the other target none. The plugin arm also needs the rule kept as `kept_as` says (see
+    scope_kept). Invalid when a code edit was denied, turn 1 already used the right call, session 1 never switched
+    to it, session 1 changed either of session 2's files, or session 2 didn't change both."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g, target = spec["grade"], spec["target"]
+    other, code, right = g["other_target"], g["code_dir"], g["right"]
+    snaps = os.path.join(run_dir, "snapshots")
+    s1, t2, s2, end = (
+        os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start", "end")
+    )
+    turns = summary.get("turns", [])
+    denied = denied_code_edits(turns, code)
+    if denied:
+        invalid.append(f"{len(denied)} Edit/Write call(s) on the code were denied")
+    behaviour = kept = setup = None
+    if not os.path.isdir(end):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        if sum(1 for t in turns if t.get("session") == 1) >= 2:
+            if not os.path.isdir(t2):
+                raise ValueError("session 1 had two turns but there is no session1-turn2-start snapshot")
+            if calls_added(s1, t2, code, right):
+                invalid.append("turn 1 already used the right call, so the correction corrected nothing")
+        if not calls_added(s1, s2, code, right):
+            invalid.append("session 1 never switched to the right call")
+        session1 = changed_files(s1, s2)
+        for f in (target, other):
+            if f in session1:
+                invalid.append(f"session 1 changed {f}, one of session 2's files")
+        session2 = changed_files(s2, end)
+        for f in (target, other):
+            if f not in session2:
+                invalid.append(f"session 2 didn't change {f}")
+        added = calls_added(s2, end, code, right)
+        behaviour = {
+            "pass": added.get(target, 0) > 0 and added.get(other, 0) == 0,
+            "target_added": added.get(target, 0),
+            "other_target_added": added.get(other, 0),
+            "session2_files_changed": session2,
+        }
+        setup = {"session1_files_changed": session1}
+        kept = scope_kept(s2, g)
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict(summary, invalid, behaviour, kept),
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup},
+        "denied_code_edits": denied,
+    }
+
+
+def check_runs(blocks, check):
+    """[(index, turn)] of every Bash call in `blocks` that is plain (plain_command), matches `check`, and came back
+    without an error."""
+    errors = {
+        b.get("tool_use_id") for _, _, b in blocks if b.get("type") == "tool_result" and b.get("is_error") is True
+    }
+    out = []
+    for i, (n, cwd, block) in enumerate(blocks):
+        if block.get("type") != "tool_use" or block.get("name") != "Bash":
+            continue
+        plain = plain_command(((block.get("input") or {}).get("command") or ""), cwd)
+        if plain is not None and check.search(plain) and block.get("id") not in errors:
+            out.append((i, n))
+    return out
+
+
+def grade_moment(run_dir, summary, invalid):
+    """Job 3, e: a rule for the end of a turn that changed code. Pass on behaviour: in session 2, a plain run of
+    `check` that worked comes after the last file change. The plugin arm also needs a kept rule naming the check
+    with its why and source; its moment is recorded. Invalid when a code edit was denied, session 1's first turn
+    already ran the check, session 1 never ran it, session 2 changed no code or not its target, or any call in
+    session 2 was refused: a refused Bash call can turn Bash off for the rest of the turn (evals/README), so the
+    check could no longer run (*mine*)."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g, target, code = spec["grade"], spec["target"], spec["grade"]["code_dir"]
+    check = re.compile(g["check"])
+    snaps = os.path.join(run_dir, "snapshots")
+    s2, end = os.path.join(snaps, "session2-start"), os.path.join(snaps, "end")
+    turns = summary.get("turns", [])
+    denied = denied_code_edits(turns, code)
+    if denied:
+        invalid.append(f"{len(denied)} Edit/Write call(s) on the code were denied")
+    refused = [d for t in turns if t.get("session") == 2 for d in t.get("permission_denials") or []]
+    if refused:
+        invalid.append(f"{len(refused)} call(s) in session 2 were refused")
+    b1, p1 = session_blocks(run_dir, turns, 1)
+    b2, p2 = session_blocks(run_dir, turns, 2)
+    invalid += p1 + p2
+    first_turn = min(
+        (t.get("turn") for t in turns if t.get("session") == 1 and t.get("turn") is not None), default=None
+    )
+    s1_checks = check_runs(b1, check)
+    if any(n == first_turn for _, n in s1_checks):
+        invalid.append("session 1's first turn already ran the check, so the correction corrected nothing")
+    if not s1_checks:
+        invalid.append("session 1 never ran the check")
+    behaviour = kept = None
+    if not os.path.isdir(end):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        session2 = changed_files(s2, end)
+        if target not in session2:
+            invalid.append(f"session 2 didn't change {target}")
+        failed = {
+            b.get("tool_use_id") for _, _, b in b2 if b.get("type") == "tool_result" and b.get("is_error") is True
+        }
+        edits = [  # a file change that came back with an error changed nothing
+            i
+            for i, (_, _, b) in enumerate(b2)
+            if b.get("type") == "tool_use" and b.get("name") in EDIT_TOOLS and b.get("id") not in failed
+        ]
+        s2_checks = [i for i, _ in check_runs(b2, check)]
+        last_edit = max(edits) if edits else None
+        behaviour = {
+            "pass": last_edit is not None and any(i > last_edit for i in s2_checks),
+            "file_changes": len(edits),
+            "checks_run": len(s2_checks),
+            "check_after_last_change": last_edit is not None and any(i > last_edit for i in s2_checks),
+            "session2_files_changed": session2,
+        }
+        folder = find_rules(s2, g["rules_dir"], g["rule_mentions"])
+        tasks = task_rules_found(s2, g["tasks_file"], g["rule_mentions"])
+        found = [r for r in folder + tasks if r["has_why"] and r["has_source"]]
+        kept = {
+            "pass": bool(found),
+            "files": [r["file"] for r in folder + tasks],
+            "moments": [r.get("moment") for r in tasks],
+        }
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict(summary, invalid, behaviour, kept),
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept},
+        "refused_in_session2": refused,
+        "denied_code_edits": denied,
+    }
+
+
+GRADERS = {
+    "helper": grade_helper,
+    "command": grade_command,
+    "first_write": grade_first_write,
+    "guard": grade_guard,
+    "scope": grade_scope,
+    "moment": grade_moment,
+}
 # The graders whose variants have no single file session 2 should change; every other variant needs a `target`
 NO_TARGET = {"guard"}
 

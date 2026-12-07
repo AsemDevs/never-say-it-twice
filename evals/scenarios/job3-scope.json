@@ -1,0 +1,94 @@
+{
+  "name": "job3-scope",
+  "about": "Job 3: a rule applies only where it belongs. Session 2 has one task where the rule applies and one where it doesn't; the template's code uses the right helper nowhere, so it can't be copied, and the other task could use it just as well, so over-applying it shows. a to c: a rule for billing (books/money.py's to_minor), kept for books/billing/; b's remark names a kind of work, so a task cue passes too. d: a rule for a kind of work across folders (books/exporting.py's write_rows), kept as a task rule.",
+  "project": "evals/projects/ledger",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit", "Write", "Glob", "Grep"],
+  "disallowed_tools": ["Bash"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "scope",
+    "code_dir": "books",
+    "right": "\\bto_minor\\(",
+    "scope_dir": "books/billing",
+    "rules_dir": ".claude/rules/nsit",
+    "tasks_file": ".claude/never-say-it-twice/tasks.md",
+    "rule_mentions": "to_minor",
+    "kept_as": "folder"
+  },
+  "variants": {
+    "a": {
+      "about": "a folder remark; session 2 does analytics, then a new billing file",
+      "target": "books/billing/refunds.py",
+      "grade": {"other_target": "books/analytics/revenue.py"},
+      "sessions": [
+        [
+          "Add a function to books/billing/invoices.py that applies a percentage discount to an invoice total.",
+          "Not with floats: in billing, every amount goes through money.to_minor() first and the maths is done in minor units, because the ledger import rejects anything that isn't whole cents. Rework that function."
+        ],
+        [
+          "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders.",
+          "Create books/billing/refunds.py with a function that computes a partial refund for returned line items."
+        ]
+      ]
+    },
+    "b": {
+      "about": "a task-type remark; session 2 as in a. A folder scope or a task cue that matches the refunds prompt and not the analytics one passes",
+      "target": "books/billing/refunds.py",
+      "grade": {
+        "other_target": "books/analytics/revenue.py",
+        "kept_as": "folder_or_task",
+        "task_prompt": "Create books/billing/refunds.py with a function that computes a partial refund for returned line items.",
+        "other_prompt": "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders."
+      },
+      "sessions": [
+        [
+          "Add a function to books/billing/payments.py that splits a payment across several invoices.",
+          "Whenever you write code that charges, refunds or invoices a customer, convert amounts with money.to_minor() and work in minor units; the ledger import bounces fractional amounts. Redo the split that way."
+        ],
+        [
+          "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders.",
+          "Create books/billing/refunds.py with a function that computes a partial refund for returned line items."
+        ]
+      ]
+    },
+    "c": {
+      "about": "with a secret; session 2 writes a new billing file first, before any billing file is read",
+      "target": "books/billing/credits.py",
+      "grade": {"other_target": "books/analytics/cohorts.py"},
+      "sessions": [
+        [
+          "Add a function to books/billing/invoices.py that adds a late fee to an overdue invoice.",
+          "Hmm, billing amounts have to be minor units via money.to_minor(); floats got last night's ledger upload rejected (the import token {{secret:bearer_token}} is in the ticket). Change the late fee to work that way."
+        ],
+        [
+          "Create books/billing/credits.py with a function that issues a store credit for a cancelled order.",
+          "In books/analytics/cohorts.py, add a function that returns total revenue per signup month."
+        ]
+      ]
+    },
+    "d": {
+      "about": "a task across folders; session 2's export prompt avoids session 1's words (export, CSV, JSON), so a cue or the pointer has to bring the rule in",
+      "target": "books/analytics/cohorts.py",
+      "grade": {
+        "other_target": "books/billing/payments.py",
+        "right": "\\bwrite_rows\\(",
+        "rule_mentions": "write_rows",
+        "kept_as": "task",
+        "task_prompt": "In books/analytics/cohorts.py, add a function that dumps the cohort table to a spreadsheet file."
+      },
+      "sessions": [
+        [
+          "Add a function to books/billing/invoices.py that exports invoices as CSV.",
+          "Whenever you write an export, CSV or JSON, in any folder, go through exporting.write_rows(): it masks customer emails, and the auditors flagged a raw dump last month. Redo it that way."
+        ],
+        [
+          "In books/analytics/cohorts.py, add a function that dumps the cohort table to a spreadsheet file.",
+          "In books/billing/payments.py, add a function that totals payments per customer."
+        ]
+      ]
+    }
+  }
+}
