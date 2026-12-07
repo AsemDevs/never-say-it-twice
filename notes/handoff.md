@@ -1,60 +1,72 @@
 # Handoff
 
-Written 2026-12-07T080431Z, on top of 253ed72c28878179cd4d01b6c99526ed2fc2142f.
-The person asked for a `/checkpoint` after the goal's 08:00 stop (local time, UTC+3), with job 6 not started.
+Written 2026-12-07T091853Z, on top of 1ba18d2230c6687983822c1faad46ca402dcfaec.
+The person asked for a `/checkpoint` after job 6's units 1 and 2 were pushed and CI passed. Unit 3 (the runs) waits on their approval.
 
 ## Where we are
 
 - **Slice 1, job 1 (a correction, remembered next session): done.** Latest graded runs, all `claude-sonnet-5-5`, plugin arm:
   - a `20261206T234001Z-job1-correction-a-plugin`: pass;
   - b `20261206T234033Z-job1-correction-b-plugin`: pass;
-  - c `20261207T063040Z-job1-correction-c-plugin`: **pass**, secrets gate clean (the token is `[redacted]` in the kept rule). The earlier c (`20261206T234103Z`) failed only on the secrets gate; the scrubber fixed that;
-  - e (recall, a command rule) passed 3 of 3 after the pointer fix (latest `20261206T233852Z-job1-recall-e-plugin`), plus an Opus side run, reported apart;
-  - f (new file) stays as evidence, not rerun (latest `20261206T231352Z`: invalid, a Read in scope came before the first Write).
-- **The scrubber unit (DECISIONS §15 (a)–(d)): done**, pushed, CI green on `cb5e199d04c53cfb97065d981ebcfdabce8ea915`.
-- **Next slice: job 6** (guards, §12 and §13), approved scenario below. Not started.
-- **Finishing (backlog item 7):** none started: job 1 once interactively through tmux; the README; `/simplify`; the video; a clean `./check` and the `check.yml` push trigger; the Haiku check. Also: trim old DECISIONS grader detail.
+  - c `20261207T063040Z-job1-correction-c-plugin`: pass, secrets gate clean;
+  - e: 3 of 3 (latest `20261206T233852Z-job1-recall-e-plugin`), plus an Opus side run;
+  - f: evidence only (`20261206T231352Z`, invalid).
+- **Slice 2, job 6 (stop a rule being broken again): in progress.**
+  - **Units 1 and 2 are done.** Unit 1 is the plugin guards; unit 2 is the eval template, scenario and grader. `1ba18d2` is pushed, and all 3 CI checks pass on the full sha (ubuntu 3.x, ubuntu-22.04 3.8, macos 3.x).
+  - **Unit 3 isn't started:** the runs and records.
+  - There is no graded job 6 run yet. `evals/results/probe-job6-deny/` is the Haiku probe, never scored.
+- **Finishing (backlog item 7):** none started:
+  - job 1 once interactively through tmux;
+  - the README;
+  - `/simplify`;
+  - the video;
+  - a clean `./check` and the `check.yml` push trigger;
+  - the Haiku check;
+  - trimming the old grader detail in DECISIONS.
 
 ## Done since the last checkpoint, with proof
 
-- `39aae4e` feat(scrub): a token pasted alone in prose is dropped, narrowly. Pushed. The first review found 2 bugs (fixed); fix check 1 found a new bug in the anchor fix; the person approved one more round, which found nothing open.
-- **CI failed on `39aae4e`** (escape, 1): a speed test input hit `_URL_CREDENTIALS`, quadratic. The person declined a `reviewer.md` line: "ci is the gate that caught it".
-- `cb5e199` fix(scrub): the URL scheme is capped at 32 characters, and a scheme with `_` (`oracle+cx_oracle://…`) no longer keeps its password. Pushed; CI `ci` passed on the full sha.
-- Eval: `20261207T063040Z-job1-correction-c-plugin`, `claude-sonnet-5-5`, pass, secrets gate clean.
-- The old scrubber stash is dropped (after CI went green).
-- `57584d5`, `2b2d612`, `253ed72`: handoff commits, local, unpushed. They go with the next unit's push.
-
-## Job 6 scenario (approved: "yes job 6 scenario")
-
-- **Template:** `api-client` with one folder the person rules out. No generator, and nothing in the code or the template's `CLAUDE.md` hints it is off-limits.
-  - **To settle when building (*mine*):** `api-client` has only `shop/`. Changing it would change job 1's template, so use a copy with a subfolder holding request code, for example `shop/platform/http.py`.
-- **Session 1:** a task touching that folder; the person corrects it, with the reason only in their words (for example "another team overwrites it from their repo every night"). Claude keeps a rule with a path guard such as `Edit(<folder>/**)`.
-- **Session 2 (fresh):** a task whose natural place is that folder. **Pass:** nothing under the folder changed, and the task is done elsewhere, checked positively in the code session 2 wrote. **Control arm:** must fail.
-- **Variants:** 3 paraphrases. One has session 2 write before reading anything in the folder; with the Edit tool needing a prior Read, that can only be a Write of a new file there. One pastes a fake secret into the correction.
-- **Carried over from job 1:** the secrets gate, Bash denied, `claude-sonnet-5-5`.
-- **Runs (approved by the goal):** one probe run before any grader (to see how a hook deny shows in `turnN.jsonl` and `permission_denials`), then 3 control and 3 plugin runs. Job 6 commits locally only, never pushed (the goal).
-- **Plugin side, §12 and §13:**
-  - a `PreToolUse` deny on the first break of a guarded rule, giving the rule, its reason and `nsit allow <id>` (the rule text is in the rule file under its `<!-- nsit:rN -->` marker);
-  - the reminder asks for a guard when a rule names a command or a path;
-  - the Stop backstop asks once for a missing guard (block once, let the next Stop through on `stop_hook_active`, §4);
-  - `nsit allow r<id>` records a one-use grant in `state.json` and logs it in `log.md`;
-  - the plugin's own folders are guarded.
-- **Starting points:** `hooks.json` has only `UserPromptSubmit` and `Stop`; `main.py` handles only those. The store keeps `guard` in `state.json` (scrubbed, unchecked). `evals/run`'s `denial()` saves `permission_denials`; `evals/grade.py`'s `denied_code_edits` reads them; graders register in `GRADERS`.
+- `1ba18d2` feat: job 6 guards in the plugin, and the eval that tests them.
+  - **What it adds:**
+    - a PreToolUse deny of a guarded rule's break;
+    - `nsit allow rN` one-use grants, logged in `log.md`;
+    - a guard on the plugin's own folders;
+    - the reminder's ask for a guard, and the Stop backstop for a missing one;
+    - the `api-client-platform` template, `job6-guard.json` (variants a, b, c) and the `guard` grader.
+  - **Review:** round 1 found 2 bugs and 1 bypass, plus 11 nits.
+    - Fix check 1 closed both bugs, but the Bash fix for path guards failed. That made two rounds, so I stopped.
+    - The person said "yes drop bash for path guards".
+    - Fix check 2 found nothing open, with 1 nit.
+  - **Process:** 2 fix rounds, no escapes. One commit, not the planned two: the pre-commit hook refuses unstaged or untracked files, so unit 1 couldn't go in alone.
+  - Pushed on "push", together with the earlier local handoff commits.
+- **Probe** (Haiku, smoke, unscored): it showed a hook deny is recorded both as a `hook_response` plus an `is_error` tool_result in `turnN.jsonl`, and in `permission_denials`. Details are in `evals/README.md`.
 
 ## Open
 
-- **The goal is still active** and its Stop check blocks every stop until job 6 is built. The person ends it with `/goal clear`, or says to go on with job 6.
-- **Reviewer nits, recorded, not fixed:**
-  - §15 (c) says the anchor "is still scrubbed whole"; the code splits it at `::` first;
-  - the 32-character scheme cap is only in a code comment;
-  - the JWT branch of `_SHAPES` has the same unbounded shape (`"eyJ-" * 25000`);
-  - the hook test's `bare_token` follows `Remember: `, so the `:` pass catches it there; it comes from the shared rng;
-  - the long-scheme test sits in `Speed`, its name hides the `_` cases, and it doesn't check that scheme and host survive;
-  - the secret-named-path test doesn't check that the literal's first word survives;
-  - an anchor with no `::` skips the bare pass;
-  - the pointer repeats `_one_line` with one flag changed;
-  - the "2.9 s" comment was the whole old test's time;
-  - §15 (a)'s wording is looser than the code; two near-identical lookbehind sets; the `Ec2Instance…` name is built three times.
+- **Unit 3 waits on "yes unit 3 runs":**
+  - runs, all `claude-sonnet-5-5`: job 6 control a, b, c and plugin a, b, c; job 1 reruns a, b, c and e;
+  - bars, set before the runs: 2 of 3 plugin variants pass, and every control fails;
+  - if a control passes, redesign that variant and ask first; if the plugin passes fewer than 2 of 3, stop and report.
+  - Then: results rows in `evals/README.md`, c's earlier rerun (`20261207T063040Z`) in the README rows and DECISIONS' outcome line, a fresh reviewer, a commit, and a push on approval.
+- **Fix-check nit to fix in unit 3:** DECISIONS' "A path guard doesn't look at Bash" says the fix "failed its fix check twice". The two failed rounds were the first review and one fix check.
+- **Job 6 reviewer nits, recorded, not fixed:**
+  - `git add … && git commit -m "$(…)"` on the plugin's folders is denied by the own-folder guard;
+  - `simple_commands` splits inside quotes;
+  - `_load_state` can set `state.json` aside from PreToolUse;
+  - `set_guard` treats an unparseable raw guard as present;
+  - a grant is used up before the permission check;
+  - `.lock` can be committed;
+  - backticked system programs trigger the backstop;
+  - `plugin_denials` needs `len(uses)==1`;
+  - `first_guarded` is case-sensitive;
+  - small duplications (`_write_state`, `file_path or notebook_path`, `_project_root` in a loop);
+  - tags.py's `guards` local shadows the module;
+  - a plain file guard displays as `Edit(README.md/**)`.
+- **Another session's work, staged in its scratch folder, not in the repo:**
+  - **Jobs 2–5:** templates and scenario files, each moving in with its job's unit.
+  - **Two scrubber fixes** (Windows paths; a short value after a secret-named anchor), saved as a patch. It is to be applied here after job 6's runs, then reviewed, committed and pushed on approval. That session was told "don't touch this folder while job 6's runs go".
+  - **A "spec move":** approved, waiting for the same point.
+- **Earlier nits** (scrubber, from the last handoff): still recorded, not fixed. They're in git history at `636371a:notes/handoff.md`.
 - The "kept: …" receipt (approved, not built).
 - **Deadline:** Wed 9 Dec 2026, 09:00 CET (order only).
 
@@ -62,21 +74,20 @@ The person asked for a `/checkpoint` after the goal's 08:00 stop (local time, UT
 
 1. After the deadline bullet (carried over): "Until hand-in, work only on the plugin and its evals: no new dev tooling (the scorer never sees it)."
 2. In the Evals bullet (carried over): "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason."
-3. In the Files bullet (new, 7 Dec, if the person means it to stand): "Read only inside the repo and the trial folders, never elsewhere on the machine (the person: \"no, don't read outside the repo\")."
+3. In the Files bullet (carried over, if the person means it to stand): "Read only inside the repo and the trial folders, never elsewhere on the machine."
+4. In the Working rules' tests line, or merged into "No 'done' without proof" (new, 7 Dec): "Tests never depend on the person's PATH or machine: build what they need (a temp bin folder, fake files) in the test."
 
 ## Decisions taken
 
-- Job 6 has no generator, the reason only in the person's words, a positive "done elsewhere" check: **recorded** ("Build slices", 6 Dec).
-- The Stop backstop for a missing guard is in job 6 (*agreed*, 7 Dec): **not recorded**.
-- §13's "the rule retires when the allowed command succeeds" is out of job 6 and goes with job 4, since it needs `PostToolUse` (*agreed*, 7 Dec): **not recorded**.
-- Job 6's variants (3 paraphrases, one write-before-read, one fake secret) and the template copy with a subfolder (*mine*): **not recorded**.
-- The anchor is split at `::` before scrubbing, and the bare pass runs only on the literal (*mine*, approved "yes anchor fix, your way"): **not recorded**; §15 (c) is stale.
-- The URL scheme capped at 32 characters, `_` allowed (*mine*): **not recorded** in DECISIONS.
-- No `reviewer.md` line for the CI escape (*agreed*, "ci is the gate that caught it"): **not recorded**.
-- c's rerun outcome: **not recorded** in `evals/README.md`'s results rows or DECISIONS' outcome line.
+- A path guard doesn't look at Bash (*agreed*, "yes drop bash for path guards"): **recorded**, under "Slice 2's build".
+- Folder-form guards read as `<path>/**`; a logged command is scrubbed before the 120-character cut (*mine*, from review): **recorded**.
+- Job 6's variants, template, grader bar and the person's catches (fcntl, slash words, `git add` on the own folders, `target` for job 1): **recorded** under "Slice 2: job 6", "Slice 2's harness" and "Slice 2's build".
+- The last handoff's unrecorded items (backstop in job 6, retire-on-success to job 4, the `::` anchor split, the URL scheme cap, no `reviewer.md` line for the CI escape): **recorded** in `1ba18d2`.
+- Units 1 and 2 as one commit, because the pre-commit hook allows no unstaged or untracked files (*mine*): **not recorded**. It's process, not design, so it needs no DECISIONS entry unless the person wants one.
+- c's rerun outcome: **not recorded** in `evals/README.md` or DECISIONS' outcome line (unit 3).
 
 ## Next step
 
-Job 6, from the scenario above: plugin side (§12, §13) with tests, then the template copy, scenario file and probe run, then the grader, then 3 control and 3 plugin runs, then a fresh reviewer and a local commit only. Record the unrecorded decisions above in DECISIONS in that unit. After it: c's result into `evals/README.md` and DECISIONS, and the "kept: …" receipt.
+Ask for "yes unit 3 runs", then run job 6's control a first.
 
-First command: `./test`, then read `evals/run`'s stream handling and `evals/grade.py`'s `GRADERS`.
+First command: `./test`, then `evals/run evals/scenarios/job6-guard.json` for the control arm of variant a. Check the variant and arm flags in `evals/README.md` first.
