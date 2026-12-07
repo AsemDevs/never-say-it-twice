@@ -5,7 +5,8 @@ them. A tag earlier in the reply (quoted from a file, inside a code fence, follo
 text Claude merely shows can't plant a rule. It knows `add`; `replace="rN"`, an add that ends rule rN (job 5), and `apart="rN"`, an add that is a different rule
 from rN though the two read as contradicting (job 5); and
 `guard`, which gives a rule kept without a guard its guard (§12), optionally with `check="…"` (job 5). Other verbs
-are ignored. The hook fills in the source, never Claude.
+are ignored. An add may also come in two shapes Haiku writes (§4): a why inside the opening tag, and the rule text as
+a `rule="…"` attribute. The hook fills in the source, never Claude.
 """
 
 import re
@@ -13,9 +14,16 @@ import re
 from . import scrub
 
 _START = re.compile(r"<nsit\s+(?:add\b|guard\s*=|end\s*=|replace\s*=)", re.IGNORECASE)
-# `<nsit add …>` or `<nsit replace="r4" …>` (job 5: an add that retires the rule it replaces, §4)
+# `<nsit add …>` or `<nsit replace="r4" …>` (job 5: an add that retires the rule it replaces, §4). Two shapes Haiku
+# writes are kept too (the person's call, 8 Dec): a why inside the opening tag, before it closes (`| why: …` or
+# `| why="…"`, group 2 or 3/4), and the rule text as a `rule="…"` attribute. Group 5, the body, is None when the tag
+# ends the reply unclosed; parse_every keeps that only when the rule text is in `rule="…"`.
 _TAG = re.compile(
-    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""",
+    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)"""
+    # the colon form runs straight to the `>`, and the unclosed form ends at the `>` with only whitespace after it, so
+    # the match never takes the reply's trailing whitespace (review) and never backtracks a whitespace run twice
+    r"""(?:\s*\|\s*why\s*(?::([^<>"]*)|=\s*(?:"([^"]*)"|'([^']*)')\s*)|\s*)"""
+    r""">(?:(.*?)</nsit>|(?=\s*\Z))""",
     re.DOTALL | re.IGNORECASE,
 )
 # `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask).
@@ -26,6 +34,18 @@ _GUARD_TAG = re.compile(
 )
 # `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored
 _END_TAG = re.compile(r"""<nsit\s+end\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
+# Haiku's commonest mistake (final set, 8 Dec): the why inside the opening tag and no rule text anywhere. Its retry
+# repeated it when told only "no closing </nsit>", so the reason names the mistake and where the rule text goes (the
+# person's call, 8 Dec). It never quotes the tag's own words.
+WHY_IN_OPENING_TAG = (
+    "malformed tag: the why is inside the opening tag and there is no rule text; close the opening tag with > right "
+    "after its attributes, then write the rule, then | why: and the reason, then </nsit>. The form is "
+    '<nsit add scope="…">the rule | why: the reason</nsit>'
+)
+# the opening of an add whose attributes are followed straight by `| why:` or `| why=`
+_WHY_OPENING = re.compile(
+    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\|\s*why\s*[:=]""", re.IGNORECASE
+)
 _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
@@ -154,6 +174,8 @@ def _malformed(reply, start):
     else:
         form = '<nsit add scope="…">the rule | why: the reason</nsit>'
     close = _CLOSE.search(reply, start)
+    if _why_without_rule(reply, start, close):
+        return WHY_IN_OPENING_TAG
     if close is None:
         problem = "no closing </nsit>"
     elif ">" not in reply[start : close.start()]:
@@ -166,6 +188,16 @@ def _malformed(reply, start):
 def has_tag(text):
     """True when `text` holds a well-formed tag anywhere, at its end or not."""
     return isinstance(text, str) and any(m for _, m in _closing_tags(text)[0])
+
+
+def _why_without_rule(reply, start, close):
+    """True when the tag at `start` is an add whose attributes are followed straight by its why, with no `rule="…"`
+    and nothing but whitespace between the end of the opening tag (or the why, when there is no `>`) and its close."""
+    m = _WHY_OPENING.match(reply, start)
+    if m is None or any(k.lower() == "rule" for k, _, _ in _ATTR.findall(m.group(1))):
+        return False
+    rest = reply[m.end() : close.start() if close else len(reply)]
+    return ">" not in rest or not rest[rest.index(">") + 1 :].strip()
 
 
 def parse(reply):
@@ -211,10 +243,26 @@ def parse_every(reply):
                 check = m.group(3) if m.group(3) is not None else m.group(4)
                 guards.append({"id": rid, "guard": m.group(5).strip(), "check": check})
             continue
-        attrs = {k.lower(): a or b for k, a, b in _ATTR.findall(m.group(1))}  # unmatched quote style is ""
-        parts = _WHY.split(m.group(2), maxsplit=1)
+        pairs = _ATTR.findall(m.group(1))
+        attrs = {k.lower(): a or b for k, a, b in pairs}  # unmatched quote style is ""
+        if [k.lower() for k, _, _ in pairs].count("rule") > 1:  # review: a repeated rule="…" kept the last one
+            rejects.append({"tag": raw, "reason": "two rule texts or two whys: give each once"})
+            continue
+        body = m.group(5)
+        if body is None and "rule" not in attrs:  # an unclosed tag counts only for Haiku's rule="…" shape
+            rejects.append({"tag": raw, "reason": _malformed(reply, start)})
+            continue
+        parts = _WHY.split(body or "", maxsplit=1)
         text = parts[0].strip()
         why = parts[1].strip() if len(parts) > 1 else ""
+        opening_why = next((g for g in m.group(2, 3, 4) if g is not None), None)
+        if ("rule" in attrs and text) or (opening_why is not None and len(parts) > 1):
+            rejects.append({"tag": raw, "reason": "two rule texts or two whys: give each once"})
+            continue
+        if "rule" in attrs:
+            text = attrs["rule"].strip()
+        if opening_why is not None:
+            why = opening_why.strip()
         task = cues(attrs.get("task")) if "task" in attrs else None
         when = moment(attrs.get("moment")) if "moment" in attrs else None
         # a task or moment rule applies to its kind of work wherever it lands. An empty scope="" next to it means the
@@ -240,7 +288,7 @@ def parse_every(reply):
         elif scope is None:
             reason = "unsafe or empty scope"
         elif not text:
-            reason = "no rule text"
+            reason = WHY_IN_OPENING_TAG if opening_why is not None else "no rule text"
         elif not why:
             reason = "no why"
         if reason:

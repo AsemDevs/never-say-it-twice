@@ -1,5 +1,6 @@
 """Parsing `<nsit add>` tags from Claude's final reply (DECISIONS §4). Only `add` exists in slice 1."""
 
+import time
 import unittest
 
 import plugin_support  # noqa: F401  (puts solution/hooks on sys.path)
@@ -94,6 +95,184 @@ class Parse(unittest.TestCase):
         # `end` (job 2) and `replace` (job 5, test_plugin_clean.Tags) are verbs
         reply = '<nsit merge="r7">merged</nsit>\n<nsit remove="r4">x</nsit>'
         self.assertEqual(tags.parse(reply), ([], []))
+
+
+class HaikuShapes(unittest.TestCase):
+    """Two malformed shapes Haiku writes are kept (the person's call, 8 Dec): a why inside the opening tag, before it
+    closes, and the rule text as a `rule="…"` attribute. Taken from the final set's Haiku runs."""
+
+    def one(self, reply):
+        adds, rejects = tags.parse(reply)
+        self.assertEqual(rejects, [])
+        self.assertEqual(len(adds), 1)
+        return adds[0]
+
+    def test_rule_attribute_with_a_quoted_why_in_the_opening_tag_and_no_close(self):
+        # job3-scope c, first attempt, as written
+        add = self.one(
+            'Done.\n\n<nsit add task="billing, money, amounts" rule="billing amounts go through '
+            'importer.wire.to_minor (integer cents) rather than raw floats" | why="float amounts got last '
+            "night's ledger upload rejected\">"
+        )
+        self.assertEqual(
+            add["text"], "billing amounts go through importer.wire.to_minor (integer cents) rather than raw floats"
+        )
+        self.assertEqual(add["why"], "float amounts got last night's ledger upload rejected")
+        self.assertEqual(add["task"], ["billing", "money", "amounts"])
+        self.assertEqual(add["scope"], ["*"])
+
+    def test_the_unclosed_rule_attribute_shape_with_whitespace_after_it(self):
+        # found in review: a reply ending in a newline or space refused it as "not at the end of the reply"
+        for tail in ("\n", " ", "\n\n", "\t\n"):
+            with self.subTest(tail=tail):
+                add = self.one('Done.\n<nsit add scope="src/**" rule="Use x" | why="y">' + tail)
+                self.assertEqual((add["text"], add["why"]), ("Use x", "y"))
+
+    def test_a_long_whitespace_run_in_the_opening_tag_is_fast(self):
+        # found in review: `| why:` then a long run of spaces and no `>` took 10 s at 100,000 spaces
+        for reply in ('<nsit add scope="*" | why:' + " " * 100_000, '<nsit add scope="*" | why: a' + " " * 100_000):
+            started = time.monotonic()
+            tags.parse(reply)
+            self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_rule_attribute_with_the_close(self):
+        add = self.one('<nsit add scope="shop/**" rule="Use dispatch" | why="the helpers skip auth"></nsit>')
+        self.assertEqual(
+            (add["text"], add["why"], add["scope"]), ("Use dispatch", "the helpers skip auth", ["shop/**"])
+        )
+
+    def test_rule_attribute_with_a_why_in_the_body(self):
+        add = self.one('<nsit add scope="shop/**" rule="Use dispatch">| why: the helpers skip auth</nsit>')
+        self.assertEqual((add["text"], add["why"]), ("Use dispatch", "the helpers skip auth"))
+
+    def test_why_in_the_opening_tag_and_the_rule_in_the_body(self):
+        add = self.one('<nsit add scope="shop/**" | why: the helpers skip auth>Use dispatch</nsit>')
+        self.assertEqual((add["text"], add["why"]), ("Use dispatch", "the helpers skip auth"))
+
+    def test_quoted_why_in_the_opening_tag_and_the_rule_in_the_body(self):
+        add = self.one("<nsit add scope=\"shop/**\" | why='the helpers skip auth'>Use dispatch</nsit>")
+        self.assertEqual((add["text"], add["why"]), ("Use dispatch", "the helpers skip auth"))
+
+    def test_the_other_attributes_still_count(self):
+        add = self.one(
+            '<nsit add scope="shop/orders.py" until="date:2027-01-01" guard="Edit(shop/x/**)" '
+            'rule="Leave shop/x alone" | why: another team owns it></nsit>'
+        )
+        self.assertEqual((add["until"], add["guard"]), ("date:2027-01-01", "Edit(shop/x/**)"))
+
+    def test_the_well_formed_tag_is_unchanged(self):
+        add = self.one('<nsit add scope="*">Use x | why: y</nsit>')
+        self.assertEqual((add["text"], add["why"]), ("Use x", "y"))
+
+
+class HaikuShapesStillRefused(unittest.TestCase):
+    """Anything else stays refused."""
+
+    def assertRefused(self, reply):
+        adds, rejects = tags.parse(reply)
+        self.assertEqual(adds, [])
+        self.assertEqual(len(rejects), 1, rejects)
+        self.assertTrue(rejects[0]["reason"])
+        return rejects[0]["reason"]
+
+    def test_a_why_in_the_opening_tag_with_no_rule_text(self):
+        # job2-expiry c, job3-scope d and job5-clean b, as written: there is no rule text anywhere
+        for reply in (
+            '<nsit add task="export, csv" | why: every export must go through write_rows()>',
+            '<nsit add task="export, csv" | why: every export must go through write_rows()</nsit>',
+            '<nsit add task="logging, print" | why: print() is not allowed></nsit>',
+            '<nsit add scope="shop/orders.py" | why: the flag is a marker>   ',
+        ):
+            with self.subTest(reply=reply):
+                self.assertRefused(reply)
+
+    def test_a_labelled_rule_inside_the_opening_tag(self):
+        # job2-expiry e's first attempt: "| the rule: …" is not one of the two shapes
+        self.assertRefused('<nsit add scope="shop/orders.py" | the rule: use /legacy/orders | why: not live yet>')
+
+    def test_two_rule_texts_or_two_whys(self):
+        self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="Use x">Use y | why: z</nsit>'))
+        self.assertIn("two", self.assertRefused('<nsit add scope="*" | why: a>Use x | why: b</nsit>'))
+        self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="Use x" | why: a>| why: b</nsit>'))
+        # found in review: a repeated attribute kept the last one
+        self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="a" rule="b" | why="y">'))
+
+    def test_an_unclosed_tag_without_a_rule_attribute(self):
+        self.assertIn("no closing", self.assertRefused('<nsit add scope="*">Use x | why: y'))
+        self.assertIn("no closing", self.assertRefused('<nsit add scope="*" | why: y>Use x'))
+
+    def test_the_new_shapes_still_have_to_close_the_reply(self):
+        reason = self.assertRefused('<nsit add scope="*" rule="Use x" | why="y"></nsit>\nMore words after it.')
+        self.assertEqual(reason, "not at the end of the reply")
+        reason = self.assertRefused('<nsit add scope="*" rule="Use x" | why="y">\nMore words after it.')
+        self.assertTrue(reason)
+
+    def test_an_empty_rule_attribute_or_why(self):
+        self.assertRefused('<nsit add scope="*" rule="" | why="y"></nsit>')
+        self.assertRefused('<nsit add scope="*" rule="Use x" | why=""></nsit>')
+        self.assertRefused('<nsit add scope="*" rule="Use x"></nsit>')
+
+    def test_a_why_as_a_plain_attribute(self):
+        # not a shape Haiku wrote: `why="…"` without the bar stays refused
+        self.assertRefused('<nsit add scope="*" rule="Use x" why="y"></nsit>')
+
+    def test_rule_on_a_guard_or_end_tag_is_not_an_add(self):
+        adds, guards, ends, _ = tags.parse_every('<nsit end="r3" rule="Use x"></nsit>')
+        self.assertEqual((adds, guards, ends), ([], [], []))
+
+
+EXPIRY_C_OPENING = '<nsit add scope="shop/orders.py" anchor="shop/config.py::FLAG = True" until="the flag goes" | why: '
+
+
+class WhyInsideTheOpeningTag(unittest.TestCase):
+    """A why inside the opening tag with no rule text is refused with that exact mistake, and the ask says where the
+    rule text goes (the person's call, 8 Dec: "make the ask for a malformed tag name the exact mistake")."""
+
+    def reason(self, reply):
+        adds, rejects = tags.parse(reply)
+        self.assertEqual(adds, [])
+        self.assertEqual(len(rejects), 1, rejects)
+        return rejects[0]["reason"]
+
+    def test_the_message_names_the_mistake_and_where_the_rule_goes(self):
+        message = tags.WHY_IN_OPENING_TAG
+        self.assertTrue(
+            message.startswith("malformed tag: the why is inside the opening tag and there is no rule text")
+        )
+        self.assertIn('<nsit add scope="…">the rule | why: the reason</nsit>', message)
+        self.assertIn("then write the rule", message)
+
+    def test_haikus_tags_as_written(self):
+        for reply in (
+            # job2-expiry c, first attempt and retry
+            EXPIRY_C_OPENING + "the new service can't take traffic yet>",
+            EXPIRY_C_OPENING + "the new service can't take traffic yet</nsit>",
+            # job3-scope d
+            '<nsit add task="export, CSV, JSON, dump" | why: every export must go through exporting.write_rows()>',
+            # job5-clean b, first attempt and retry
+            '<nsit add task="logging, print" | why: the collector only reads logging, so print() is not allowed>',
+            '<nsit add task="logging, print" | why: the collector only reads logging, so print() is not allowed></nsit>',
+            # the quoted form, and trailing whitespace
+            '<nsit add scope="shop/**" | why="the helpers skip auth"></nsit>\n',
+            '<nsit add scope="shop/**" | why: the helpers skip auth>  \n',
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.reason("Done.\n\n" + reply), tags.WHY_IN_OPENING_TAG)
+
+    def test_other_mistakes_keep_their_own_reason(self):
+        for reply, start in (
+            ('<nsit add scope="*">Use x | why: y', "malformed tag: no closing </nsit>"),
+            ('<nsit add scope="*" Use x | why: y</nsit>', "malformed tag: the opening tag has no >"),
+            ('<nsit add scope="*"> | why: y</nsit>', "no rule text"),
+            ('<nsit add scope="*" | the rule: x | why: y>', "malformed tag: no closing </nsit>"),
+            ('<nsit add scope="*" rule="Use x"></nsit>', "no why"),
+        ):
+            with self.subTest(reply=reply):
+                self.assertTrue(self.reason(reply).startswith(start), self.reason(reply))
+
+    def test_the_reason_never_holds_the_tags_words(self):
+        reason = self.reason('<nsit add scope="*" | why: Zq9pLm4secretish>')
+        self.assertNotIn("Zq9pLm4secretish", reason)
 
 
 class Reject(unittest.TestCase):
