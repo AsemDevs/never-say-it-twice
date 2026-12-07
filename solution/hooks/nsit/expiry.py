@@ -255,6 +255,11 @@ class Files:
             if not self.complete:
                 return
 
+    def files(self):
+        """Every file outside `.claude/`, in path order, or None when the walk stopped early."""
+        paths = self.paths()
+        return [p for p, folder in paths if not folder and not _in_claude_dir(p)] if self.complete else None
+
     def named(self, name, claude_dir=False):
         """Paths whose last part is `name`, in path order. Paths under `.claude/` only with `claude_dir`: a file
         a hand-written line names can live there (an agent, a command), an anchor's code can't."""

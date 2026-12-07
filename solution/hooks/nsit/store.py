@@ -629,17 +629,113 @@ def settle_run(root, use_id, session_id, ok, command, today):
         return _retire(root, rid, why, today)[1]
 
 
-def move_anchor(root, rid, old, new):
+def _anchor_path(anchor):
+    path = anchor.partition("::")[0].strip()
+    while path.startswith("./"):
+        path = path[2:]
+    return path.rstrip("/")
+
+
+def _renamed(glob, old, new, on_disk):
+    """`glob`, which matched `old`, made to match `new`. Only for a renamed folder are the glob's leading literal
+    folders swapped and the rest of the glob kept: `new` ends the way `old` does below them, at the same depth, and
+    no file is left under the old folders (so a namesake such as `index.ts` elsewhere never counts; `on_disk` None
+    can't tell). Otherwise it is `new` itself, never a glob reaching past it."""
+    parts = glob.split("/")
+    k = 0
+    while k < len(parts) and not _GLOB_CHARS.search(parts[k]):
+        k += 1
+    tail, new_parts = old.split("/")[k:], new.split("/")
+    head = new_parts[: len(new_parts) - len(tail)]
+    prefix = "/".join(parts[:k]) + "/"
+    emptied = on_disk is not None and not any(p.startswith(prefix) for p in on_disk)
+    if k < len(parts) and tail and len(head) == k > 0 and new_parts[k:] == tail and emptied:
+        candidate = "/".join(head + parts[k:])
+        if guards.glob_match(candidate, new):
+            return candidate
+    return new
+
+
+def _folder_of(glob):
+    """The literal folders a glob starts with (`src/api` for `src/api/**`), or None when it has no glob part."""
+    parts = glob.split("/")
+    k = 0
+    while k < len(parts) and not _GLOB_CHARS.search(parts[k]):
+        k += 1
+    return "/".join(parts[:k]) if k < len(parts) else None
+
+
+def moved_scope(globs, old, new, on_disk):
+    """A rule's `paths:` after its anchor moved from the file `old` to `new` (§10), or None to leave it as it is.
+    It stays when the rule applies everywhere, when `new` is in it already, and when no glob covered `old` (the scope
+    was never about the anchor's file). Otherwise each glob that covered `old` is joined by one that covers `new`
+    (`_renamed`), and leaves only when it matches nothing in `on_disk`, the project's files (None: the walk stopped
+    early, so nothing leaves). The first file holding the literal may be a caller, a test or a comment, so a wrong
+    move only widens where the rule loads (*mine*). A result that isn't a safe glob set, or that the scrubber would
+    change, keeps the scope."""
+    if not isinstance(globs, list) or tags.valid_globs(globs) in (None, ["*"]):
+        return None
+    if _GLOB_CHARS.search(new) or any(guards.glob_match(g, new) for g in globs):  # `app/[id]/x.ts`: not a literal
+        return None
+    covered = [g for g in globs if guards.glob_match(g, old)]
+    if not covered or any(_folder_of(g) == old for g in covered):  # a folder anchor: `src/api/**` and `src/api`
+        return None
+    # The walk leaves `.claude/` out, so whether a glob there still matches a file can't be told: it stays.
+    out = [
+        g
+        for g in globs
+        if g not in covered
+        or on_disk is None
+        or g.startswith(".claude/")
+        or any(guards.glob_match(g, p) for p in on_disk)
+    ]
+    for g in covered:
+        r = _renamed(g, old, new, on_disk)
+        if r not in out:
+            out.append(r)
+    if tags.valid_globs(out) != out or any(scrub.scrub(g, bare=False) != g for g in out):
+        return None
+    return out
+
+
+def _move_scope(root, rid, entry, old, new, on_disk):
+    """Under the lock: rule `rid`'s block moves to the rule file for its new scope (moved_scope), with its id, and
+    `entry` takes the new scope and file. The scope is read from the file the rule is in (§7: the `.md` wins); a rule
+    in project.md or tasks.md, or in no file, stays. The new file is written before the old one loses the block, so a
+    failure between the two leaves the rule twice, never nowhere. Returns the new scope, or None."""
+    found = _find_block(root, rid)
+    if not found or not found[0].startswith(RULES_DIR + "/") or found[0] == RULES_DIR + "/" + PROJECT_FILE:
+        return None
+    _, _, lines, start, end = found
+    if os.path.isdir(os.path.join(root, _anchor_path(new))):  # a folder anchor: a scope is for files
+        return None
+    scope = moved_scope(_paths_of("".join(lines)), _anchor_path(old), _anchor_path(new), on_disk)
+    if scope is None:
+        return None
+    rules_dir = os.path.join(root, RULES_DIR)
+    name = _file_for(rules_dir, scope, {})
+    write_file(os.path.join(rules_dir, name), _file_text(rules_dir, name, scope, ["".join(lines[start : end + 1])]))
+    _remove_block(root, found)
+    entry["scope"], entry["file"] = scope, RULES_DIR + "/" + name
+    return scope
+
+
+def move_anchor(root, rid, old, new, on_disk=None):
     """Point rule `rid`'s anchor at where its code is now (§10), only while it still reads `old` (another hook may
-    have changed it). The rule's `paths:` scope stays as it is (*mine*, job 2). Returns (ok, message)."""
+    have changed it), and move its `paths:` scope with it (_move_scope). `on_disk` is the project's files, or None
+    when they couldn't all be listed. Returns (ok, message, scope): scope is the new `paths:` when it changed."""
     with _locked(root):
         state, _ = _load_state(root)
         entry = state["rules"].get(rid)
         if not isinstance(entry, dict) or entry.get("anchor") != old:
-            return False, f"{rid}: its anchor changed meanwhile; not moved"
+            return False, f"{rid}: its anchor changed meanwhile; not moved", None
         entry["anchor"] = new
+        scope = _move_scope(root, rid, entry, old, new, on_disk)
         _write_state(root, state)
-    return True, f"{rid}: its anchor moved to {_one_line(new.partition('::')[0])}"
+    message = f"{rid}: its anchor moved to {_one_line(_anchor_path(new))}"
+    if scope:
+        message += f"; its rule file is now {entry['file']}, for files matching {', '.join(scope)}"
+    return True, message, scope
 
 
 def set_stale(root, items):
@@ -663,13 +759,10 @@ def retire(root, rid, why, today):
         return _retire(root, rid, why, today)
 
 
-def _retire(root, rid, why, today):
-    """retire, under the caller's lock. The state goes in one write: the rule's entry (its guard, lesson and any
-    other machine field) and its id under every other per-rule map in state.json (its grant, its allowed run). A
-    scoped file left without rules is removed, and project.md's pointer block follows; a project.md left with
-    nothing to say goes too. Every line written to retired.md is scrubbed."""
-    rules_dir, marker = os.path.join(root, RULES_DIR), f"<!-- nsit:{rid} -->"
-    found = None
+def _find_block(root, rid):
+    """(project-relative path, path, lines, start, end) of rule `rid`'s block in the first rule file holding it:
+    `lines[start]` is its bullet and `lines[end]` its id line. None when no rule file holds it."""
+    marker = f"<!-- nsit:{rid} -->"
     for rel, path in rule_files(root):  # tasks.md too: a lesson tagged with cue words or a moment is kept there
         lines = (_read(path) or "").splitlines(True)
         start = None
@@ -677,24 +770,39 @@ def _retire(root, rid, why, today):
             if line.startswith("- "):
                 start = i
             elif line.strip() == marker and start is not None:
-                found = (rel, path, lines, start, i)
-                break
-        if found:
-            break
+                return rel, path, lines, start, i
+    return None
+
+
+def _remove_block(root, found):
+    """Take a block `_find_block` found out of its file. A scoped file left without rules is removed, and
+    project.md's pointer block follows; a project.md left with nothing to say goes too."""
+    rel, path, lines, start, end = found
+    rules_dir = os.path.join(root, RULES_DIR)
+    rest = lines[:start] + lines[end + 1 :]
+    if rel != RULES_DIR + "/" + PROJECT_FILE and not any(x.startswith("- ") for x in rest):
+        os.remove(path)
+    else:
+        write_file(path, "".join(rest))
+    project = os.path.join(rules_dir, PROJECT_FILE)
+    text = _file_text(rules_dir, PROJECT_FILE, ["*"], [])
+    if text == PROJECT_HEADER:
+        if os.path.isfile(project):
+            os.remove(project)
+    elif text != _read(project):
+        write_file(project, text)
+
+
+def _retire(root, rid, why, today):
+    """retire, under the caller's lock. The state goes in one write: the rule's entry (its guard, lesson and any
+    other machine field) and its id under every other per-rule map in state.json (its grant, its allowed run). A
+    scoped file left without rules is removed, and project.md's pointer block follows; a project.md left with
+    nothing to say goes too. Every line written to retired.md is scrubbed."""
+    marker = f"<!-- nsit:{rid} -->"
+    found = _find_block(root, rid)
     if found:
-        rel, path, lines, start, end = found
-        rest = lines[:start] + lines[end + 1 :]
-        if rel != RULES_DIR + "/" + PROJECT_FILE and not any(x.startswith("- ") for x in rest):
-            os.remove(path)
-        else:
-            write_file(path, "".join(rest))
-        project = os.path.join(rules_dir, PROJECT_FILE)
-        text = _file_text(rules_dir, PROJECT_FILE, ["*"], [])
-        if text == PROJECT_HEADER:
-            if os.path.isfile(project):
-                os.remove(project)
-        elif text != _read(project):
-            write_file(project, text)
+        rel, _, lines, start, end = found
+        _remove_block(root, found)
         block = [_one_line(x) for x in lines[start:end]]
         entry = [block[0]] + ["  " + x for x in block[1:]]
         entry.append(f"  retired: {today} · was in {rel} · because: {_one_line(why)}")

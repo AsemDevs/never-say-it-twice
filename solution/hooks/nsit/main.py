@@ -242,12 +242,13 @@ def on_endings(payload):
                     f"never-say-it-twice: rule {rid} has ended ({d['reason']}) and no longer applies: {rule['text']}"
                 )
         elif d["action"] == "move":
-            ok, message = store.move_anchor(root, rid, rules[rid].get("anchor"), d["anchor"])
+            ok, message, scope = store.move_anchor(root, rid, rules[rid].get("anchor"), d["anchor"], files.files())
             log("SessionStart", message)
             if ok and rule:
+                now = f", so it now applies to files matching {', '.join(f'`{g}`' for g in scope)}" if scope else ""
                 lines.append(
-                    f"never-say-it-twice: rule {rid} still applies; the code it depends on is now in {d['path']}: "
-                    f"{rule['text']}"
+                    f"never-say-it-twice: rule {rid} still applies; the code it depends on is now in {d['path']}"
+                    f"{now}: {rule['text']}"
                 )
         elif d["action"] == "ask" and rule:
             lines.append("never-say-it-twice: " + expiry.ask_line(rid, d["until"], rule["text"]))
@@ -543,7 +544,8 @@ def on_file_edit(payload):
         status, detail = expiry.check_anchor(root, anchor, files)
         rule = store.rule_for(root, rid)
         if status == "moved":
-            log("PostToolUse", store.move_anchor(root, rid, anchor, expiry.moved_anchor(anchor, detail))[1])
+            moved = store.move_anchor(root, rid, anchor, expiry.moved_anchor(anchor, detail), files.files())
+            log("PostToolUse", moved[1])
         elif status == "gone" and rule:
             lines.append(
                 f"never-say-it-twice: rule {rid} depends on `{expiry._flat(detail)}`, which is no longer in the code. "
