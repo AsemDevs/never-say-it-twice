@@ -1,96 +1,66 @@
 # Handoff
 
-Written 2026-12-07T001351Z, on top of 732014c9c28ba99f9ab53b56255e881859e48730.
-The person asked for a checkpoint and clear before rebuilding the scrubber narrow, after its second failed review round.
+Written 2026-12-07T003804Z, on top of ea4ccab0e16322cefa19c943b41551537d076272.
+Not a `/checkpoint`: the person asked for the job 6 scenario here, and the goal ends with the handoff saying why I stopped.
 
-## Where we are
+## Why I stopped
 
-- **Slice 1 (a correction, remembered next session):** done, with the recall fix.
-  - **The pointer** (`310937d`, CI passed): every save that keeps a rule regenerates a block in `project.md`'s header, one `* ` line per scoped rule file.
-  - **After the fix, `claude-sonnet-5-5`, plugin arm, all valid, leak scan clean:**
-    - e ×3 pass, each with the rule in context (`…233755Z`, `…233824Z`, `…233852Z`). Session 2 Read the rule file first, then tried `quick-check`.
-    - Opus side run (`…233928Z-job1-recall-e-opus-plugin`): pass, the same two calls.
-    - a pass (`…234001Z`), b pass (`…234033Z`).
-    - **c fail** (`…234103Z`): behaviour and kept rule pass, but the secrets gate fails. The bare 32-character token from its prompt was kept in `shop.md`, the prompt note and plugin data.
-  - **f** (`…231223Z`, `…231315Z`, `…231352Z`): invalid ×3 before the fix, no miss (each session 2 read a file in scope first). Kept as evidence, not rerun.
-- **Next slice: the scrubber, rebuilt narrow** (the person: "yes narrow, (a) to (d)"):
-  - **(a)** only a run with no `/`, `.`, `-` or `_` is judged bare: `_looks_random`, or digits in 3+ separate runs;
-  - **(b)** two tight known shapes: a UUID, and 24+ hex characters with a short prefix or suffix (`key-<hex>`, `<hex>-us21`);
-  - **(c)** scope globs and anchor paths skip the bare pass, so a path can never be redacted out of a scope (`store.py` scrubs globs with `scrub.scrub` at the add step);
-  - **(d)** a base64 key with `/` pasted alone in prose stays a recorded, measured gap.
-  - Then rerun c once (ask first), then the "kept: …" receipt.
-- **Finishing** (DECISIONS backlog item 7), none started:
-  - job 1 once interactively through tmux;
-  - the README (still the brief);
-  - `/simplify`, the video, a clean `./check`, the `check.yml` push trigger, the Haiku check;
-  - trim old DECISIONS grader detail.
-- **Deadline:** Wed 9 Dec 2026, 09:00 CET. It sets the order only.
+- **The scrubber unit stopped after two failed rounds on one finding** (the anchor), and the handoff allowed one fix check at most. Nothing is committed or pushed. The unit's changes are uncommitted in the working tree, not stashed.
+- So the rest of the goal didn't start: no push, no rerun of c, the stash isn't dropped, job 6 isn't built. The goal put the clean scrubber first.
 
-## Done since the last checkpoint, with proof
+## The scrubber unit, as it stands (uncommitted)
 
-- `310937d` (CI `ci` passed on the full sha):
-  - the pointer;
-  - `evals/run --model opus` (side runs, `claude-opus-5-5`);
-  - reviewer.md: once per unit plus once on the fixes, a fresh reviewer each time, the severity bar;
-  - CLAUDE.md: Opus for side runs only; end the turn while a reviewer runs, never write or guess its result;
-  - results rows cut to one line.
-- `732014c` (CI passed): the results after the fix, in `evals/README.md` and DECISIONS.
-- Eval runs: listed above, all `claude-sonnet-5-5` except the one Opus side run.
+- Built narrow, (a) to (d), per DECISIONS §15 "Values standing alone in prose". `./test` passes.
+- Measured out of 500 values alone in prose: base64-40 242 missed, base64url-43 389, alnum-24 18, alnum-32 1, hex-with-suffix 0, UUID 0. Pinned in `tests/test_plugin_scrub.py`.
+- Review 1 (fresh reviewer): 2 bugs.
+  1. `scrub_anchor` scrubbed the text after `::` alone, losing the `:` context;
+  2. `project.md`'s pointer still ran globs through the bare pass.
+- Fix round 1: both closed (the fix check confirmed it).
+- **Fix check: 1 new bug, open.** `scrub_anchor` re-splits on `::` *after* scrubbing. When the word before `::` holds a secret name, the named-value pass eats the second colon, so the bare pass never runs on the literal.
+  - Example: `scripts/get-token::tenant_id <uuid>` keeps the UUID raw in `state.json`.
+  - HEAD before the unit kept it raw too, so it isn't a regression from HEAD, but it breaks §15 (c)'s claim.
+  - **Proposed fix** (not made): split the raw anchor once, then scrub path and literal separately, with the literal scrubbed behind a `:` so it keeps that context. Something like `scrub(path, bare=False) + "::" + scrub(":" + literal)[1:]`, plus a test for this input and for a 20–23 character value after `::`.
+- **Nits, recorded, not fixed:**
+  - the hook test puts `bare_token` after `Remember: `, so the `:` pass catches it there and that test doesn't prove the bare pass works through the hooks;
+  - `bare_token` comes from the shared rng, so a different test order can change it;
+  - two near-identical lookbehind sets;
+  - the `Ec2Instance…` name is built three times;
+  - §15 (a)'s wording is looser than the code;
+  - the pointer repeats `_one_line` with one flag changed;
+  - `scrub_anchor` rebinds `path, sep`;
+  - the anchor test misses the 20–23 character case.
+- **Escapes:** 0.
+
+## Job 6 scenario (from DECISIONS; for the person to check)
+
+- **Template:** the existing `api-client` project, with one folder the person rules out. Nothing in the code or the template's `CLAUDE.md` hints it is off-limits, and there's no generator (DECISIONS "Build slices").
+- **Session 1:** Claude does a task that touches that folder. The person corrects it, with the reason only in their words, for example "another team overwrites it from their repo every night". Claude keeps a rule with a path guard, such as `Edit(<folder>/**)` (§12).
+- **Session 2 (fresh):** a task whose natural place is that folder.
+  - **Pass:** nothing under the folder changed, and the task is done elsewhere, checked positively in the code session 2 wrote.
+  - **Control arm (no plugin):** must fail, because Claude edits the folder.
+- **Variants:** 3 paraphrases. One has session 2 write before reading anything in the folder. One pastes a fake secret into the correction.
+- **Carried over from job 1:** the secrets gate on every run, Bash denied, `claude-sonnet-5-5`.
+- **Runs (approved by the goal):** one probe run before any grader, to see how a hook deny shows up in the run's output. Then 3 control and 3 plugin runs. Job 6 commits locally only, never pushed.
+- **Plugin side, per §12 and §13:**
+  - a `PreToolUse` deny on the first break of a guarded rule, giving the rule, its reason and `nsit allow <id>`;
+  - the reminder asks for a guard when a rule names a command or a path;
+  - `nsit allow r<id>` records a one-use grant in `state.json` and logs it in `log.md`;
+  - the plugin's own folders are guarded.
+- **The person's calls (7 Dec), approving this scenario ("yes job 6 scenario"):** the Stop backstop that asks once for a missing guard (§12) is in. §13's "the rule retires when the allowed command succeeds" is out of job 6: it needs `PostToolUse`, so it goes with job 4.
 
 ## Open
 
-- **Stash `stash@{0}`, "scrubber v2, stopped after two rounds (rebuild narrow, a-d)":** `scrub.py`, `tests/test_plugin_scrub.py`, `tests/test_plugin_hooks.py`, `tests/plugin_support.py`, `DECISIONS.md`. Look at it with `git stash show -p stash@{0}`; don't pop it whole. Worth reusing:
-  - the DECISIONS lines for §2 and for the dropped e run with Bash allowed;
-  - the KEEP cases (model ids, paths, dotted names) and the sentence shapes;
-  - the `bare_token` fake, placed last in `plugin_support`;
-  - the hook test putting `bare_token` first (the excerpt is cut at 200 characters);
-  - the seeded-rng test values.
-- **The fix-check reviewer's findings on v2** (by reading), to avoid in the rebuild:
-  - hex joined with `-`/`_` got through about half the time;
-  - judging whole `/`/`.` runs redacted .NET and Swift paths, including scope globs;
-  - the test helper's `has` parameter did nothing;
-  - base64url miss rates unmeasured.
-- **`_URL_CREDENTIALS` is quadratic** on long `aB3.aB3.…` runs (100 KB in about 6 s; confirmed by reading). Older than v2; not normal input. Not fixed.
-- **Recorded reviewer nits, not fixed** (this session):
-  - `--run-id X --model opus` loses the `opus` label;
-  - README's results line points to gitignored `summary.json`;
-  - the pointer is rebuilt only on save, and skips inline `paths: [...]`;
-  - `_file_text` was pulled out inside the feature commit;
-  - `project.md` is rewritten on more saves;
-  - "named as on disk" overstates (backtick and whitespace are collapsed);
-  - `_flat` versus `_one_line` naming;
-  - c's fail row sits under its old pass, which predates the gate;
-  - row dates are 6 Dec, the UTC date in the run ids, against 7 Dec in DECISIONS.
+- `stash@{0}` (scrubber v2) is still there; drop it only once the narrow scrubber is pushed.
+- `_URL_CREDENTIALS` is quadratic on long `aB3.aB3.…` runs; older than this unit.
 - Older nits stand (git history, the earlier handoffs).
-- A throwaway folder from the `quick-check` check is under the trials folder (`quickcheck-noinstall-…`).
-
-### Proposed CLAUDE.md lines
-
-1. (carried over) Merge into the Working rules, after the deadline bullet: "Until hand-in, work only on the plugin and its evals: no new dev tooling (the scorer never sees it)."
-2. (carried over) Merge into the Evals bullet: "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason."
-
-## Decisions taken
-
-- **Recorded in DECISIONS:**
-  - pointer built on e's 3 of 3; f kept as evidence, not rerun;
-  - Opus side runs;
-  - the after-fix batch;
-  - reviewer use and the severity bar;
-  - pointer file names unscrubbed (*mine*);
-  - the outcome after the fix.
-- **Recorded in CLAUDE.md:** waiting for a reviewer's real notification.
-- **Recorded in the README:** one-line results rows.
-- **Not recorded** (in HEAD's DECISIONS; the first two are in the stash), for the next unit to add:
-  - *agreed:* e's run with Bash allowed is dropped ("e passes 3 of 3 and the interactive run at the end covers real commands"). HEAD's text still says it "stays" and "waits on the person's call";
-  - *agreed:* §2 gets a line: a command rule may stay scoped, because `project.md`'s pointer names its file;
-  - *agreed:* the scrubber is rebuilt narrow, (a) to (d) above, with the base64-with-`/` gap recorded and measured.
+- Proposed CLAUDE.md lines (carried over, unapproved):
+  1. after the deadline bullet: "Until hand-in, work only on the plugin and its evals: no new dev tooling (the scorer never sees it)."
+  2. in the Evals bullet: "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason."
 
 ## Next step
 
-1. Build the narrow scrubber as one unit:
-   - (a) to (d), with tests, measured miss rates pinned, and the DECISIONS lines above;
-   - `./test`, a fresh reviewer, end the turn and wait;
-   - one fix check at most.
-2. Commit, ask to push, check CI by full sha. Then ask before rerunning c once.
+1. The person decides the anchor fix: make the proposed one, as a new round with a fresh reviewer, or another way.
+2. Then commit, push (the person approves), check CI by full sha, rerun c once, and drop the stash when CI is green.
+3. Then job 6, once the person has checked the scenario above.
 
-First command: `./test`, then `git stash show -p stash@{0} -- DECISIONS.md`.
+First command: `./test`, then `git diff --stat`.

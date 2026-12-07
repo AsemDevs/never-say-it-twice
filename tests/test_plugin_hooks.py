@@ -315,7 +315,9 @@ class Secrets(Base):
         secrets = ps.fake_secrets()
         prompt = (
             "No, don't hardcode keys. Remember: "
-            + " ".join(v for k, v in secrets.items() if k not in ("private_key", "pgp_key"))
+            + secrets["bare_token"]  # first: the excerpt is cut at 200 characters, so a late one never reaches it
+            + " "
+            + " ".join(v for k, v in secrets.items() if k not in ("private_key", "pgp_key", "bare_token"))
             + "\n"
             + secrets["private_key"]
         )

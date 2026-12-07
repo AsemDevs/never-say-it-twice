@@ -145,7 +145,8 @@ def _pointer(rules_dir):
         text = _read(os.path.join(rules_dir, n)) if n.endswith(".md") and n != PROJECT_FILE else None
         globs = _paths_of(text) if text is not None else ["*"]
         if globs != ["*"]:
-            where = ", ".join(f"`{_one_line(g.replace('`', ''))}`" for g in globs)
+            # a glob is a path: scrubbed without the bare pass, as at the save, so the pointer names what the file does
+            where = ", ".join(f"`{_flat(scrub.scrub(g.replace('`', ''), bare=False))}`" for g in globs)
             lines.append(f"* `{_flat((RULES_DIR + '/' + n).replace('`', ''))}`: files matching {where}\n")
     if not lines:
         return ""
@@ -262,7 +263,7 @@ def add(root, items, today):
             results.append({"ok": False, "id": None, "file": None, "reason": reason, "note": None})
             continue
         assert globs is not None
-        globs = [scrub.scrub(g) for g in globs]
+        globs = [scrub.scrub(g, bare=False) for g in globs]  # a glob is a path: never redacted out of its scope
         rid = f"r{next_id}"
         next_id += 1
         seen[normalise(text)] = rid

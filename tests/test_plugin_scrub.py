@@ -7,6 +7,32 @@ from nsit import scrub
 
 # Random tokens (seeded) that survive after an unnamed key like `value:`, out of 500 each. Measured 6 Dec 2026.
 MISSED_OF_500 = {"alnum-20": 37, "base64-22": 20}
+# Random values (seeded) that survive standing alone in a sentence, out of 500 each. Measured 7 Dec 2026. A base64
+# key holding `/` and a base64url key holding `-` or `_` are never judged: the recorded gap (DECISIONS §15).
+BARE_MISSED_OF_500 = {
+    "alnum-24": 18,
+    "alnum-32": 1,
+    "base64-40": 242,
+    "base64url-43": 389,
+    "hex-32-with-suffix": 0,
+    "uuid": 0,
+}
+
+ALNUM = ps.string.ascii_letters + ps.string.digits
+HEX = "0123456789abcdef"
+
+
+def seeded(seed):
+    """token(n, alphabet) and uuid(), from their own seed, so the values don't depend on which tests ran first."""
+    rng = ps.random.Random(seed)
+
+    def token(n, alphabet=ALNUM):
+        return "".join(rng.choice(alphabet) for _ in range(n))
+
+    def uuid():
+        return "-".join(token(n, HEX) for n in (8, 4, 4, 4, 12))
+
+    return token, uuid
 
 
 class Shapes(unittest.TestCase):
@@ -105,6 +131,60 @@ class Shapes(unittest.TestCase):
         value = "correct" + "horse" + "battery" + "2024"
         self.assertNotIn(value, scrub.scrub("password: " + value))
 
+    def test_a_value_standing_alone_in_prose_is_dropped_whole(self):
+        # job 1 variant c's shape: a token pasted in a sentence, with no `Bearer `, `=` or `:`
+        token, uuid = seeded(7)
+        values = [
+            token(32),
+            token(40),
+            token(30) + "==",
+            token(40, ALNUM + "+"),  # base64 without `/`
+            token(32, HEX),
+            token(40, HEX.upper()),
+            "key-" + token(32, HEX),  # the hex shape, with a short prefix or suffix
+            token(32, HEX) + "-us21",
+            uuid(),
+        ]
+        for value in values:
+            for text in [
+                "The backend blocked our token {} over it last week.",
+                "({})",
+                "`{}`",
+                '"{}"',
+                "use {}, then retry",
+                "Our token is {}.",
+                "Is it {}?",
+                "Rotate {}!",
+            ]:
+                with self.subTest(text=text.format(value)):
+                    self.assertEqual(scrub.scrub(text.format(value)), text.format(scrub.REDACTED))
+
+    def test_the_hex_shape_is_dropped_after_an_unnamed_key(self):
+        # _AFTER_ASSIGN's vowel test lets about half of these through on its own
+        token, _ = seeded(8)
+        for _ in range(50):
+            value = token(32, HEX) + "-us21"
+            with self.subTest(value=value):
+                self.assertNotIn(value[:24], scrub.scrub("MAILCHIMP=" + value))
+                self.assertNotIn(value[:24], scrub.scrub("value: " + value))
+
+    def test_miss_rate_on_values_standing_alone(self):
+        """Measured, then pinned, so a change to the rule shows."""
+        token, uuid = seeded(42)
+        b64, b64url = ALNUM + "+/", ALNUM + "-_"
+        missed = {}
+        for name, make in [
+            ("alnum-24", lambda: token(24)),
+            ("alnum-32", lambda: token(32)),
+            ("base64-40", lambda: token(40, b64)),
+            ("base64url-43", lambda: token(43, b64url)),
+            ("hex-32-with-suffix", lambda: token(32, HEX) + "-us21"),
+            ("uuid", uuid),
+        ]:
+            values = [make() for _ in range(500)]
+            missed[name] = sum(v in scrub.scrub("our token " + v + " got blocked") for v in values)
+        self.assertEqual(missed, BARE_MISSED_OF_500)
+
     def test_none_and_empty(self):
         self.assertEqual(scrub.scrub(""), "")
         self.assertIsNone(scrub.scrub(None))
@@ -137,11 +217,72 @@ class FalsePositives(unittest.TestCase):
         "Keep DATABASE_URL in the environment, never in code.",
         "See https://example.com/docs/api for the endpoints.",
         "The bearer of bad news is the CI job.",
+        # long words standing alone (the bare pass)
+        "Wrap it in AuthenticationMiddlewareFactory first.",
+        "Call OAuth2ClientCredentialsFlowHandlerFactory once.",
+        "The internationalization_and_localization helpers live in core.",
+        "test_a_scoped_rule_writes_the_pointer_into_project_md fails.",
+        "Run it with --max-budget-usd-per-turn-and-session set.",
+        "The CONFIGURATION_DIRECTORY_OVERRIDE variable wins.",
+        "Upload to the s3_bucket_for_ec2_instances_backup bucket.",
+        "Load settings.production.override.json first.",
+        # names with several digit runs, and paths and dotted names: never judged
+        "Always use claude-3-5-sonnet-20241022 here, not the latest alias.",
+        'model="claude-sonnet-4-5-20250929"',
+        "model: claude-3-5-haiku-20241022",
+        "See 2026-12-07-release-notes for the list.",
+        "Branch JIRA-1234-fix-oauth2-login-v3 is the one.",
+        "test_http_401_403_and_404_are_mapped covers it.",
+        "Edit packages/cli/src/commands/init.js, then run quick-check.",
+        "Read docs.example.com/guide/getting-started-with-workspaces first.",
+        "Services/Billing/V2/InvoiceRenderer2024.swift is the one.",
+        "Edit src/UI/V2/AppShell/NavBar/TabView.tsx first.",
+        "Edit src/Acme.Billing.Api/Controllers/InvoiceController2024V3.cs first.",
+        "See https://github.com/Org/Repo/issues/42.",
+        "com.example.payments.InvoiceServiceImpl2 handles it.",
+        "Read docs/API/v2/ClientConfiguration/README.md first.",
     )
 
     def test_ordinary_text_survives(self):
         for text in self.KEEP:
             with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_hex_and_uuids_inside_paths_and_urls_survive(self):
+        token, uuid = seeded(9)
+        for text in [
+            "Load dist/app-" + token(32, HEX) + ".js first.",
+            "Open https://example.com/items/" + uuid() + "/edit to see it.",
+            "It lives in .git/objects/ab/" + token(38, HEX) + " now.",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_scope_glob_or_anchor_path_skips_the_bare_pass(self):
+        token, _ = seeded(10)
+        name = "Ec2Instance" + "S3BucketMigratorV2"  # dropped standing alone in prose (KnownOverRedaction)
+        for glob in [name + "*", token(32, HEX) + "*.snap"]:
+            with self.subTest(glob=glob):
+                self.assertEqual(scrub.scrub(glob, bare=False), glob)
+                self.assertNotEqual(scrub.scrub(glob), glob)
+        secret = ps.fake_secrets()["bare_token"]
+        self.assertEqual(scrub.scrub_anchor(name + "::" + secret), name + "::" + scrub.REDACTED)
+        self.assertEqual(scrub.scrub_anchor(name + "::Run"), name + "::Run")
+
+
+class KnownGaps(unittest.TestCase):
+    """Values the bare pass never judges, because `/`, `.`, `-` or `_` sit inside them as in a path or a name
+    (the person's call, 7 Dec: the scrubber rebuilt narrow). Their measured miss rates are BARE_MISSED_OF_500."""
+
+    def test_base64_dotted_and_base64url_keys_alone_in_prose_are_kept(self):
+        token, _ = seeded(11)
+        for value in [
+            token(20) + "/" + token(19),  # base64 with `/`, an AWS secret key's shape
+            token(20) + "_" + token(22),  # base64url
+            "SG." + token(22) + "." + token(43),  # a dotted key, SendGrid's shape
+        ]:
+            text = "The backend blocked our token " + value + " over it last week."
+            with self.subTest(value=value):
                 self.assertEqual(scrub.scrub(text), text)
 
 
@@ -157,6 +298,19 @@ class KnownOverRedaction(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), kept + scrub.REDACTED)
 
+    def test_a_long_camel_case_name_with_three_digit_runs_is_redacted(self):
+        name = "Ec2Instance" + "S3BucketMigratorV2"  # no `/`, `.`, `-` or `_`, digits in three runs: reads as a token
+        self.assertEqual(scrub.scrub(f"Use {name} here."), f"Use {scrub.REDACTED} here.")
+
+    def test_a_git_sha_in_prose_is_redacted(self):
+        sha = "3f2a9c41d0b7e5a8" + "6c1f04b92e7d3a5c" + "8b0e6f21"  # 40 hex: a git sha, or a hex key
+        for text, out in [
+            (f"Don't revert past {sha}.", f"Don't revert past {scrub.REDACTED}."),
+            (f"Branch fix-{sha} is the one.", f"Branch {scrub.REDACTED} is the one."),  # a short prefix goes too
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
     def test_code_after_a_secret_named_key_is_redacted(self):
         for text in ["token: process.env.GITHUB_TOKEN", "password=getpass.getpass()", "tokenizer=bert-base-uncased"]:
             with self.subTest(text=text):
@@ -171,6 +325,13 @@ class Speed(unittest.TestCase):
         scrub.scrub("a:" * 50000)
         scrub.scrub("k=v&" * 25000)
         scrub.scrub("token:" * 20000)
+        scrub.scrub("Xk9" * 30000)
+        scrub.scrub("a b" * 30000 + "/" + "Xk9" * 30000)
+        scrub.scrub("x" + "." * 100000)
+        scrub.scrub("aB3/" * 25000)
+        scrub.scrub("0a" * 50000 + "/")
+        scrub.scrub(("ab12" * 8 + "-") * 3000)
+        scrub.scrub(("ab12" * 8 + " ") * 3000)
         self.assertLess(ps.time.monotonic() - start, 1.0)
 
 
@@ -220,6 +381,33 @@ class SecretFiles(unittest.TestCase):
         anchor = scrub.scrub_anchor("src/x.py::" + secret)
         assert anchor is not None  # narrows the Optional; a None already failed this test (assertNotIn raised)
         self.assertNotIn(secret, anchor)
+
+    def test_an_anchor_literal_is_still_judged_after_the_double_colon(self):
+        # `::` puts the literal after a `:`, so the values the bare pass never judges are still caught there
+        token, _ = seeded(13)
+        for value in [token(20) + "/" + token(19), token(20) + "_" + token(22), "SG." + token(22) + "." + token(43)]:
+            with self.subTest(value=value):
+                self.assertEqual(scrub.scrub_anchor("src/aws.ts::" + value), "src/aws.ts::" + scrub.REDACTED)
+        for _ in range(5):  # 20 to 23 characters: too short for the bare pass, judged as after `:`
+            value = token(22)
+            with self.subTest(value=value):
+                self.assertEqual(scrub.scrub_anchor("src/aws.ts::" + value), "src/aws.ts::" + scrub.REDACTED)
+
+    def test_a_secret_named_path_keeps_the_double_colon_and_the_literal_is_judged(self):
+        # the word before `::` holds a secret name: scrubbing the whole anchor would eat the second colon
+        token, uuid = seeded(14)
+        for path in ["scripts/get-token", "bin/rotate_secret", "config/api_key"]:
+            for literal in [
+                "tenant_id " + uuid(),
+                "refresh " + "7Hq" + "K2mZp9XwR4tLb8NcV3sJd",
+                "deploy " + token(32, HEX),
+            ]:
+                secret = literal.split(" ", 1)[1]  # after the first space: left to the bare pass alone
+                with self.subTest(path=path, literal=literal):
+                    out = scrub.scrub_anchor(path + "::" + literal)
+                    assert out is not None  # narrows the Optional
+                    self.assertTrue(out.startswith(path + "::"), out)
+                    self.assertNotIn(secret, out)
 
     def test_no_anchor(self):
         self.assertIsNone(scrub.scrub_anchor(None))

@@ -1,7 +1,7 @@
 """The one scrubber every kept value passes through (DECISIONS §15).
 
 Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, and
-long high-entropy values after `=` or `:`. Names are kept, values never.
+long high-entropy values after `=` or `:` or standing alone in prose. Names are kept, values never.
 """
 
 import math
@@ -39,6 +39,25 @@ _SECRET_NAME = re.compile(r"password|passwd|secret|token|api_?key|access_?key|pr
 # A long value after any `=` or `:`: dropped when it reads like a random token (_looks_random).
 _AFTER_ASSIGN = re.compile(r"([=:]\s*[\"']?)([A-Za-z0-9+/_.~-]{20,}={0,2})")
 _HEX = re.compile(r"[0-9a-f]+|[0-9A-F]+")
+# The bare pass: values standing alone in prose ("our token 7Hq…Zp2 got blocked."). It never looks inside a
+# path, URL or name: a value with `/`, `.`, `-` or `_` next to it is not judged, except a full stop that ends a
+# sentence (`.` followed by a letter or digit is a dotted name).
+_ALONE_BEFORE = r"(?<![A-Za-z0-9+/_.~-])"
+_ALONE_AFTER = r"(?![A-Za-z0-9+/_~=-]|\.[A-Za-z0-9])"
+# Two tight shapes, dropped whatever they look like: a UUID, and 24+ hex characters, with a short prefix or suffix
+# joined by `-` or `_` (`key-<hex>`, `<hex>-us21`). The hex must hold a digit and a letter (_hex_key). Allowed
+# right after `=` or `:`, where _AFTER_ASSIGN's vowel test misses about half of the joined ones.
+_UUID = re.compile(_ALONE_BEFORE + r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}" + _ALONE_AFTER)
+_HEX_KEY = re.compile(
+    _ALONE_BEFORE
+    + r"(?:[A-Za-z0-9]{1,8}[-_])?(?P<hex>[0-9a-f]{24,}|[0-9A-F]{24,})(?:[-_][A-Za-z0-9]{1,8})?"
+    + _ALONE_AFTER
+)
+# Any other run of 24+ letters and digits standing alone (`+` and `=` padding included, so a base64 key without
+# `/` goes whole): dropped when _looks_random says so, or when it holds digits in three or more separate runs (a
+# random token holds about four; `InvoiceRenderer2024` holds one). A run right after `=` or `:` is _AFTER_ASSIGN's.
+_BARE = re.compile(r"(?<![A-Za-z0-9+/_.~=:-])[A-Za-z0-9+]{24,}={0,2}" + _ALONE_AFTER)
+_DIGIT_RUN = re.compile(r"[0-9]+")
 
 _SECRET_FILE = re.compile(
     r"^(?:\.env.*|.+\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..+)?|credentials(?:\..+)?"
@@ -93,8 +112,21 @@ def _assign(m):
     return m.group(1) + REDACTED if _looks_random(m.group(2)) else m.group(0)
 
 
-def scrub(text):
-    """`text` with every secret replaced by REDACTED. None stays None."""
+def _hex_key(m):
+    hex_part = m.group("hex")
+    has_letter = any(c.isalpha() for c in hex_part)
+    return REDACTED if has_letter and any(c.isdigit() for c in hex_part) else m.group(0)
+
+
+def _bare(m):
+    value = m.group(0).rstrip("=")
+    has_letter = any(c.isalpha() for c in value)
+    return REDACTED if _looks_random(value) or (has_letter and len(_DIGIT_RUN.findall(value)) >= 3) else m.group(0)
+
+
+def scrub(text, bare=True):
+    """`text` with every secret replaced by REDACTED. None stays None. `bare=False` skips the bare pass, for a
+    scope glob or an anchor's path, so a path is never redacted out of a scope."""
     if not text:
         return text
     text = _PRIVATE_KEY.sub(REDACTED, text)
@@ -103,7 +135,14 @@ def scrub(text):
     text = _BASIC.sub(lambda m: m.group(1) + REDACTED, text)
     text = _SHAPES.sub(REDACTED, text)
     text = _drop_named_values(text)
-    return _AFTER_ASSIGN.sub(_assign, text)
+    text = _AFTER_ASSIGN.sub(_assign, text)
+    return _bare_pass(text) if bare else text
+
+
+def _bare_pass(text):
+    text = _UUID.sub(REDACTED, text)
+    text = _HEX_KEY.sub(_hex_key, text)
+    return _BARE.sub(_bare, text)
 
 
 def is_secret_file(path):
@@ -113,10 +152,13 @@ def is_secret_file(path):
 
 
 def scrub_anchor(anchor):
-    """An anchor `path::literal`, scrubbed. In a secret file only the path is kept: names, never values."""
+    """An anchor `path::literal` (or a bare path), split once, before any scrubbing. The path skips the bare pass.
+    The literal is scrubbed behind a `:`, so the `:` passes judge it as they would after `::`, and then gets the bare
+    pass on its own. In a secret file only the path is kept: names, never values."""
     if anchor is None:
         return None
-    path, sep, _ = anchor.partition("::")
-    if sep and is_secret_file(path):
-        return scrub(path)
-    return scrub(anchor)
+    path, sep, literal = anchor.partition("::")
+    if not sep or is_secret_file(path):
+        return scrub(path, bare=False)
+    # no pass consumes a leading `:` (each needs a word before it, or keeps the `:` it matched), so [1:] drops it
+    return scrub(path, bare=False) + sep + _bare_pass(scrub(":" + literal, bare=False)[1:])

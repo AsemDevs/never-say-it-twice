@@ -160,6 +160,21 @@ class State(Base):
         store.add(self.root, [item(anchor=".env::STRIPE_KEY")], TODAY)
         self.assertEqual(self.state()["rules"]["r1"]["anchor"], ".env")
 
+    def test_a_scope_or_anchor_path_is_never_redacted_out(self):
+        # each glob here reads as a token standing alone in prose; as a scope it is a path, and kept as given
+        hex_name = "".join(ps.random.Random(12).choice("0123456789abcdef") for _ in range(32))
+        name = "Ec2Instance" + "S3BucketMigratorV2"
+        scope = [name + "*", hex_name + "*.snap"]
+        secret = ps.fake_secrets()["bare_token"]
+        [r] = store.add(self.root, [item(scope=scope, anchor=name + "::" + secret)], TODAY)
+        self.assertTrue(r["ok"], r)
+        rule = self.state()["rules"]["r1"]
+        self.assertEqual(rule["scope"], scope)
+        self.assertEqual(rule["anchor"], name + "::[redacted]")
+        self.assertIn('  - "' + name + '*"\n', self.read(r["file"]))
+        pointer = self.read(".claude/rules/nsit/project.md")
+        self.assertIn("files matching `" + name + "*`, `" + hex_name + "*.snap`", pointer)
+
     def test_a_broken_state_file_is_set_aside_and_saving_goes_on(self):
         store.add(self.root, [item()], TODAY)
         path = os.path.join(self.root, store.STATE_FILE)
