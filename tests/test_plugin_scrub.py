@@ -185,6 +185,35 @@ class Shapes(unittest.TestCase):
             missed[name] = sum(v in scrub.scrub("our token " + v + " got blocked") for v in values)
         self.assertEqual(missed, BARE_MISSED_OF_500)
 
+    def test_a_value_between_backslashes_or_escapes_is_dropped(self):
+        # escaped text from logs and code: a quote, newline, unicode, hex, octal or NUL escape on either side, or a
+        # plain backslash. Guards against any exception for text between two backslashes (KnownOverRedaction)
+        token, _ = seeded(16)
+        for value in [token(32), token(32, HEX), token(40)]:
+            for text in [
+                "\\0{}\\0",
+                "\\042{}\\042",
+                "\\s{}\\s",
+                "\\Q{}\\E",
+                'body: \\"{}\\"',
+                "see \\{}",
+                "{}\\ is the one",
+                "line one\\n{}\\nline two",
+                "\\t{}\\t",
+                "{{\\u0022apiKey\\u0022:\\u0022{}\\u0022}}",
+                "?token\\u003d{}\\u0026page=2",
+                "{{\\x22api_key\\x22:\\x22{}\\x22}}",
+                "\\b{}\\b",
+                "\\f{}\\f",
+                "\\a{}\\a",
+                "\\e{}\\e",
+                "\\v{}\\v",
+                "\\U0001F600{}\\U0001F600",
+                "\\N{{BULLET}}{}\\N",
+            ]:
+                with self.subTest(text=text.format(value)):
+                    self.assertNotIn(value, scrub.scrub(text.format(value)))
+
     def test_none_and_empty(self):
         self.assertEqual(scrub.scrub(""), "")
         self.assertIsNone(scrub.scrub(None))
@@ -301,6 +330,19 @@ class KnownOverRedaction(unittest.TestCase):
     def test_a_long_camel_case_name_with_three_digit_runs_is_redacted(self):
         name = "Ec2Instance" + "S3BucketMigratorV2"  # no `/`, `.`, `-` or `_`, digits in three runs: reads as a token
         self.assertEqual(scrub.scrub(f"Use {name} here."), f"Use {scrub.REDACTED} here.")
+
+    def test_a_random_looking_folder_in_a_windows_path_is_redacted(self):
+        # `\` doesn't protect a folder the way `/` does: text between two backslashes can't be told apart from an
+        # escaped value in a log (`\x22<token>\x22`, `\0<token>\0`), so it is judged as if standing alone. A
+        # scope glob or an anchor's path skips the bare pass, so a rule's scope keeps such a path whole.
+        token, uuid = seeded(17)
+        name = "Ec2Instance" + "S3BucketMigratorV2"
+        for folder in [name, token(32, HEX), uuid()]:
+            text = "Edit src\\" + folder + "\\main.cs first."
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), "Edit src\\" + scrub.REDACTED + "\\main.cs first.")
+        anchor = "src\\" + name + "\\main.cs::Run"
+        self.assertEqual(scrub.scrub_anchor(anchor), anchor)
 
     def test_a_git_sha_in_prose_is_redacted(self):
         sha = "3f2a9c41d0b7e5a8" + "6c1f04b92e7d3a5c" + "8b0e6f21"  # 40 hex: a git sha, or a hex key
@@ -421,6 +463,22 @@ class SecretFiles(unittest.TestCase):
                     assert out is not None  # narrows the Optional
                     self.assertTrue(out.startswith(path + "::"), out)
                     self.assertNotIn(secret, out)
+
+    def test_a_short_value_right_after_a_secret_named_path_is_dropped(self):
+        # the word right before `::` names a secret, as `api_key:` would, so the value after it goes whatever it
+        # looks like (8+ characters); too short for the `:` pass and the bare pass, it was kept
+        value = "hunter2" * 2
+        for path in ["config/api_key", "scripts/get-token", "bin/rotate_secret", "env/DB_PASSWORD"]:
+            with self.subTest(path=path):
+                self.assertEqual(scrub.scrub_anchor(path + "::" + value), path + "::" + scrub.REDACTED)
+                self.assertEqual(
+                    scrub.scrub_anchor(path + "::" + value + " rotated"), path + "::" + scrub.REDACTED + " rotated"
+                )
+                self.assertEqual(scrub.scrub_anchor(path + '::"' + value + '"'), path + '::"' + scrub.REDACTED + '"')
+        # a secret word earlier in the path, not right before `::`, leaves an ordinary literal alone
+        for anchor in ["src/token_utils.py::parse_header", "secrets/app.py::load_settings"]:
+            with self.subTest(anchor=anchor):
+                self.assertEqual(scrub.scrub_anchor(anchor), anchor)
 
     def test_no_anchor(self):
         self.assertIsNone(scrub.scrub_anchor(None))

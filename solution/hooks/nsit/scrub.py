@@ -60,6 +60,9 @@ _HEX_KEY = re.compile(
 # random token holds about four; `InvoiceRenderer2024` holds one). A run right after `=` or `:` is _AFTER_ASSIGN's.
 _BARE = re.compile(r"(?<![A-Za-z0-9+/_.~=:-])[A-Za-z0-9+]{24,}={0,2}" + _ALONE_AFTER)
 _DIGIT_RUN = re.compile(r"[0-9]+")
+# The word right before an anchor's `::`: when it names a secret (`config/api_key::…`), the literal is its value.
+_LAST_WORD = re.compile(r"[A-Za-z0-9_]+$")
+_LEADING_VALUE = re.compile(r"\s*[\"']?([^\s\"']{8,})")
 
 _SECRET_FILE = re.compile(
     r"^(?:\.env.*|.+\.(?:pem|key|p12|pfx)|id_(?:rsa|dsa|ecdsa|ed25519)(?:\..+)?|credentials(?:\..+)?"
@@ -155,12 +158,18 @@ def is_secret_file(path):
 
 def scrub_anchor(anchor):
     """An anchor `path::literal` (or a bare path), split once, before any scrubbing. The path skips the bare pass.
-    The literal is scrubbed behind a `:`, so the `:` passes judge it as they would after `::`, and then gets the bare
-    pass on its own. In a secret file only the path is kept: names, never values."""
+    When the word right before `::` names a secret (`config/api_key`), the literal's first 8+ characters are its
+    value and go, as after `api_key:`. Then the literal is scrubbed behind a `:`, so the `:` passes judge it as they
+    would after `::`, and it gets the bare pass on its own. In a secret file only the path is kept: names, never
+    values."""
     if anchor is None:
         return None
     path, sep, literal = anchor.partition("::")
     if not sep or is_secret_file(path):
         return scrub(path, bare=False)
+    last_word = _LAST_WORD.search(path)
+    value = _LEADING_VALUE.match(literal)
+    if last_word and _SECRET_NAME.search(last_word.group(0)) and value:
+        literal = literal[: value.start(1)] + REDACTED + literal[value.end(1) :]
     # no pass consumes a leading `:` (each needs a word before it, or keeps the `:` it matched), so [1:] drops it
     return scrub(path, bare=False) + sep + _bare_pass(scrub(":" + literal, bare=False)[1:])
