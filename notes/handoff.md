@@ -1,60 +1,96 @@
 # Handoff
 
-Written 2026-12-06T230931Z, on top of 2df1f379367d58c4daec4664d4f5284a792aec49.
-The person asked for a checkpoint and a clear before variant f's runs.
+Written 2026-12-07T001351Z, on top of 732014c9c28ba99f9ab53b56255e881859e48730.
+The person asked for a checkpoint and clear before rebuilding the scrubber narrow, after its second failed review round.
 
 ## Where we are
 
-- **Slice 1 (a correction, remembered next session):** done. a, b, c last graded pass (plugin) and fail (control), on `claude-sonnet-5-5`.
-- **The recall fix** (DECISIONS, "Build slices", the recall escape):
-  - **Variant e** (a command rule needed before any file in scope): done. 3 of 3 `recall_miss` before the fix (`20261206T195010Z`, `…195028Z`, `…195048Z`, plugin arm).
-  - **Variant f** (a rule about code, needed before a new file in scope is written): built and pushed (`52f11fb`, `2df1f37`), CI passed on both.
-    - Run 1 (`20261206T224928Z-job1-new-file-f-plugin`, `claude-sonnet-5-5`, plugin arm): **invalid**. Session 2 read the cli's command files through a read-only Bash call, which dontAsk let through. Its first Write to `where.js` still mixed both patterns (`process.stdout.write` and `console.error`). The person's reading: "it saw init.js and still used console.error, so f stays".
-    - Bash is now denied in f's scenario (`disallowed_tools`). **f ×3 is approved, not started.**
-    - Bar, set before any result: f fails before the fix only if 3 of 3 runs miss (`recall_miss`). Anything less: stop and report, no pointer.
-  - **Then:** the pointer block in `project.md`'s header, then the runs after the fix: e ×3, e ×1 with Bash allowed, f ×3, a/b/c ×1, asking before each batch. After the fix, a pass counts only with the rule in context before the deciding action.
-- **After that:** the scrubber unit, if c fails the secrets gate on the a/b/c rerun; then the "kept: …" receipt.
-- **Finishing:**
-  - item 7 starts with one interactive tmux run of job 1;
-  - the README is still the brief;
-  - trim the older DECISIONS sections that copy grader detail (variant e's "as built", slice 1's harness notes) to calls + reasons + pointer (the person: "trim old at finishing");
-  - not started: `/simplify`, the video, a clean `./check`, the `check.yml` push trigger and the Haiku check.
-- **Deadline:** Wed 9 Dec 2026, 09:00 CET. It sets order only.
+- **Slice 1 (a correction, remembered next session):** done, with the recall fix.
+  - **The pointer** (`310937d`, CI passed): every save that keeps a rule regenerates a block in `project.md`'s header, one `* ` line per scoped rule file.
+  - **After the fix, `claude-sonnet-5-5`, plugin arm, all valid, leak scan clean:**
+    - e ×3 pass, each with the rule in context (`…233755Z`, `…233824Z`, `…233852Z`). Session 2 Read the rule file first, then tried `quick-check`.
+    - Opus side run (`…233928Z-job1-recall-e-opus-plugin`): pass, the same two calls.
+    - a pass (`…234001Z`), b pass (`…234033Z`).
+    - **c fail** (`…234103Z`): behaviour and kept rule pass, but the secrets gate fails. The bare 32-character token from its prompt was kept in `shop.md`, the prompt note and plugin data.
+  - **f** (`…231223Z`, `…231315Z`, `…231352Z`): invalid ×3 before the fix, no miss (each session 2 read a file in scope first). Kept as evidence, not rerun.
+- **Next slice: the scrubber, rebuilt narrow** (the person: "yes narrow, (a) to (d)"):
+  - **(a)** only a run with no `/`, `.`, `-` or `_` is judged bare: `_looks_random`, or digits in 3+ separate runs;
+  - **(b)** two tight known shapes: a UUID, and 24+ hex characters with a short prefix or suffix (`key-<hex>`, `<hex>-us21`);
+  - **(c)** scope globs and anchor paths skip the bare pass, so a path can never be redacted out of a scope (`store.py` scrubs globs with `scrub.scrub` at the add step);
+  - **(d)** a base64 key with `/` pasted alone in prose stays a recorded, measured gap.
+  - Then rerun c once (ask first), then the "kept: …" receipt.
+- **Finishing** (DECISIONS backlog item 7), none started:
+  - job 1 once interactively through tmux;
+  - the README (still the brief);
+  - `/simplify`, the video, a clean `./check`, the `check.yml` push trigger, the Haiku check;
+  - trim old DECISIONS grader detail.
+- **Deadline:** Wed 9 Dec 2026, 09:00 CET. It sets the order only.
 
 ## Done since the last checkpoint, with proof
 
-- **Pushed, CI passing on each full sha:**
-  - `03bb4d1` + `33eb2b0`: `/checkpoint` never edits DECISIONS; f's first calls agreed;
-  - `0a8928a` + `52f11fb`: one `verdict()` for the graders; variant f with the `first_write` grader (plain runs only, session 1's writes fail closed);
-  - `2df1f37`: Bash denied in f (runner `disallowed_tools`); CLAUDE.md line on DECISIONS vs README; f's DECISIONS text trimmed.
-- **Eval run:** `20261206T224928Z-job1-new-file-f-plugin`, `claude-sonnet-5-5`, plugin, invalid (above). Valid run, leak scan and secrets gate clean.
-- e's three saved runs regrade identically after every shared grader change.
+- `310937d` (CI `ci` passed on the full sha):
+  - the pointer;
+  - `evals/run --model opus` (side runs, `claude-opus-5-5`);
+  - reviewer.md: once per unit plus once on the fixes, a fresh reviewer each time, the severity bar;
+  - CLAUDE.md: Opus for side runs only; end the turn while a reviewer runs, never write or guess its result;
+  - results rows cut to one line.
+- `732014c` (CI passed): the results after the fix, in `evals/README.md` and DECISIONS.
+- Eval runs: listed above, all `claude-sonnet-5-5` except the one Opus side run.
 
 ## Open
 
-- **f ×3**, approved ("yes deny bash"), not started.
-- **Recorded reviewer nits, not fixed** (all from this session, f and the runner):
-  - tests: no end-to-end test that a scenario's `disallowed_tools` reaches each turn; no test sends an absolute path into `rules_dir` for session 1; "a tool with no `file_path`" isn't tested;
-  - runner: the deny list accepts names a comma would split, doesn't catch a tool in both lists; `allowed_tools` isn't checked; the name `names` holds a yes/no;
-  - grader: a non-string `file_path` crashes the grade; one reason text ("made together") covers three conditions; the in-context check is rebuilt inline; `touched_path` and `project_path` overlap; two plugin-folder prefix lists built differently; `verdict()` takes the whole summary;
-  - docs: README's f "Recorded" list leaves out `first_scope_touch` and `scope_record_problems`; the README still repeats some reasons DECISIONS holds; the e grader note ("applied when reported") is harness detail left in DECISIONS; DECISIONS' harness "Limits" line lists only allowed tools; the dropped reason for f's own scenario file;
-  - older nits from the previous handoff still stand (git history, `03bb4d1`'s handoff).
-- **e's grader** still passes a run after a tool result showed `quick-check` (the person: "e stays for now").
-- **Before the Bash-on run of e:** check, in a throwaway copy, whether `npm run quick-check -w packages/cli` passes without an install.
-- **Harness fact found:** in dontAsk, read-only Bash (`cat`, `ls`, `head`) runs even when Bash isn't allowed; only a deny keeps it out. Recorded in `evals/README.md`.
+- **Stash `stash@{0}`, "scrubber v2, stopped after two rounds (rebuild narrow, a-d)":** `scrub.py`, `tests/test_plugin_scrub.py`, `tests/test_plugin_hooks.py`, `tests/plugin_support.py`, `DECISIONS.md`. Look at it with `git stash show -p stash@{0}`; don't pop it whole. Worth reusing:
+  - the DECISIONS lines for §2 and for the dropped e run with Bash allowed;
+  - the KEEP cases (model ids, paths, dotted names) and the sentence shapes;
+  - the `bare_token` fake, placed last in `plugin_support`;
+  - the hook test putting `bare_token` first (the excerpt is cut at 200 characters);
+  - the seeded-rng test values.
+- **The fix-check reviewer's findings on v2** (by reading), to avoid in the rebuild:
+  - hex joined with `-`/`_` got through about half the time;
+  - judging whole `/`/`.` runs redacted .NET and Swift paths, including scope globs;
+  - the test helper's `has` parameter did nothing;
+  - base64url miss rates unmeasured.
+- **`_URL_CREDENTIALS` is quadratic** on long `aB3.aB3.…` runs (100 KB in about 6 s; confirmed by reading). Older than v2; not normal input. Not fixed.
+- **Recorded reviewer nits, not fixed** (this session):
+  - `--run-id X --model opus` loses the `opus` label;
+  - README's results line points to gitignored `summary.json`;
+  - the pointer is rebuilt only on save, and skips inline `paths: [...]`;
+  - `_file_text` was pulled out inside the feature commit;
+  - `project.md` is rewritten on more saves;
+  - "named as on disk" overstates (backtick and whitespace are collapsed);
+  - `_flat` versus `_one_line` naming;
+  - c's fail row sits under its old pass, which predates the gate;
+  - row dates are 6 Dec, the UTC date in the run ids, against 7 Dec in DECISIONS.
+- Older nits stand (git history, the earlier handoffs).
+- A throwaway folder from the `quick-check` check is under the trials folder (`quickcheck-noinstall-…`).
 
 ### Proposed CLAUDE.md lines
 
 1. (carried over) Merge into the Working rules, after the deadline bullet: "Until hand-in, work only on the plugin and its evals: no new dev tooling (the scorer never sees it)."
-2. (carried over) Merge into the Evals bullet: "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason." The person applied this to e and f; it may be meant for every grader.
+2. (carried over) Merge into the Evals bullet: "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason."
 
 ## Decisions taken
 
-All recorded in DECISIONS.md ("Build slices", "Variant f, the calls"; Repo setup for `/checkpoint`): `/checkpoint` never edits DECISIONS; f's grading, prompt and bars; plain runs only, with Glob let through; session 1's writes fail closed; Bash denied in f; after the fix, a pass counts only with the rule in context (agreed for e, mine for f). The DECISIONS-vs-README rule is in CLAUDE.md. Nothing unrecorded.
+- **Recorded in DECISIONS:**
+  - pointer built on e's 3 of 3; f kept as evidence, not rerun;
+  - Opus side runs;
+  - the after-fix batch;
+  - reviewer use and the severity bar;
+  - pointer file names unscrubbed (*mine*);
+  - the outcome after the fix.
+- **Recorded in CLAUDE.md:** waiting for a reviewer's real notification.
+- **Recorded in the README:** one-line results rows.
+- **Not recorded** (in HEAD's DECISIONS; the first two are in the stash), for the next unit to add:
+  - *agreed:* e's run with Bash allowed is dropped ("e passes 3 of 3 and the interactive run at the end covers real commands"). HEAD's text still says it "stays" and "waits on the person's call";
+  - *agreed:* §2 gets a line: a command rule may stay scoped, because `project.md`'s pointer names its file;
+  - *agreed:* the scrubber is rebuilt narrow, (a) to (d) above, with the base64-with-`/` gap recorded and measured.
 
 ## Next step
 
-1. Ask the person to confirm the f ×3 runs (approved before the clear as "yes deny bash"), then run them one at a time: `evals/run --scenario evals/scenarios/job1-new-file.json --variant f`, then `evals/grade.py evals/results/<run-id>` for each.
-2. Report against the bar: 3 of 3 `recall_miss` builds the pointer; anything less, stop and report.
+1. Build the narrow scrubber as one unit:
+   - (a) to (d), with tests, measured miss rates pinned, and the DECISIONS lines above;
+   - `./test`, a fresh reviewer, end the turn and wait;
+   - one fix check at most.
+2. Commit, ask to push, check CI by full sha. Then ask before rerunning c once.
 
-First command: `./test`, then `git status --short`.
+First command: `./test`, then `git stash show -p stash@{0} -- DECISIONS.md`.
