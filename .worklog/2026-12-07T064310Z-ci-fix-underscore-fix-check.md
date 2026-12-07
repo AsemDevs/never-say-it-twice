@@ -4,7 +4,7 @@
 
 **What I did:**
 
-- The CI-fix reviewer's real report: the diagnosis holds (the input `("ab12" * 8 + "-") * 3000` and `_URL_CREDENTIALS`), and every pass is now linear on the speed inputs. The cap lets no real scheme through. One bug, older than the diff: the scheme class left out `_`, so `oracle+cx_oracle://app:<password>@db1/orcl` kept its password. Nits, recorded and not fixed:
+- The CI-fix reviewer's real report: the diagnosis holds (the input `("ab12" * 8 + "-") * 3000` and `_URL_CREDENTIALS`), and every pass is now linear on the speed inputs. The cap lets no real scheme through. One bug, older than the diff: the scheme class left out `_`, so `[removed]` kept its password. Nits, recorded and not fixed:
   - the JWT branch of `_SHAPES` has the same unbounded shape (`"eyJ-" * 25000`);
   - the long-scheme test sits in `Speed` and doesn't check that scheme and host survive;
   - the "2.9 s" comment was the whole old test's time;
