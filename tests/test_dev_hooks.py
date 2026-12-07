@@ -696,15 +696,25 @@ class FileToolsGuard(unittest.TestCase):
             ("PYTHONPATH=. python3 -m unittest", file_tools_guard.ENV),
             ("ls && FOO=1 ./test", file_tools_guard.ENV),
             ("FOO=1", file_tools_guard.ENV),
+            # env and export set a variable the same way (the person's call, 7 Dec: "yes env too")
+            ("env FOO=1 ./test", file_tools_guard.ENV),
+            ("env -i PATH=/bin ./test", file_tools_guard.ENV),
+            ("export FOO=1 && ./test", file_tools_guard.ENV),
+            ("export -n BAR FOO=1", file_tools_guard.ENV),
         ]:
             with self.subTest(c=c):
                 reason = file_tools_guard.decide(c) or ""
                 self.assertIn(f"uses {kind}", reason)
                 self.assertIn(file_tools_guard.FIXES[kind], reason)
                 self.assertNotIn("Use Read to look at a file", reason, "no file-tools pointer when none is broken")
-        both = file_tools_guard.decide("cd x && sed 1q f") or ""
-        self.assertIn(file_tools_guard.FIXES[file_tools_guard.CD], both)
-        self.assertIn("Use Read to look at a file", both)
+        for c in ("cd x && sed 1q f", "bash -c 'cd x && sed 1q f'"):  # a shell's string too: each kind gets its fix
+            with self.subTest(c=c):
+                both = file_tools_guard.decide(c) or ""
+                self.assertIn(file_tools_guard.FIXES[file_tools_guard.CD], both)
+                self.assertIn("Use Read to look at a file", both)
+        for c in ("make VAR=1", "git -c core.pager=cat log -1", "env", "export", "export PATH", "./run --x=1"):
+            with self.subTest(allowed=c):
+                self.assertIsNone(file_tools_guard.decide(c))
 
     def test_reason_points_to_the_file_tools(self):
         reason = file_tools_guard.decide("sed -n 1p f")

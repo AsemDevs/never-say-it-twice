@@ -1,7 +1,7 @@
 """PreToolUse guard on Bash: file work goes through the file tools (CLAUDE.md, "Files go through the file tools").
 
 Denies sed and awk, inline python (`-c`, or a program fed on stdin), `perl -e`/`-p`/`-i`, and shell variables, with
-a pointer to Read, Grep, Edit and Write. Also denies `cd` and a command that starts with NAME=value ("Never `cd`"),
+a pointer to Read, Grep, Edit and Write. Also denies `cd` and a variable set for a command (NAME=value, env, export; "Never `cd`"),
 which the allow rules can't match, so they stop on a permission prompt; the reason says how to rewrite the command. Commands are matched at command position only (the first word of each
 simple command, also after a pipe, `$(`, a backtick, xargs/env-style wrappers, `find -exec` and `sh -c`), never as
 a substring, so a commit message or `grep -n sed file` passes.
@@ -43,12 +43,12 @@ POINTER = (
 # The allow rules match a command by its first words, so these stop on a permission prompt the person has to click
 # (the person's call, 7 Dec): each reason says how to rewrite the command, so the session fixes it itself.
 CD = "cd"
-ENV = "a variable set before the command (NAME=value)"
+ENV = "a variable set for the command (NAME=value, env or export)"
 FIXES = {
     CD: "Never cd: run commands from the repo root as plain `./test`, `git status` and so on, and use `git -C` and "
     "absolute paths for another folder.",
-    ENV: "Don't start a command with NAME=value: run it plainly. If it truly needs the variable, put that in a "
-    "script in the repo and run the script.",
+    ENV: "Don't set a variable for a command (NAME=value, env NAME=value or export NAME=value): run it plainly. If "
+    "it truly needs the variable, put that in a script in the repo and run the script.",
 }
 
 
@@ -327,13 +327,23 @@ def shell_reason(args, heredocs):
 
 
 def position_reason(words):
-    """CD or ENV when this simple command starts with `cd`/`pushd` or a NAME=value word (after shell keywords)."""
+    """CD or ENV when this simple command starts with `cd`/`pushd` or a NAME=value word (after shell keywords), or
+    sets one through `env NAME=value …` or `export NAME=value`, which no allow rule matches either."""
     while words and words[0] in KEYWORDS:
         words = words[1:]
-    if words and ASSIGNMENT.match(words[0]):
+    if not words:
+        return None
+    if ASSIGNMENT.match(words[0]):
         return ENV
-    if words and os.path.basename(words[0]) in ("cd", "pushd"):
+    name, args = os.path.basename(words[0]), words[1:]
+    if name in ("cd", "pushd"):
         return CD
+    if name == "env":
+        rest = args[skip_options(args, WRAPPERS["env"]) :]
+        if rest and ASSIGNMENT.match(rest[0]):
+            return ENV
+    if name == "export" and any(ASSIGNMENT.match(a) for a in args):
+        return ENV
     return None
 
 
@@ -376,8 +386,10 @@ def reasons(command):
     found = []
     for cmd in scanner.commands:
         for reason in (position_reason(cmd.words), command_reason(cmd.words, cmd.stdin, cmd.heredocs)):
-            if reason and reason not in found:
-                found.append(reason)
+            # a shell's string comes back as one joined reason ("cd; sed"): split it, so each kind gets its fix
+            for part in (reason or "").split("; "):
+                if part and part not in found:
+                    found.append(part)
     if scanner.variables:
         names = ", ".join(sorted(set(scanner.variables)))
         found.append(f"shell variables ({names})")
