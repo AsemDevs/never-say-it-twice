@@ -15,6 +15,7 @@ EXCERPT_MAX = 200
 _WORDS = re.compile(
     r"\b(?:no|not|never|always|instead|actually|stop|until|because|should|must|prefer|preferred"
     r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember"
+    r"|whenever|every time|each time|have to"  # the person's call, 7 Dec: job 3's task-type remarks and c's
     r"|(?:revert|undo|restore) (?:that|this|it|them)|bring (?:\w+ )?back|put (?:\S+ ){1,4}back"
     r"|leave (?:\S+ ){1,4}alone|off limits|only use|we only|stick (?:to|with)|ugh"
     r"|you (?:just )?(?:removed|deleted|changed|used|added|broke|renamed|moved|imported|rewrote|reformatted"

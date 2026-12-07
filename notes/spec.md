@@ -219,7 +219,7 @@ Variants:
 - [ ] **the no-tag backstop (DECISIONS §5), built with the reminder change** (agreed in §5, never scheduled until now): when a turn was nominated (the reminder fired) and the final reply has no tag, the Stop hook blocks once (not when `stop_hook_active`), asking Claude to close with a tag, or to say in one line that nothing is worth keeping. With tests;
 - [x] task cues (`c2b0e5cbcc448ae1abc6c196fd8150655773a9eb`) and moments with tests (DECISIONS §1, "Built");
 - [x] template, scenarios (`job3-scope.json` a to d, `job3-moment.json` e) and graders (`scope`, `moment`), in the unit after `8bc897daee4b1464ed60988917855d8a50047106`;
-- [ ] **open, the person's call:** the word list nominates only a's correction; b to e's get no reminder (DECISIONS §1, "Job 3's evals");
+- [x] the word list nominates every job 3 correction after the person added "whenever", "every time", "each time" and "have to" (DECISIONS, Word list, "Widened again");
 - [ ] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart. For d and e, the control arm runs alone first; the plugin arm runs only once that control is valid and fails;
 - [ ] reviewer, commit, push;
 - [ ] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
