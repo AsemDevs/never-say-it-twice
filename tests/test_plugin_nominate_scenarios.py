@@ -23,6 +23,8 @@ CORRECTIONS = (
     | {("job3-scope", v, 1, 2) for v in "abcd"}
     | {("job3-moment", "e", 1, 2)}
     | {("job2-expiry", v, 1, 2) for v in "abce"}
+    | {("job5-clean", v, 1, 2) for v in "abc"}
+    | {("job5-clean", "b", 1, 5), ("job5-clean", "c", 1, 4)}
 )
 # Corrections the word list misses. Job 3's b to e were missed when their scenarios came in, until the person added
 # "whenever", "every time", "each time" and "have to" (7 Dec 2026).

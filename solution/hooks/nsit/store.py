@@ -1,8 +1,11 @@
 """The rule store (DECISIONS §1, §7, §8): rule files in `.claude/rules/nsit/`, machine fields in
 `.claude/never-say-it-twice/state.json`. Only hook scripts write here (§3).
 
-`add` refuses exact duplicates on normalised text. `until` and `anchor` are stored raw (scrubbed) and unused until
-a later slice needs them. `guard` is checked (guards.clean) and read by the PreToolUse hook (§12); `set_guard`
+`add` keeps the store small (§16, job 5): it refuses a rule over the size caps, a duplicate by word overlap
+(dedupe.py) of a kept rule whose scope meets it or of a hand-written CLAUDE.md line, and a contradiction of a kept
+rule unless the item `replace`s it; a contradiction of a hand-written line is kept and named, for a proposal
+(proposals.py). A `replace` retires the rule it replaces. `until` and `anchor` are stored raw (scrubbed) and unused
+until a later slice needs them. `guard` is checked (guards.clean) and read by the PreToolUse hook (§12); `set_guard`
 fills a missing one, and one-use grants (`nsit allow rN`, §13) are kept in state.json and logged in log.md.
 A rule learned from a failure carries its `lesson` (the failed and the working command), and its source line is
 written from it (§6, §12). `retire` is the one way a rule ends (§9): the rule moves to retired.md with why and
@@ -15,7 +18,7 @@ import os
 import re
 import tempfile
 
-from . import expiry, guards, scrub, tags
+from . import dedupe, expiry, guards, handwritten, scrub, tags
 
 try:
     import fcntl
@@ -47,12 +50,19 @@ RETIRED_HEADER = (
     "# Retired rules\nRules that ended, with why and when. Nothing here is loaded or enforced. " + KEPT_BY + "\n\n"
 )
 LESSON_SOURCE = "learned from a failure:"
+# Size caps (§16): a rule is at most two lines, its text and its why each at most MAX_TEXT characters; an area file
+# holds MAX_AREA rules, project.md MAX_PROJECT, and the store MAX_ALL (task rules count toward that one only).
+MAX_TEXT = 200
+MAX_PROJECT = 10
+MAX_AREA = 12
+MAX_ALL = 60
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
 # the sources only the hook writes (§6): `said:` and the lesson's
 _SOURCE = re.compile(r"\b(said|learned from a failure)\s*:", re.IGNORECASE)
 _WHY_END = re.compile(r" · (?:said|learned from a failure):")
+_SAID = re.compile(r' · said: "(.*)" \([^()]*, \d{4}-\d{2}-\d{2}\)')  # (you, date) or (the git user name, date)
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -304,6 +314,95 @@ def _existing(root):
     return seen, top
 
 
+def live_rules(root):
+    """[{"id", "text", "file", "scope"}] of every kept rule, read from the rule files (the `.md` wins, §7). A task
+    or moment rule, and a project.md rule, apply everywhere: scope ["*"]."""
+    out = []
+    for rel, path in rule_files(root):
+        text = _read(path) or ""
+        scope = ["*"] if rel == TASKS_FILE else _paths_of(text)
+        bullet = None
+        for line in text.splitlines():
+            if line.startswith("- "):
+                bullet = line[2:].strip()
+            m = _ID.search(line)
+            if m and bullet is not None:
+                out.append({"id": m.group(1), "text": bullet, "file": rel, "scope": scope})
+                bullet = None
+    return out
+
+
+def handwritten_lines(root):
+    """[(file, line number, text)] of the hand-written instruction files' lines (dedupe.instruction_lines)."""
+    out = []
+    for rel in handwritten.FILES:
+        path = os.path.join(root, rel)
+        if os.path.islink(path):  # never followed: it could point anywhere
+            continue
+        out.extend((rel, n, line) for n, line in dedupe.instruction_lines(_read(path) or ""))
+    return out
+
+
+def _prefix(glob):
+    return re.split(r"[*?\[\]{}]", glob, maxsplit=1)[0]
+
+
+def scopes_overlap(a, b):
+    """Whether two glob lists can both apply to one file: everywhere meets anything, and otherwise a glob's literal
+    start (`shop/` of `shop/**`) is a start of the other's. Rough, and errs to overlapping."""
+    if a == ["*"] or b == ["*"]:
+        return True
+    return any(_prefix(x).startswith(_prefix(y)) or _prefix(y).startswith(_prefix(x)) for x in a for y in b)
+
+
+def _clean_check(text, globs, live, replace, lines, apart=None):
+    """(reason, fields) from comparing a new rule with the kept rules whose scope meets it (but the one it
+    replaces) and the hand-written lines (§16). A duplicate or a contradiction of a kept rule refuses it, but a
+    contradiction of the rule named `apart` (Claude says it is a different rule that only shares words); a
+    duplicate of a hand-written line refuses it; a contradiction of one keeps it and names the line (§14)."""
+    for r in live:
+        if r["id"] == replace or not scopes_overlap(r["scope"], globs):
+            continue
+        verdict = dedupe.compare(text, r["text"])
+        if verdict == "duplicate":
+            return f"duplicate of {r['id']}", {"duplicate_of": r["id"]}
+        if verdict == "contradicts" and r["id"] != apart:
+            said = _flat(r["text"])[:120]
+            reason = (
+                f"contradicts {r['id']} ({said}). If it changes {r['id']}, keep it with "
+                f'<nsit replace="{r["id"]}" scope="…">the rule | why: the reason</nsit>; if it is a different rule '
+                f'that only shares words with {r["id"]}, keep it with apart="{r["id"]}" added to its tag; if it is '
+                "the same rule, keep nothing"
+            )
+            return reason, {"conflicts": r["id"]}
+    overrides = None
+    for rel, n, line in lines:
+        verdict = dedupe.compare(text, line)
+        if verdict == "duplicate":
+            return f"already said in {rel} line {n}", {}
+        if verdict == "contradicts" and overrides is None:
+            overrides = {"file": rel, "line": n, "text": line}
+    return None, {"overrides": overrides} if overrides else {}
+
+
+def _full(rel, live, replace):
+    """Why a rule can't go into `rel` (a cap is reached), else None. The rule being replaced frees its place."""
+    others = [r for r in live if r["id"] != replace]
+    here = [r["id"] for r in others if r["file"] == rel]
+
+    def form(rid):
+        return f' Fold it into one of them with <nsit replace="{rid}" scope="…">the merged rule | why: …</nsit>, or leave it out.'
+
+    if len(others) >= MAX_ALL:
+        listed = ", ".join(r["id"] for r in others[:12])
+        return f"the store is full ({MAX_ALL} rules): its rules include {listed}." + form(others[0]["id"])
+    name = rel.rsplit("/", 1)[-1]
+    cap = MAX_PROJECT if name == PROJECT_FILE else None if rel == TASKS_FILE else MAX_AREA
+    if cap is not None and len(here) >= cap:
+        return f"{name} is full ({cap} rules): its rules are " + ", ".join(here) + "." + form(here[0])
+    return None
+
+
 def _file_for(rules_dir, globs, globs_by_file):
     """The rule file for a glob set: project.md for everywhere, else an area file. A name already used by a
     different glob set gets a numeric suffix, so an earlier rule's scope never changes. `globs_by_file` holds the
@@ -360,6 +459,7 @@ def add(root, items, today, who=None):
     state, note = _load_state(root)
     next_id = max(int(state["next_id"]), top + 1)
     globs_by_file, appended, results = {}, {}, []
+    live, lines = live_rules(root), handwritten_lines(root)
     for it in items:
         text, why, said = _claude_text(it.get("text")), _claude_text(it.get("why")), _one_line(it.get("said"))
         globs = tags.valid_globs(it.get("scope"))  # checked here too: the store never trusts its caller
@@ -368,6 +468,7 @@ def add(root, items, today, who=None):
         if lesson is not None:
             lesson = lesson if isinstance(lesson, dict) else {}
             lesson = {"failed": _command(lesson.get("failed")), "worked": _command(lesson.get("worked"))}
+        replace = it.get("replace") if isinstance(it.get("replace"), str) else None
         reason = None
         if globs is None:
             reason = "unsafe or empty scope"
@@ -382,18 +483,38 @@ def add(root, items, today, who=None):
             reason = "no source: the excerpt of what was said is missing"
         elif _empty(text) or _empty(why):
             reason = "nothing left after scrubbing"
-        elif normalise(text) in seen:
-            reason = f"duplicate of {seen[normalise(text)] or 'an existing rule'}"
+        elif len(text) > MAX_TEXT or len(why) > MAX_TEXT:
+            reason = f"too long: a rule is at most two lines, the rule and its why at most {MAX_TEXT} characters each"
+        elif replace is not None and replace not in {r["id"] for r in live}:
+            reason = f"no kept rule {replace} to replace"
+        fields = {}
+        entry = state["rules"].get(replace) if replace is not None else None
+        guarded = isinstance(entry, dict) and guards.parse(entry.get("guard")) is not None
+        if reason is None and guarded and it.get("named") is not True:
+            # as for an `end` tag (main._end): Claude's word alone never disarms a guard (landing review)
+            reason = f"{replace} is guarded, and only a prompt that names its id replaces it"
+            fields = {"guarded": replace}
+        if reason is None and normalise(text) in seen and seen[normalise(text)] != replace:
+            copy_of = seen[normalise(text)]
+            reason = f"duplicate of {copy_of or 'an existing rule'}"
+            fields = {"duplicate_of": copy_of} if copy_of else {}
+        if not reason:
+            apart = it.get("apart") if isinstance(it.get("apart"), str) else None
+            reason, fields = _clean_check(text, globs, live, replace, lines, apart)
+        # checked here too; a task in one folder stays in that folder's file (it already applies only there)
+        cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
+        if not reason:
+            globs = [scrub.scrub(g, bare=False) for g in globs]  # a glob is a path: never redacted out of its scope
+            task_rule = bool(cues or when) and globs == ["*"]
+            name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, dict(globs_by_file))
+            reason = _full(TASKS_FILE if task_rule else RULES_DIR + "/" + name, live, replace)
         if reason:
-            results.append({"ok": False, "id": None, "file": None, "reason": reason, "note": None})
+            results.append(dict({"ok": False, "id": None, "file": None, "reason": reason, "note": None}, **fields))
             continue
         assert globs is not None
         rid = f"r{next_id}"
         next_id += 1
         seen[normalise(text)] = rid
-        # checked here too; a task in one folder stays in that folder's file (it already applies only there)
-        cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
-        task_rule = bool(cues or when) and globs == ["*"]
         name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, globs_by_file)
         if lesson is not None:
             source = f"{LESSON_SOURCE} `{lesson['failed']}` failed, `{lesson['worked']}` worked ({today})"
@@ -402,6 +523,8 @@ def add(root, items, today, who=None):
         line = f"  why: {why} · {source}"
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
+        if fields.get("overrides"):  # §14: until the proposal is settled, the rule says which line it replaces
+            line += f" · replaces: {fields['overrides']['file']} line {fields['overrides']['line']}"
         applies = f"{_APPLIES}{', '.join(cues)}\n" if task_rule and cues else ""
         applies += f"{_AT}{when}\n" if when else ""
         appended.setdefault(name, []).append(f"- {text}\n{line}\n{applies}  <!-- nsit:{rid} -->\n")
@@ -419,7 +542,11 @@ def add(root, items, today, who=None):
         }
         if lesson is not None:
             state["rules"][rid]["lesson"] = lesson
-        results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard})
+        result = {"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard}
+        if replace is not None:
+            result["replaced"] = replace
+        results.append(dict(result, **fields))
+        live = [r for r in live if r["id"] != replace] + [{"id": rid, "text": text, "file": rel, "scope": globs}]
     if note and results:
         results[0]["note"] = note
     if not appended and not note:
@@ -438,6 +565,10 @@ def add(root, items, today, who=None):
             write_file(path, text)
     state["next_id"] = next_id
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
+    for r in results:  # §9: a replaced rule ends through the one retire path, so its guard and moment end with it
+        if r.get("replaced"):
+            with _locked(root):
+                r["retired"] = _retire(root, r["replaced"], f"replaced by {r['id']}", today)[1]
     return results
 
 
@@ -468,19 +599,47 @@ def lock(path):
 
 
 def rule_for(root, rid):
-    """{"id", "file", "text", "why"} for kept rule `rid`, read from its rule file under `<!-- nsit:rid -->` (the `.md`
-    wins, §7), or None when no rule file holds it."""
+    """{"id", "file", "text", "why", "said"} for kept rule `rid`, read from its rule file under `<!-- nsit:rid -->`
+    (the `.md` wins, §7), or None when no rule file holds it. `said` is the person's quoted words, "" for a lesson."""
     marker = f"<!-- nsit:{rid} -->"
     for rel, path in rule_files(root):  # task rules too, or a task rule's guard would never block
-        bullet = why = None
+        bullet = why = said = None
         for line in (_read(path) or "").splitlines():
             if line.startswith("- "):
-                bullet, why = line[2:].strip(), None
+                bullet, why, said = line[2:].strip(), None, None
             elif line.strip().startswith("why:") and bullet is not None:
                 why = _WHY_END.split(line.strip()[4:])[0].strip()
+                m = _SAID.search(line)
+                said = m.group(1) if m else None
             elif line.strip() == marker and bullet is not None:
-                return {"id": rid, "file": rel, "text": bullet, "why": why or ""}
+                return {"id": rid, "file": rel, "text": bullet, "why": why or "", "said": said or ""}
     return None
+
+
+# the pointer as add() writes it: last on the why line, so a why or a quote holding the same words is never touched
+_REPLACES = re.compile(r" · replaces: [^·\n]*? line \d+(?=\r?\n?$)")
+
+
+def drop_replaces(root, rid):
+    """Take the "· replaces: FILE line N" pointer off kept rule `rid`'s source line, once its proposal is settled:
+    after that it would name whatever line now has that number (found in the landing review). Returns whether a
+    file changed."""
+    marker = f"<!-- nsit:{rid} -->"
+    for _, path in rule_files(root):
+        lines = (_read(path) or "").splitlines(True)
+        why_at = None
+        for i, line in enumerate(lines):
+            if line.startswith("- "):
+                why_at = None
+            elif line.strip().startswith("why:"):
+                why_at = i
+            elif line.strip() == marker:
+                if why_at is None or not _REPLACES.search(lines[why_at]):
+                    return False
+                lines[why_at] = _REPLACES.sub("", lines[why_at], count=1)
+                write_file(path, "".join(lines))
+                return True
+    return False
 
 
 def read_state(root):
@@ -508,15 +667,53 @@ def guarded(root):
     return out
 
 
-def set_guard(root, rid, guard):
-    """Give kept rule `rid` a guard. Only a rule without one: a tag never changes or removes a guard, so Claude
-    can't disarm one. Returns (ok, message)."""
+MAX_CHECK = 60
+
+
+def _usable_check(check, parsed):
+    """Why a guard's `check` text can't be kept, else None: it needs a file guard, one line of 1 to MAX_CHECK
+    characters, and nothing the scrubber would change in any case (§15)."""
+    if parsed[0] != "file":
+        return "a check goes only with a file guard, Edit(glob)"
+    if not isinstance(check, str) or not check.strip() or len(check) > MAX_CHECK or "\n" in check or "\r" in check:
+        return f"a check is one line of at most {MAX_CHECK} characters"
+    if any(scrub.scrub(f) != f for f in (check, check.upper(), check.lower())):
+        return "the check holds something the scrubber removes"
+    return None
+
+
+def guard_check(root, rid):
+    """The `check` text of rule `rid`'s guard (job 5), or None. Raises ValueError as read_state does."""
+    entry = read_state(root).get("rules", {}).get(rid)
+    check = entry.get("check") if isinstance(entry, dict) else None
+    return check if isinstance(check, str) and check else None
+
+
+def set_guard(root, rid, guard, check=None):
+    """Give kept rule `rid` a guard, and with a file guard optionally a `check` text: then only an edit that adds
+    that text breaks it (job 5, a second correction of a rule on how code is written). Only a rule without a guard:
+    a tag never changes or removes a guard, so Claude can't disarm one. Returns (ok, message)."""
     clean = guards.clean(guard)
     if clean is None:
         return False, f"guard for {rid} refused: not a usable guard"
+    if check is not None:
+        problem = _usable_check(check, guards.parse(clean))
+        if problem:
+            return False, f"guard for {rid} refused: {problem}"
     found = rule_for(root, rid)
     if found is None:
         return False, f"guard for {rid} refused: no kept rule {rid}"
+    if check is not None:
+        # the check's words must be ones the rule, or the person's words it was kept from, only rule out ("never
+        # print()" allows check="print("), so a check can't be so common it blocks every edit, the plain file guard
+        # a rule said twice is refused
+        named = dedupe.words(check)
+        ruled_out = set()
+        for source in (found["text"], found.get("said")):
+            pos, neg = dedupe.words(source)
+            ruled_out |= neg - pos
+        if not (named[0] | named[1]) or not (named[0] | named[1]) <= ruled_out:
+            return False, f'guard for {rid} refused: the check must be text the rule rules out, like check="print("'
     with _locked(root):
         state, note = _load_state(root)
         entry = state["rules"].get(rid)
@@ -529,8 +726,11 @@ def set_guard(root, rid, guard):
         if isinstance(worked, str) and guards.matches(guards.parse(clean), "Bash", {"command": worked}, root):
             return False, f"guard for {rid} refused: it would block the command that worked, `{worked}`"
         entry["guard"] = clean
+        if check is not None:
+            entry["check"] = check
         _write_state(root, state)
-    return True, (note + "; " if note else "") + f"guard {clean} kept for {rid}"
+    kept = f"guard {clean} kept for {rid}" + (f", for edits that add `{_flat(check)}`" if check is not None else "")
+    return True, (note + "; " if note else "") + kept
 
 
 def _log_md(root, line, today):

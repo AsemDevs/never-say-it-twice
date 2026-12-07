@@ -2,20 +2,28 @@
 
 Only the tags that close the reply count: one after another at its very end, with nothing but whitespace between
 them. A tag earlier in the reply (quoted from a file, inside a code fence, followed by more text) is refused, so
-text Claude merely shows can't plant a rule. It knows `add`, and `guard`, which gives a rule kept without a guard
-its guard (§12); other verbs are ignored. The hook fills in the source, never Claude.
+text Claude merely shows can't plant a rule. It knows `add`; `replace="rN"`, an add that ends rule rN (job 5), and `apart="rN"`, an add that is a different rule
+from rN though the two read as contradicting (job 5); and
+`guard`, which gives a rule kept without a guard its guard (§12), optionally with `check="…"` (job 5). Other verbs
+are ignored. The hook fills in the source, never Claude.
 """
 
 import re
 
 from . import scrub
 
-_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=|end\s*=)", re.IGNORECASE)
+_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=|end\s*=|replace\s*=)", re.IGNORECASE)
+# `<nsit add …>` or `<nsit replace="r4" …>` (job 5: an add that retires the rule it replaces, §4)
 _TAG = re.compile(
-    r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
+    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""",
+    re.DOTALL | re.IGNORECASE,
 )
-# `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask)
-_GUARD_TAG = re.compile(r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
+# `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask).
+# A file guard may carry `check="print("` (job 5): then only an edit that adds that text breaks it.
+_GUARD_TAG = re.compile(
+    r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')(?:\s+check\s*=\s*(?:"([^"]*)"|'([^']*)'))?\s*>(.*?)</nsit>""",
+    re.DOTALL | re.IGNORECASE,
+)
 # `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored
 _END_TAG = re.compile(r"""<nsit\s+end\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
 _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
@@ -136,6 +144,8 @@ def _malformed(reply, start):
     word = opening.group(0).lower().replace(" ", "") if opening else ""
     if word.endswith("end="):
         form = '<nsit end="rN"></nsit>'
+    elif word.endswith("replace="):
+        form = '<nsit replace="rN" scope="…">the rule | why: the reason</nsit>'
     elif word.endswith("="):
         form = '<nsit guard="rN">Edit(glob)</nsit>'
     else:
@@ -187,10 +197,11 @@ def parse_every(reply):
             continue
         if m.re is _GUARD_TAG:
             rid = (m.group(1) or m.group(2) or "").strip()
-            if not _RULE_ID.fullmatch(rid) or not m.group(3).strip():
+            if not _RULE_ID.fullmatch(rid) or not m.group(5).strip():
                 rejects.append({"tag": raw, "reason": "a guard tag needs a rule id and a guard"})
             else:
-                guards.append({"id": rid, "guard": m.group(3).strip()})
+                check = m.group(3) if m.group(3) is not None else m.group(4)
+                guards.append({"id": rid, "guard": m.group(5).strip(), "check": check})
             continue
         attrs = {k.lower(): a or b for k, a, b in _ATTR.findall(m.group(1))}  # unmatched quote style is ""
         parts = _WHY.split(m.group(2), maxsplit=1)
@@ -204,7 +215,13 @@ def parse_every(reply):
             attrs["scope"] = "*"
         scope = valid_scope(attrs.get("scope"))
         reason = None
-        if "task" in attrs and task is None:
+        replace = attrs.get("replace", "").strip().lower() if "replace" in attrs else None
+        apart = attrs.get("apart", "").strip().lower() if "apart" in attrs else None
+        if replace is not None and not _RULE_ID.fullmatch(replace):
+            reason = 'replace needs the id of a kept rule, like replace="r4"'
+        elif apart is not None and not _RULE_ID.fullmatch(apart):
+            reason = 'apart needs the id of a kept rule, like apart="r4"'
+        elif "task" in attrs and task is None:
             reason = "unusable task cue words"
         elif "moment" in attrs and when is None:
             reason = 'unusable moment: use "start", "stop" or a command like Bash(git commit*)'
@@ -231,6 +248,8 @@ def parse_every(reply):
                 "guard": attrs.get("guard"),
                 "task": task,
                 "moment": when,
+                "replace": replace,
+                "apart": apart,
             }
         )
     return adds, guards, ends, rejects

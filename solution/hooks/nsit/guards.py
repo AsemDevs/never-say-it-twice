@@ -166,6 +166,59 @@ def matches(parsed, tool_name, tool_input, root):
     return tool_name == "Bash" and isinstance(command, str) and any(_wild(pattern, c) for c in simple_commands(command))
 
 
+_CHECK_READ_MAX = 2 * 1024 * 1024
+
+
+def _edited(text, old, new, every):
+    """`text` after one Edit; an `old` that isn't there (the Edit will fail) counts as adding `new`."""
+    if not isinstance(old, str) or not isinstance(new, str):
+        return text
+    if old and old in text:
+        return text.replace(old, new) if every is True else text.replace(old, new, 1)
+    return text + "\n" + new
+
+
+def after_edit(tool_name, tool_input, before):
+    """The file's text after an Edit, MultiEdit or Write, judged on `before`, its text now; None for another tool."""
+    if tool_name == "Write":
+        return tool_input.get("content") if isinstance(tool_input.get("content"), str) else ""
+    if tool_name == "Edit":
+        return _edited(
+            before, tool_input.get("old_string"), tool_input.get("new_string"), tool_input.get("replace_all")
+        )
+    if tool_name == "MultiEdit":
+        after = before
+        for e in tool_input.get("edits") if isinstance(tool_input.get("edits"), list) else []:
+            if isinstance(e, dict):
+                after = _edited(after, e.get("old_string"), e.get("new_string"), e.get("replace_all"))
+        return after
+    return None
+
+
+def adds_text(tool_name, tool_input, root, literal):
+    """Whether a file tool call leaves its file holding more of `literal` than before: a check guard's break (job 5,
+    the second correction). Edit and MultiEdit are applied to the file as it is, Write compares the new content; a
+    NotebookEdit counts when its new source holds the text. A file that can't be read, or one over 2 MB, counts as
+    empty, so the call is judged on what it writes."""
+    if not isinstance(tool_input, dict) or not isinstance(literal, str) or not literal:
+        return False
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    before = ""
+    if isinstance(path, str) and path:
+        full = os.path.join(root, path)
+        try:
+            if os.path.isfile(full) and os.path.getsize(full) <= _CHECK_READ_MAX:
+                with open(full, encoding="utf-8", errors="replace") as f:
+                    before = f.read()
+        except OSError:
+            before = ""
+    if tool_name == "NotebookEdit":
+        source = tool_input.get("new_source")
+        return isinstance(source, str) and literal in source
+    after = after_edit(tool_name, tool_input, before)
+    return after is not None and after.count(literal) > before.count(literal)
+
+
 def _project_path(name, root):
     """Whether `name` is a path in the project: it exists, or it holds a `/` and its first folder exists (a new
     file in a known folder). So `shop/platform/` and `README.md` count, and `and/or` or `1/2` don't."""

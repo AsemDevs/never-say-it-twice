@@ -207,9 +207,11 @@ class KeepChecks(Base2):
         self.assertEqual(self.state()["rules"]["r1"]["anchor"], "shop/config.py::LEGACY_ORDER_ROUTES")
 
     def test_an_anchor_that_isnt_there_is_dropped_and_logged(self):
+        # three different rules: job 5's dedupe refuses the same rule in other words
+        rules = (RULE, "Invoice calls use /legacy/invoices/", "Refund calls use /legacy/refunds/")
         for i, anchor in enumerate(("shop/config.py::NO_SUCH_FLAG", "shop/settings.py::LEGACY_ORDER_ROUTES", "x")):
             with self.subTest(anchor=anchor):
-                rule = f"{RULE} {i}"
+                rule = rules[i]
                 self.keep(f' anchor="{anchor}"', rule=rule, prompt_id=f"p{i}")
                 rid = f"r{i + 1}"
                 self.assertIsNone(self.state()["rules"][rid]["anchor"])

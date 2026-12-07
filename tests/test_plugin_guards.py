@@ -259,7 +259,9 @@ class Store(Project):
     def test_rule_for_reads_the_rule_file(self):
         _keep(self.root)
         found = store.rule_for(self.root, "r1")
-        self.assertEqual(found, {"id": "r1", "file": ".claude/rules/nsit/shop-platform.md", "text": RULE, "why": WHY})
+        self.assertEqual(
+            found, {"id": "r1", "file": ".claude/rules/nsit/shop-platform.md", "text": RULE, "why": WHY, "said": "x"}
+        )
         self.assertIsNone(store.rule_for(self.root, "r2"))
         self.assertIsNone(store.rule_for(self.path("nowhere"), "r1"))
 
@@ -538,6 +540,8 @@ class Hooks(Base):
         how_to = "Route API calls through shop/gateway.py dispatch, not get_json | why: get_json skips the gateway"
         self.assertQuiet(self.keep(f'<nsit add scope="shop/**">{how_to}</nsit>', prompt=prompt))
         other = "Build request URLs with shop/urls.py join | why: it escapes the ids"
+        # a different correction: the same words again would be the rule's second correction (job 5)
+        prompt = "Build those URLs with join from shop/urls.py instead, it escapes the ids."
         self.assertQuiet(self.keep(f'<nsit add scope="shop/**" guard="Edit(shop/**)">{other}</nsit>', prompt=prompt))
         self.assertEqual([r["guard"] for r in self.state()["rules"].values()], [None, None])
         self.assertIn("guard for r2 left off: this turn's words forbid no file change or command", self.log())

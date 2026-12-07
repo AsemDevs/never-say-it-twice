@@ -91,7 +91,8 @@ class Parse(unittest.TestCase):
         self.assertEqual(len(rejects), 1)
 
     def test_other_verbs_are_ignored(self):
-        reply = '<nsit replace="r4" scope="*">x | why: y</nsit>\n<nsit end="r7">merged</nsit>'
+        # `end` (job 2) and `replace` (job 5, test_plugin_clean.Tags) are verbs
+        reply = '<nsit merge="r7">merged</nsit>\n<nsit remove="r4">x</nsit>'
         self.assertEqual(tags.parse(reply), ([], []))
 
 

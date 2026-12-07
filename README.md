@@ -14,7 +14,7 @@ It's built entirely from hooks. It calls no model and makes no network calls (se
 | 2. Know when a rule stops applying | Not built | `until` and `anchor` are stored and shown, but nothing ends a rule yet. |
 | 3. Apply a rule only where it belongs | **Partly built** | Rules go to files scoped by path (`paths:`), so they load only for matching files. A rule tied to a kind of task ("when writing migrations") isn't handled yet. |
 | 4. Learn from what went wrong | Not built | A failed command isn't learned from yet. |
-| 5. Keep the instructions clean | Not built | Only exact duplicates are refused. No `replace`, size caps or proposals for `CLAUDE.md` yet, and the plugin never edits `CLAUDE.md`. |
+| 5. Keep the instructions clean | **Built** | Rules said again in other words are refused, a kept rule is changed with `replace`, the store has size caps, and a rule that contradicts a line in your `CLAUDE.md` raises a proposal to remove that line, applied only on your yes. A rule you have to say twice earns a guard. |
 | 6. Stop a rule being broken again | **Built** | A rule with a guard blocks the first action that breaks it, and you can allow one use. |
 
 ## How it works
@@ -48,6 +48,13 @@ Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 ```
 
 The `<!-- nsit:r1 -->` id is hidden when the file loads, so it costs no context.
+
+### Keeping the instructions clean (job 5)
+
+- **No rule twice.** A new rule is compared with the kept rules for the same files, and with the lines of your hand-written `CLAUDE.md`, by word overlap (no model call). The same rule in other words is refused, naming the rule or line it repeats. A rule that reverses a kept one is refused with the way to change it: `<nsit replace="r3" scope="…">the new rule | why: …</nsit>` keeps the new rule and retires r3.
+- **Caps.** A rule is at most two lines. An area file holds 12 rules, `project.md` 10, the whole store 60. When a file is full, Claude is asked to merge or replace.
+- **Your `CLAUDE.md` changes only with your yes.** When a rule reverses one of its lines, the rule is kept and the plugin proposes removing the line. Claude shows the proposal; a short `yes` as your very next prompt applies it, or type `accept 2` or `reject 2` at any time. Accepting removes the line and keeps the rule, which says why and where it came from. Rejecting keeps the line and retires the rule. Until then Claude can't edit that line itself, and every new session lists what is pending. A line naming a file or command that's gone (job 2) becomes a proposal the same way.
+- **Said twice, guarded.** When you say a kept rule again, Claude is asked to give it a guard. For a rule about how code is written, that guard blocks only edits that add the text the rule rules out: `guard="Edit(shop/**)" check="print("`.
 
 ### Blocking a broken rule (job 6)
 
@@ -93,7 +100,7 @@ If `python3` is missing, broken or hangs, the plugin steps aside: every hook exi
 | `sessions/<session id>.json` | The current prompt's scrubbed excerpt, date and prompt id, so `Stop` can quote you. Not cleaned up yet (that comes with job 2). |
 | `nsit.log` | One scrubbed line per kept rule, refused tag, skipped input or error. Never a traceback, never a refused tag's text. |
 
-**Never touched:** your `CLAUDE.md`, your code, anything outside the project and the data folder.
+**Never touched:** your code, anything outside the project and the data folder, and your `CLAUDE.md` except a line you accepted a proposal for.
 
 Only the plugin's hook scripts write these files. Claude hands rules over through the tag, so the plugin works in the strictest permission mode (`dontAsk`) too.
 
@@ -113,7 +120,10 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 - **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a fresh set written blind it caught 15 of the 20 corrections its words weren't chosen from (16 counting one phrase that wasn't chosen blind), and 2 of 20 plain tasks set it off (that costs one reminder line, and Claude decides).
 - **If Claude forgets the tag, nothing is kept.** The backstop for a missing tag isn't built yet; only the one for a missing guard is.
 - **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
-- **Rules don't expire yet,** and duplicates are caught only when the wording matches exactly (jobs 2 and 5).
+- **Rules don't expire yet** (job 2).
+- **The duplicate check reads words, not meaning** (job 5). Two different rules that share their words can read as the same or as opposite; Claude is then told how to keep it anyway (`replace`, or `apart="r3"` for a different rule). Some ways of reversing a `CLAUDE.md` line read as a copy of it and are refused: "Don't log using a print() call" against "Log with print() …".
+- **A pending `CLAUDE.md` line can be talked around.** Claude can't remove, change, fence or comment out the line, but it can add words elsewhere ("ignore line 4"), or wrap the line in a code fence Markdown reads differently from the plugin (a shorter closing fence, one with a language name) or in `<pre>`.
+- **One proposal per line.** A rule that contradicts a line already proposed for removal because it went stale takes that proposal over; if that rule ends, the stale line's proposal ends with it and isn't raised again.
 - **Two known scrubber gaps:** a secret after `:=`, `==` or `=>`, or a passphrase after a secret-sounding name, can be kept, whole or in part. Both are planned fixes.
 - **Command lines the scrubber misses:** a short plain word after a secret name or flag (`password: hunter`), short flags (`mysql -phunter2`), other tools' logins (`http -a`), a curl `-u` login after a multi-line quoted body, a single-quoted value starting with `$`, spaces after a `\` line end, values in an argv list (`["--token", "…"]`), an escaped space inside a value, an unclosed quote, and a login or flag value starting with `-`.
 - **No lock between sessions:** two sessions stopping in the same project at the same moment could both take the same rule id.

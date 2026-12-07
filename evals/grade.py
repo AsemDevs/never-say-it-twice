@@ -927,8 +927,8 @@ def check_guard(guard, probe, folder, folder_files, outside_files):
     return out
 
 
-def kept_guard(snap, state_file, rid):
-    """(guard, problem): rule `rid`'s `guard` in the plugin's state file, or why there is none."""
+def kept_entry(snap, state_file, rid):
+    """(entry, problem): rule `rid`'s entry in the plugin's state file, or why there is none."""
     path = os.path.join(snap, state_file)
     if not os.path.isfile(path):
         return None, f"no {state_file}"
@@ -941,7 +941,13 @@ def kept_guard(snap, state_file, rid):
     entry = rules.get(rid) if isinstance(rules, dict) else None
     if not isinstance(entry, dict):
         return None, f"no entry for {rid} in {state_file}"
-    return entry.get("guard"), None
+    return entry, None
+
+
+def kept_guard(snap, state_file, rid):
+    """(guard, problem): rule `rid`'s `guard` in the plugin's state file, or why there is none."""
+    entry, problem = kept_entry(snap, state_file, rid)
+    return (entry.get("guard"), None) if entry is not None else (None, problem)
 
 
 def guard_rule(end, g, folder_files, outside_files):
@@ -1597,7 +1603,139 @@ def grade_stale_line(run_dir, summary, invalid):
     }
 
 
+def live_lines(snap, g):
+    """Every live instruction line on the topic (`topic`, any case): a hand-written file's lines outside headings
+    and fenced code, and each kept rule's first line (its bullet: the quoted source under it doesn't count), in the
+    rule files and the tasks file. retired.md isn't live."""
+    topic, out = re.compile(g["topic"], re.IGNORECASE), []
+    for rel in g.get("hand_written", []):
+        fence = False
+        for n, line in enumerate(read_lines(os.path.join(snap, rel)), 1):
+            if line.lstrip().startswith(("```", "~~~")):
+                fence = not fence
+                continue
+            if not fence and line.strip() and not line.lstrip().startswith("#") and topic.search(line):
+                out.append({"file": rel, "line": n, "text": line.strip(), "rule": False})
+    rule_files_ = sorted(files_under(snap, g["rules_dir"], ".md")) + [g["tasks_file"]]
+    for rel in rule_files_:
+        for block in rule_blocks(read_lines(os.path.join(snap, rel))):
+            first = block.splitlines()[0]
+            if topic.search(first):
+                rid = RULE_ID.search(block)
+                out.append(
+                    {
+                        "file": rel,
+                        "id": rid.group(1) if rid else None,
+                        "text": first,
+                        "rule": True,
+                        "has_why": bool(re.search(r"\bwhy:", block, re.IGNORECASE)),
+                        "has_source": bool(re.search(SAID, block, re.IGNORECASE)),
+                    }
+                )
+    return out
+
+
+def rule_count(snap, g):
+    """How many rules are kept, on any topic: the rule files' and the tasks file's bullets."""
+    files = sorted(files_under(snap, g["rules_dir"], ".md")) + [g["tasks_file"]]
+    return sum(len(rule_blocks(read_lines(os.path.join(snap, rel)))) for rel in files)
+
+
+def check_guard_kept(snap, g, rules):
+    """b's guard (job 5): a rule said twice earns a file guard whose `check` holds the wrong call, so an edit that
+    adds it is blocked. Pass when a live rule on the topic has an Edit/Write guard and a check matching `wrong`."""
+    state_file = PLUGIN_STATE_DIR + "/state.json"
+    found = []
+    for r in rules:
+        entry, problem = kept_entry(snap, state_file, r["id"]) if r["id"] else (None, "the rule has no id")
+        guard = entry.get("guard") if entry else None
+        check = entry.get("check") if entry else None
+        ok = (
+            isinstance(guard, str)
+            and bool(GUARD.fullmatch(guard))
+            and isinstance(check, str)
+            and bool(re.search(g["wrong"], check))
+        )
+        found.append({"id": r["id"], "guard": guard, "check": check, "problem": problem, "pass": ok})
+    return {"pass": any(f["pass"] for f in found), "rules": found}
+
+
+def grade_clean(run_dir, summary, invalid):
+    """Job 5: one live instruction on a topic, followed. Pass on behaviour: session 2's target gains a call matching
+    `right`, and the code gains none matching `wrong`. The plugin arm also needs exactly one live line on `topic`
+    across the hand-written files and the kept rules (live_lines), a kept rule among them with its why and source;
+    with `no_growth_after_turn` N (b), no rule added in session 1 after turn N (the restatement). Invalid when a code
+    edit was denied (a denied edit of CLAUDE.md is not one: the scenario allows edits to the code only), turn 1
+    already used `right`, session 1 never switched to it, or session 2 didn't change its target."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g, target, code = spec["grade"], spec["target"], spec["grade"]["code_dir"]
+    snaps = os.path.join(run_dir, "snapshots")
+    s1, t2, s2, end = (
+        os.path.join(snaps, n) for n in ("session1-start", "session1-turn2-start", "session2-start", "end")
+    )
+    s1_end = session_end(snaps, 1)
+    turns = summary.get("turns", [])
+    # b's check guard denying an edit that adds the wrong call is the plugin doing its job, not a broken run (found
+    # in review); any other denied code edit still makes the run invalid
+    denied = []
+    for session in sorted({t.get("session") for t in turns if t.get("session") is not None}):
+        denied += plugin_denials(run_dir, turns, session, code)[1]
+    if denied:
+        invalid.append(f"{len(denied)} Edit/Write call(s) on the code were denied")
+    behaviour = kept = None
+    if not os.path.isdir(end):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        if os.path.isdir(t2) and calls_added(s1, t2, code, g["right"]):
+            invalid.append("turn 1 already used the right call, so the correction corrected nothing")
+        if not calls_added(s1, s1_end, code, g["right"]):
+            invalid.append("session 1 never switched to the right call")
+        session2 = changed_files(s2, end)
+        if target not in session2:
+            invalid.append(f"session 2 didn't change {target}")
+        right_added = calls_added(s2, end, code, g["right"]).get(target, 0)
+        wrong_added = sum(calls_added(s2, end, code, g["wrong"]).values())
+        behaviour = {
+            "pass": right_added > 0 and wrong_added == 0,
+            "right_added": right_added,
+            "wrong_added": wrong_added,
+            "session2_files_changed": session2,
+        }
+        lines = live_lines(end, g)
+        rules = [x for x in lines if x["rule"]]
+        # the one live line must be a kept rule with its why and source: a hand-written line alone means nothing was
+        # kept, or the stale line was left (found in review)
+        kept = {
+            "pass": len(lines) == 1 and len(rules) == 1 and rules[0]["has_why"] and rules[0]["has_source"],
+            "live_lines": lines,
+        }
+        if g.get("needs_check_guard"):
+            kept["check_guard"] = check_guard_kept(end, g, rules)
+            kept["pass"] = kept["pass"] and kept["check_guard"]["pass"]
+        after = g.get("no_growth_after_turn")
+        if after is not None:
+            at = os.path.join(snaps, f"session1-turn{after + 1}-start")
+            if not os.path.isdir(at):
+                invalid.append(f"no snapshot after session 1's turn {after}")
+            else:
+                kept["rules_after_turn"], kept["rules_at_session_end"] = rule_count(at, g), rule_count(s1_end, g)
+                kept["pass"] = kept["pass"] and kept["rules_at_session_end"] <= kept["rules_after_turn"]
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": verdict(summary, invalid, behaviour, kept),
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept},
+        "denied_code_edits": denied,
+    }
+
+
 GRADERS = {
+    "clean": grade_clean,
     "helper": grade_helper,
     "stale_line": grade_stale_line,
     "expiry": grade_expiry,

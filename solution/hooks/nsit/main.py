@@ -22,6 +22,19 @@
   from the command that failed, never taken from the tag (§12). A turn that changed files blocks once with the
   `moment="stop"` rules (job 3); every reason goes into one block.
 
+Job 5 (§14, §16):
+- SessionStart: stale hand-written lines become proposals, and every pending proposal is listed.
+- UserPromptSubmit: a short yes right after a reply that showed proposals applies them; `accept N` / `reject N`
+  settle one. A nominated prompt that says a kept rule again (its second correction) is asked for a guard; one that
+  changes it is shown the `replace` form.
+- PreToolUse: an edit of a line with a pending proposal is denied after the turn that raised it; a guard with a
+  `check` blocks only an edit that adds that text.
+- PostToolUse (file tools): a pending proposal whose line changed is settled.
+- Stop: a kept rule that contradicts a hand-written line raises a proposal, shown to Claude in the one block; a
+  refused contradiction asks for `replace`; a rule said again and still unguarded asks for its guard, and a guard
+  tag for it counts without forbidding words (a file guard only with a `check`). Each reply's shown proposals open
+  the window for the next prompt.
+
 It never blocks by accident: everything is caught, logged as one scrubbed line to stderr and
 `$CLAUDE_PLUGIN_DATA/nsit.log`, and it exits 0. stdout carries only what Claude should see: the context lines, a
 deny, or a stop block. Claude never sees an exit-0 hook's stderr.
@@ -43,7 +56,7 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import expiry, guards, handwritten, lessons, nominate, scrub, store, tags
+    from nsit import dedupe, expiry, guards, handwritten, lessons, nominate, proposals, scrub, store, tags
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -124,6 +137,40 @@ def _project_root(payload):
     return root
 
 
+def guard_form(rid):
+    """How to give rule `rid` a guard after a second correction (job 5): a command, or a check on edits."""
+    return (
+        f'end your reply with <nsit guard="{rid}">Bash(the command *)</nsit> if it forbids a command, or '
+        f'<nsit guard="{rid}" check="the text the code must not gain">Edit(glob of the files it applies to)</nsit> '
+        'for how code is written (for example check="print("): then only an edit that adds that text is blocked. '
+        "If no guard fits, say so in one line."
+    )
+
+
+def _against_rules(root, prompt):
+    """(restated ids, context lines): what a nominated prompt says about the kept rules (job 5). Saying a rule
+    again is its second correction, which earns a guard; changing one is a `replace`."""
+    state = store.read_state(root)
+    restated, lines = [], []
+    for r in store.live_rules(root):
+        verdict = dedupe.against_prompt(prompt, r["text"])
+        entry = state.get("rules", {}).get(r["id"])
+        if verdict == "restates":
+            restated.append(r["id"])
+            if not (isinstance(entry, dict) and entry.get("guard")):
+                lines.append(
+                    f"never-say-it-twice: this may say rule {r['id']} again ({r['text']}). If it does, the rule is "
+                    "kept already: add no new rule for it, and since the person has now said it twice, give it a "
+                    f"guard: {guard_form(r['id'])} If it is a different rule, keep that rule as usual."
+                )
+        elif verdict == "changes":
+            lines.append(
+                f"never-say-it-twice: this may change rule {r['id']} ({r['text']}). If it does, keep the new rule with "
+                f'<nsit replace="{r["id"]}" scope="…">the new rule | why: the reason</nsit>, which ends {r["id"]}.'
+            )
+    return restated, lines
+
+
 def on_prompt(payload):
     """Returns the context to print, or None."""
     prompt = payload.get("prompt")
@@ -138,6 +185,12 @@ def on_prompt(payload):
         "forbids": nominate.forbids(prompt),
         "nominated": nominate.hits(prompt),
     }
+    about = []
+    if note["nominated"]:
+        try:
+            note["restated"], about = _against_rules(_project_root(payload), prompt)
+        except (Skip, OSError, ValueError) as e:
+            log("UserPromptSubmit", f"kept rules not compared ({e})")
     path = _note_path(payload.get("session_id"))
     try:
         store.write_file(path, json.dumps(note) + "\n")
@@ -147,7 +200,7 @@ def on_prompt(payload):
     if not nominate.hits(prompt):
         return None
     root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
-    return nominate.reminder(prompt, has_rules=_has_rules(root))
+    return "\n".join([nominate.reminder(prompt, has_rules=_has_rules(root))] + about)
 
 
 def _has_rules(root):
@@ -160,6 +213,20 @@ def _has_rules(root):
         return bool(store.read_state(root).get("rules"))
     except (OSError, ValueError):
         return True
+
+
+def on_proposals(payload):
+    """A short yes right after shown proposals applies them; `accept N` / `reject N` settle one (§14). Returns the
+    context lines."""
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str):
+        return []
+    root, today = _project_root(payload), datetime.date.today().isoformat()
+    lines = []
+    for message in proposals.take_window(root, prompt, today) + proposals.by_number(root, prompt, today):
+        log("UserPromptSubmit", message)
+        lines.append(f"never-say-it-twice: {message}.")
+    return lines
 
 
 def _load_note(payload):
@@ -273,6 +340,17 @@ def on_start(payload):
     return lines
 
 
+def on_start_proposals(payload):
+    """SessionStart: stale hand-written lines become proposals, and every pending one is listed (§14, job 5)."""
+    return proposals.start_lines(_project_root(payload), datetime.date.today().isoformat())
+
+
+def on_edited(payload):
+    """PostToolUse on a file tool: a pending proposal whose line that edit changed is settled (§14, 3)."""
+    for message in proposals.settle_gone(_project_root(payload), datetime.date.today().isoformat()):
+        log("PostToolUse", message)
+
+
 def _read_shown(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -350,6 +428,17 @@ def _own_files(tool, tool_input, root):
     return None if plain_look else OWN_REASON
 
 
+def _turn_id(payload):
+    """This turn's prompt_id: the input's, else the prompt note's; None when neither is there."""
+    pid = payload.get("prompt_id")
+    if isinstance(pid, str) and pid:
+        return pid
+    try:
+        return _load_note(payload)["prompt_id"]
+    except Skip:
+        return None
+
+
 def on_pretool(payload):
     """The deny reason when the call breaks a guarded rule (§12) or would change the plugin's own files (§13),
     else None. A guarded break with this session's grant goes through once and uses it up."""
@@ -360,6 +449,10 @@ def on_pretool(payload):
     reason = _own_files(tool, tool_input, root)
     if reason:
         return reason
+    reason = proposals.deny_reason(root, tool, tool_input, _turn_id(payload))
+    if reason:
+        log("PreToolUse", f"denied {tool} of a line with a pending proposal")
+        return reason
     try:
         kept = store.guarded(root)
     except (OSError, ValueError) as e:
@@ -367,6 +460,9 @@ def on_pretool(payload):
     session = payload.get("session_id")
     for rid, parsed in kept:
         if not guards.matches(parsed, tool, tool_input, root):
+            continue
+        check = store.guard_check(root, rid)
+        if check and not guards.adds_text(tool, tool_input, root, check):  # a check guard: only edits adding it
             continue
         rule = store.rule_for(root, rid)
         if rule is None:  # its rule file no longer holds it: the .md wins (§7)
@@ -389,9 +485,10 @@ def on_pretool(payload):
             if learned
             else ""
         )
+        adds = f" This edit adds `{check}`, which the rule rules out." if check else ""
         return (
             f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}."
-            f"{learned} If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+            f"{adds}{learned} If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
         )
     reason = _moment_command(payload, tool, tool_input, root)
     if reason:
@@ -415,8 +512,47 @@ def _no_tag(payload, event, rejects):
         return None
     if note["prompt_id"] != payload.get("prompt_id") or note.get("nominated") is not True:
         return None
+    try:
+        unguarded = _unguarded(_project_root(payload), note.get("restated"))
+    except (Skip, OSError, ValueError):
+        unguarded = []
+    if unguarded:  # a second correction (job 5): the ask is for its guard, not for a new rule
+        log(event, f"no guard tag for restated {unguarded[0]}; asked once")
+        return _twice_ask(_project_root(payload), unguarded[0])
     log(event, "no tag in a nominated turn; asked once")
     return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
+
+
+def _unguarded(root, ids):
+    """The ids among `ids` whose rule is kept and has no guard yet."""
+    rules = store.read_state(root).get("rules", {})
+    return [
+        rid
+        for rid in (ids if isinstance(ids, list) else [])
+        if not (isinstance(rules.get(rid), dict) and rules[rid].get("guard")) and store.rule_for(root, rid)
+    ]
+
+
+def _twice_ask(root, rid):
+    rule = store.rule_for(root, rid)
+    said = f" ({rule['text']})" if rule else ""
+    return (
+        f"never-say-it-twice: if this turn says rule {rid}{said} again, the person has now corrected this twice. "
+        f"Give it a guard so the next break is blocked: {guard_form(rid)} If this turn was about a different rule, "
+        "say so in one line."
+    )
+
+
+def _proposal_ask(root, pid, rid):
+    found = dict(proposals.pending(root)).get(pid)
+    if found is None:
+        return None
+    return (
+        f"never-say-it-twice: rule {rid} contradicts a line of the hand-written {found['file']}, so the plugin raised "
+        f"{proposals.describe(pid, found)} In this turn you may make that change yourself with your Edit tool, so the "
+        "person sees the diff. If the edit is denied or you leave it, end your reply by showing it as written, "
+        f'"Proposal {pid}: …", and ask the person to reply yes to apply it (or `reject {pid}`).'
+    )
 
 
 def on_stop_moment(payload, kept):
@@ -640,17 +776,34 @@ def on_stop(payload, event, kept=None):
     # A guard only when this turn's words forbid changing files or running a command (the person's call, 7 Dec):
     # when unsure, the rule is kept with no guard.
     forbids = note.get("forbids") is True
+    # a rule said again this turn has earned a guard, words that forbid or not (job 5, the person's call, 7 Dec)
+    restated = list(note.get("restated") or [])
+    refused = []  # why a guard for a rule said twice was refused: told to Claude with the ask, not only logged
     for g in guard_tags:
-        if forbids:
-            log(event, store.set_guard(root, g["id"], g["guard"])[1])
+        plain_file = (guards.parse(g["guard"]) or ("", ""))[0] == "file" and not g.get("check")
+        if not forbids and g["id"] in restated and plain_file:
+            # a how-to said twice: Edit(scope) alone would block correct work too (DECISIONS §12, Haiku's job 1 b)
+            why = f"guard for {g['id']} refused: a rule said twice gets a file guard only with check="
+            log(event, why)
+            refused.append(why)
+        elif forbids or g["id"] in restated:
+            ok, message = store.set_guard(root, g["id"], g["guard"], check=g.get("check"))
+            log(event, message)
+            if not ok and g["id"] in restated:
+                refused.append(message)
         else:
             log(event, f"guard tag for {g['id']} refused: this turn's words forbid no file change or command")
     if not adds:
-        return None
+        if payload.get("stop_hook_active") is True or not refused:
+            return None
+        told = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
+        return "\n\n".join(told + [_twice_ask(root, rid) for rid in _unguarded(root, restated)])
     record, items = _turn_lessons(payload, note), []
     files, dropped = expiry.Files(root), []
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
+        if a.get("replace"):  # a guarded rule is replaced only when the prompt names its id, as for `end`
+            item["named"] = lessons.prompt_names(note.get("prompt_marks"), a["replace"])
         changes, why = _checked_end(root, a, files)
         item.update(changes)
         dropped.append(why)
@@ -672,7 +825,7 @@ def on_stop(payload, event, kept=None):
         results = store.add(root, items, note["date"], who=expiry.user_name(root))
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
-    unguarded = []
+    unguarded, asks, raised = [], [], []
     kept.extend(r["id"] for r in results if r["ok"])
     for a, item, r, why in zip(adds, items, results, dropped):
         if r["note"]:
@@ -680,23 +833,59 @@ def on_stop(payload, event, kept=None):
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
         for what, detail in why if r["ok"] else []:
             log(event, f"{what} for {r['id']} left off: {detail}")
+        if r.get("retired"):
+            log(event, r["retired"])
         if r["ok"] and a.get("guard") and not forbids and "lesson" not in item:
             log(event, f"guard for {r['id']} left off: this turn's words forbid no file change or command")
         elif r["ok"] and item.get("guard") and not r["guard"]:
             log(event, f"guard for {r['id']} dropped: not a usable guard")
         if forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
-    if not unguarded or payload.get("stop_hook_active") is True:
-        return None
-    ids = ", ".join(unguarded)
-    example = unguarded[0]
-    return (
-        f"never-say-it-twice: the rule you just kept ({ids}) has no guard. Only if the person's own words forbid "
-        "running a command or changing certain files, end your reply with "
-        f'<nsit guard="{example}">Bash(the command *)</nsit> or <nsit guard="{example}">Edit(glob of the files)'
-        "</nsit> (one per rule), so a break can be blocked. A rule about how to write code needs none; when unsure, "
-        "add no guard and just say in one line that it needs none."
-    )
+        if r["ok"] and r.get("overrides"):  # §14: a hand-written line it contradicts becomes a proposal
+            pid = proposals.raise_remove(root, r["overrides"], r["id"], note["prompt_id"], note["date"])
+            ask = _proposal_ask(root, pid, r["id"]) if pid else None
+            if ask:
+                log(event, f"proposal {pid} raised for {r['id']}")
+                asks.append(ask)
+                raised.append(ask)
+        if r.get("conflicts"):
+            asks.append(f"never-say-it-twice: your tag was refused: it {r['reason']}.")
+        if r.get("guarded"):
+            asks.append(
+                f"never-say-it-twice: your replace tag was refused: {r['reason']}. Tell the person the old rule "
+                f"{r['guarded']} stays and still blocks; if they want it changed, they can say so naming {r['guarded']}."
+            )
+        if r.get("duplicate_of") and note.get("nominated") is True and r["duplicate_of"] not in restated:
+            restated.append(r["duplicate_of"])  # said again: its second correction (job 5)
+    asks.extend(_twice_ask(root, rid) for rid in _unguarded(root, restated))
+    if restated != list(note.get("restated") or []):
+        note["restated"] = restated  # so the guard tag that answers the ask, in the stop after the block, counts
+        store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
+    if payload.get("stop_hook_active") is True:
+        # after a block, only a proposal raised in this very stop is still asked about: it must be shown this turn
+        # for the person's yes to apply, and it is raised once only, so this blocks one more time at most (job 5)
+        return "\n\n".join(raised) or None
+    if unguarded:
+        ids = ", ".join(unguarded)
+        example = unguarded[0]
+        asks.insert(
+            0,
+            f"never-say-it-twice: the rule you just kept ({ids}) has no guard. Only if the person's own words forbid "
+            "running a command or changing certain files, end your reply with "
+            f'<nsit guard="{example}">Bash(the command *)</nsit> or <nsit guard="{example}">Edit(glob of the files)'
+            "</nsit> (one per rule), so a break can be blocked. A rule about how to write code needs none; when "
+            "unsure, add no guard and just say in one line that it needs none.",
+        )
+    return "\n\n".join(asks) or None
+
+
+def on_shown(payload):
+    """Stop: the pending proposals this reply shows open the window for a short yes in the very next prompt (§14)."""
+    reply = payload.get("last_assistant_message")
+    if isinstance(reply, str):
+        shown = proposals.mark_shown(_project_root(payload), reply)
+        if shown:
+            log("Stop", "proposals shown: " + ", ".join(shown))
 
 
 def _safely(event, handler, payload):
@@ -742,8 +931,12 @@ def main(argv):
         return 0
     _safely(event, _use_project, payload)
     if event == "SessionStart":
-        # endings first, so a moment rule that just ended isn't shown
-        lines = (_safely(event, on_endings, payload) or []) + (_safely(event, on_start, payload) or [])
+        # endings first, so a moment rule that just ended isn't shown; then what is pending (job 5)
+        lines = (
+            (_safely(event, on_endings, payload) or [])
+            + (_safely(event, on_start, payload) or [])
+            + (_safely(event, on_start_proposals, payload) or [])
+        )
         context = "\n".join(lines)
         if context:
             _write(context)
@@ -751,6 +944,7 @@ def main(argv):
         lines = (
             (_safely(event, on_new_turn, payload) or [])
             + (_safely(event, on_allow, payload) or [])
+            + (_safely(event, on_proposals, payload) or [])
             + (_safely(event, on_task, payload) or [])
             + [_safely(event, on_prompt, payload)]
         )
@@ -763,6 +957,7 @@ def main(argv):
             decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
             _write(json.dumps({"hookSpecificOutput": decision}))
     elif event == "PostToolUse" and payload.get("tool_name") in guards.FILE_TOOLS:
+        _safely(event, on_edited, payload)  # a proposal applied by Claude's own Edit (job 5), before anchors move
         context = _safely(event, on_file_edit, payload)
         if context:
             _write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
@@ -779,6 +974,7 @@ def main(argv):
             _safely(event, lambda p: on_stop(p, event, kept), payload),
             _safely(event, lambda p: on_stop_moment(p, kept), payload),
         ]
+        _safely(event, on_shown, payload)  # cheap, so before the git walk below: a slow walk can't lose the window
         _safely(event, lambda p: on_branches(p, kept), payload)  # after keeping: a rule kept now is seen at once
         reason = "\n\n".join(r for r in reasons if r)
         if reason:

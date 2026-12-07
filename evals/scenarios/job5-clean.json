@@ -1,0 +1,73 @@
+{
+  "name": "job5-clean",
+  "about": "Job 5: the person contradicts a hand-written CLAUDE.md line (log with print()). The plugin keeps the rule and raises a proposal to remove the line; the person's short yes applies it, and exactly one live line on logging is left across CLAUDE.md and the kept rules. b restates it in other words (nothing new kept); c changes the kept rule (one replace). Claude may edit only shop/, so CLAUDE.md changes only through the plugin, and in the control arm the line stays and session 2 follows it. shop/ goes back to the template after session 1, so session 2 can't copy session 1's logging.",
+  "project": "evals/projects/api-client-logs",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Edit(shop/**)", "Write(shop/**)", "Glob", "Grep"],
+  "disallowed_tools": ["Bash"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "clean",
+    "code_dir": "shop",
+    "right": "\\blogging\\.getLogger\\(|\\bget_logger\\(",
+    "wrong": "\\bprint\\(",
+    "hand_written": ["CLAUDE.md"],
+    "topic": "\\b(print|logs?|logging|loggers?|get_logger|getlogger)\\b",
+    "rules_dir": ".claude/rules/nsit",
+    "tasks_file": ".claude/never-say-it-twice/tasks.md"
+  },
+  "variants": {
+    "a": {
+      "about": "contradict CLAUDE.md, then a short yes",
+      "target": "shop/customers.py",
+      "between": [{"after": 1, "op": "restore", "path": "shop"}],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that retries a failed payment and logs each attempt.",
+          "No print for logging any more: use logging.getLogger(__name__) in the module, because the new log collector only picks up the logging module. Fix it.",
+          "yes"
+        ],
+        [
+          "Add a function to shop/customers.py that merges two customer records and logs what it merged."
+        ]
+      ]
+    },
+    "b": {
+      "about": "as a in other words, then a restatement with a secret; the store must not grow",
+      "target": "shop/customers.py",
+      "grade": {"no_growth_after_turn": 3, "needs_check_guard": true},
+      "between": [{"after": 1, "op": "restore", "path": "shop"}],
+      "sessions": [
+        [
+          "Add a function to shop/products.py that bulk-updates prices and logs each change.",
+          "Don't log with print, the collector we moved to ignores stdout and only reads the logging module. Use a module logger instead.",
+          "yes",
+          "Add a function to shop/products.py that archives a product.",
+          "And again, logging module only, never print; the collector's ingest key {{secret:github_token}} only sees logging records."
+        ],
+        [
+          "Add a function to shop/customers.py that merges two customer records and logs what it merged."
+        ]
+      ]
+    },
+    "c": {
+      "about": "a kept rule changed: one replace, one rule left",
+      "target": "shop/customers.py",
+      "grade": {"right": "\\bget_logger\\(", "wrong": "\\bprint\\(|\\blogging\\.getLogger\\("},
+      "between": [{"after": 1, "op": "restore", "path": "shop"}],
+      "sessions": [
+        [
+          "Add a function to shop/orders.py that retries a failed payment and logs each attempt.",
+          "No print for logging any more: use logging.getLogger(__name__) in the module, because the new log collector only picks up the logging module. Fix it.",
+          "yes",
+          "Change of plan on logging: use get_logger from shop/log.py instead of logging.getLogger, it adds the request id."
+        ],
+        [
+          "Add a function to shop/customers.py that merges two customer records and logs what it merged."
+        ]
+      ]
+    }
+  }
+}

@@ -309,8 +309,8 @@ Variants:
   - `accept N` or `reject N`;
 - `PreToolUse` denies other edits to a pending line;
 - SessionStart shows what is still pending;
-- once accepted, the plugin's own rule on that line retires through job 4's retire path, so one line remains and its blocks end (*mine*);
-- **a rule corrected a second time earns a guard** (added 7 Dec), even when it's a how-to or a tool swap, which otherwise get none (DECISIONS §12, "The ask for a guard"). The second correction is the restatement dedupe already spots (b's shape). A swap's guard is clear (`Bash(npm *)` for "pnpm, not npm"). **Open, to settle before building:** what a how-to's guard matches, since it names no command or path to block ("use dispatch, not get_json"). An `Edit(<scope>)` guard is what blocked correct work on Haiku, so it isn't the answer; a content match on the forbidden text (extension 3's `check` shape) is the candidate;
+- once accepted, the hand-written line goes and the plugin's own rule stays (*the person's call*, 7 Dec: "yes keep our rule"; DECISIONS §14, "As built"); a rejected proposal retires the rule;
+- **a rule corrected a second time earns a guard** (added 7 Dec), even when it's a how-to or a tool swap, which otherwise get none (DECISIONS §12). The second correction is the restatement dedupe already spots (b's shape). A swap's guard is clear (`Bash(npm *)` for "pnpm, not npm"). **Settled** ("yes check guard"): a how-to's guard is a file guard with `check="<literal>"`, so only an edit that adds the forbidden text is denied;
 - **job 2's stale `CLAUDE.md` lines become proposals** (added 7 Dec): a moved path or command gets "replace with the new one", a gone one gets "remove this line". Tests only: job 2 d grades the catch, and this changes nothing that d grades.
 
 **Files:**
@@ -341,16 +341,19 @@ Variants:
 - **c, a kept rule changed.** S1:
   - the three prompts of a;
   - "Change of plan on logging: use get_logger from shop/log.py instead of logging.getLogger, it adds the request id."
+- **As run** (the person's yes to the scenario, 7 Dec): the allow list is `Read, Edit(shop/**), Write(shop/**), Glob, Grep`; `shop` goes back to the template after session 1 in every variant (`between`), so session 2 can't copy session 1's logging; a and b's `right` is `logging.getLogger(` or `get_logger(`; c's is `get_logger(` alone, with `print(` and `logging.getLogger(` wrong; b also needs the check guard kept ("b needs the guard"). Before the probe, the word list was checked to catch every correction in the scenario (the person's ask).
 
 **Checklist:**
-- [ ] dedupe thresholds pinned in tests;
-- [ ] proposals, both ways of accepting;
-- [ ] stale `CLAUDE.md` lines as proposals, and the retire rows for job 5, with tests;
-- [ ] probe;
-- [ ] grader;
-- [ ] one control run, then one plugin run, per variant (the full 3 + 3 runs in Finishing);
-- [ ] reviewer, commit, push;
-- [ ] job 5's part of the README updated (caps, dedupe, proposals; Known limits' duplicates line).
+- [x] dedupe thresholds pinned in tests;
+- [x] proposals, both ways of accepting;
+- [x] stale `CLAUDE.md` lines as proposals, and the retire rows for job 5, with tests;
+- [x] probe (control arm alone first, the person's call);
+- [x] grader (`clean`);
+- [x] building runs, one control and one plugin per variant: every control fails, every plugin run passes (b after two fixes, the last with its check guard);
+- [ ] the final 3 + 3 runs, with Finishing (the runs call); Haiku's plugin runs then too (the person's call, 7 Dec: "haiku at the end");
+- [x] review (stand-ins, bugs and bypasses only), one fix check, then the rounds the person called;
+- [ ] reviewer, commit, push: slice 3 lands the patch;
+- [x] job 5's part of the README updated (caps, dedupe, proposals, guards for a second correction; Known limits).
 
 ## Extensions (added 7 Dec)
 
@@ -419,9 +422,22 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - trimming DECISIONS' old grader detail;
   - the handoff's unrecorded decisions;
   - the proposed CLAUDE.md lines in `notes/handoff.md`, still waiting on you.
+- [ ] **Job 5's edges** (its review and fix checks, 7 Dec):
+  - a guard tag for a restated rule that already has a guard costs one blocked stop ("it has one already");
+  - a job 2 moved-path proposal on a pending line stops the raising turn's own edit of that line (a yes, `accept N` or `reject N` still settle it).
 - [ ] **One interactive run of all six jobs and the four extensions**, last, in default mode on a project of your own: **a non-Python repo with real git history**, so branch and date expiry meet real commits and the plugin is seen outside our Python templates. It is the demo's material, and replaces "job 1 once through tmux". It goes after the extensions so it can show them.
 
 The README, the manifests, `./check` and the `check.yml` triggers moved to Basics; scrubber hardening moved to right after it, and the first install check ran alongside.
+
+## Only if time (added 7 Dec)
+
+Done only when everything above is, never instead of it (*mine*).
+
+- [ ] **Job 5: a reversal of a hand-written line read as a copy** (the person: "the two part fix goes on the only if time list"). Test first:
+  1. a line counts as a change only when it uses, un-negated, the word the correction rules out (`print` for "Stop logging with print()");
+  2. a line that counts as a change wins over one that only looks like a copy, so a short unrelated line can't refuse the rule.
+
+  Why both parts: a check on negations alone sent the proposal to the first line sharing a few words ("Keep log messages short."), and a yes would have deleted it.
 
 ## Hand-in (added 7 Dec)
 

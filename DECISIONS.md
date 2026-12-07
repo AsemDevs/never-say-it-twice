@@ -282,6 +282,11 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies. (The three planned exceptions above apply here too.)
   - Without guards on command and path rules, the "stop a rule being broken again" job never catches anything.
 - The script matches guard patterns itself. Hook `if` filters are fixed in `hooks.json` and can't change as rules are learned.
+- **A rule corrected a second time earns a guard** (job 5, 7 Dec), forbidding words or not. The second correction is a prompt that says a kept rule again (§16, "restates").
+  - **A how-to rule's guard is a check guard** (*the person's call*: "yes check guard"): a file guard with `check="<literal>"`, so only an edit that adds that text is denied (`Edit(shop/**)`, `check="print("`). A plain file guard for a rule said twice is refused, because `Edit(shop/**)` is what blocked correct work on Haiku.
+  - **A check must be words the rule rules out** (*mine*, found in review: `check="e"` passed): its words must be ones the rule text, or the person's quoted words it was kept from, only negate. The second half is from the fix check: a rule in positive words ("Use logging.getLogger…") couldn't take `check="print("`.
+  - **"b needs the guard"** (*the person's call*): the eval's restatement variant passes only with such a check guard kept.
+  - **The ask** (*mine*): the note on a restating prompt says the rule is kept already, and asks for the guard, or, if the turn is about a different rule, to keep that one as usual (*the person's call*: "the note must not tell claude to add no new rule if it is a different rule"). A refused guard tag is told back with the ask, once.
 
 **Plugin-shipped deny rules: not used.**
 - tested: a deny rule in the plugin's `settings.json` was ignored and the command ran.
@@ -344,6 +349,11 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   5. Pending proposals survive sessions, because under `-p` acceptance can only come in a later run.
   6. Until it's accepted, our own rule says which hand-written line it replaces, so Claude knows which wins.
   7. If the old line disappears in the meantime, the proposal closes.
+- **As built (job 5, 7 Dec):**
+  - **An accepted proposal removes the hand-written line and keeps the plugin's rule** (*the person's call*: "yes keep our rule"). Our rule says why, where it came from and where it applies; the line says none of that. This reverses the spec's first plan, which retired our rule. **A rejected proposal retires the rule**, and every other kept rule against the same line, through job 4's retire path.
+  - **One proposal per line** (*mine*): a second rule against a pending line joins its proposal, which then names the newest rule and turn; it closes only when every rule it holds has ended. A job 2 stale-line proposal on the same line is taken over the same way. **The person's call** (after a fix that kept them apart stopped the raising turn's own edit): keep it so, and list the cost as a known limit.
+  - **What the deny counts as changing a pending line** (*mine*, from review and the fix check): the call is applied to the file as it is; it changes the line when fewer copies of it are left outside fenced code and HTML comments, or when an Edit's old text overlaps it. **The person's call:** no more rounds on fence tricks; they are known limits.
+  - **A proposal raised on a Stop retry is still shown** (*mine*, found in eval b's rerun): the retry's reply is the one the person sees.
 - **Tested (build check 5):**
   - `-p`: a proposal shown, then `--continue "yes"` → applied by the hook. A long "yes, and also…" → not applied.
   - Interactive: proposal → unrelated question → "yes" → not applied by the hook. Proposal → "yes" → applied.
@@ -416,6 +426,16 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 - The new rule is compared with every rule in an overlapping scope, including hand-written lines, using normalised word overlap.
 - **High overlap:** refused as a duplicate.
 - **Medium overlap where one says "do" and the other "don't", or with the same anchor:** shown to Claude as a likely contradiction, to settle with `replace`. For a hand-written line, that becomes a proposal (§14).
+
+**As built (job 5, 7 Dec; all *mine* unless marked):**
+- **`replace="rN"`** keeps the new rule and retires rN through job 4's retire path, its guard and moment with it. A guarded rN is replaced only when this turn's prompt names its id, as for an `end` tag (found in the landing review: Claude's word alone disarmed a guard).
+- **The "replaces:" pointer** comes off the rule when its proposal settles, any way it settles (landing review).
+- **A moved path or command the scrubber would change** raises no edit proposal: the proposal writes it into the file, and what the scrubber would change is never written (landing review; the `.env` unit's rule). Job 2's context line still names the line.
+- **A negation looks at most 8 tokens ahead** for its word (landing review: listing every later token was quadratic on a pasted log).
+- **The word comparison** (`dedupe.py`): content words, stemmed, filler dropped; a word right after a negation is negated. "Don't log with print()" negates `print`, not `log`: a negation passes over "with", "using", "via" or "through" (found in review). Duplicate: at least 2 shared words and 60% of the smaller set; contradiction: one side only negates a word the other only uses. Two rules that each name code the other lacks (`make lint`, `make test`) are apart. Thresholds pinned on realistic pairs in the tests.
+- **A false contradiction of a kept rule** is refused with its ways out: `replace`, `apart="rN"` (Claude says it is a different rule that only shares words; found in review), or keeping nothing.
+- **A prompt that says a kept rule again** ("restates"): 60% of the rule's words, or both only negate the same word with 2 shared words (eval b's restatement shared 3 of 7).
+- **Some wordings of a reversal read as a copy of the hand-written line** (*the person's call*, after three rounds: "undo round 2's line check. list the refused wordings as a known limit"): "Don't log using a print() call" against "Log with print() …" is refused as already said. A negation check sent proposals to unrelated lines. A better fix is on the spec's "Only if time" list.
 
 **Cost:**
 - No extra model calls.

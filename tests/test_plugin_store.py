@@ -114,7 +114,12 @@ class Format(Base):
         self.assertLess(text.index("nsit:r1"), text.index("nsit:r2"))
 
     def test_ids_keep_increasing(self):
-        ids = [store.add(self.root, [item(text=f"rule number {i}")], TODAY)[0]["id"] for i in range(3)]
+        texts = (
+            "Use `retryFetch` for every API call.",
+            "Run the tests with `make test`.",
+            "Keep migrations reversible.",
+        )
+        ids = [store.add(self.root, [item(text=t)], TODAY)[0]["id"] for t in texts]
         self.assertEqual(ids, ["r1", "r2", "r3"])
 
     def test_one_write_per_file_per_call(self):
@@ -187,11 +192,18 @@ class State(Base):
             b'{"next_id": 1, "x": "\xff"}',
             b'{"next_id": 1e999}',
         ]
-        for n, broken in enumerate(cases, 1):
+        texts = (
+            "Keep handlers small.",
+            "Name tests after behaviour.",
+            "Validate input at the edge.",
+            "Prefer pure functions.",
+            "Document public endpoints.",
+        )
+        for n, (broken, text) in enumerate(zip(cases, texts), 1):
             with self.subTest(broken=broken):
                 with open(path, "wb") as f:
                     f.write(broken)
-                [r] = store.add(self.root, [item(text=f"another rule {n}")], TODAY)
+                [r] = store.add(self.root, [item(text=text)], TODAY)
                 self.assertTrue(r["ok"], r)
                 self.assertIn("state.json", r["note"])
                 kept = path + ".broken" + ("" if n == 1 else f"-{n}")  # earlier copies are never overwritten
@@ -246,8 +258,15 @@ class Refusals(Base):
 
     def test_a_different_rule_is_not_a_duplicate(self):
         store.add(self.root, [item()], TODAY)
-        [r] = store.add(self.root, [item(text="Use `retryFetch` for every API call.")], TODAY)
+        [r] = store.add(
+            self.root, [item(text="Validate request bodies with the schema in `src/api/schema.ts`.")], TODAY
+        )
         self.assertTrue(r["ok"])
+
+    def test_the_same_rule_in_other_words_is_a_duplicate(self):
+        store.add(self.root, [item()], TODAY)
+        [r] = store.add(self.root, [item(text="Use `retryFetch` for every API call.")], TODAY)
+        self.assertEqual(r["reason"], "duplicate of r1")
 
     def test_no_source_is_refused(self):
         for said in (None, "", "   "):
@@ -352,6 +371,7 @@ class Secrets(Base):
                 self.root,
                 [
                     item(
+                        scope=[f"{shape}/**"],  # one folder each: alike rules for one place would be duplicates
                         text=f"Rule {shape} holds {secret}",
                         why="why " + secret,
                         said="said " + secret,

@@ -353,9 +353,11 @@ class Stop(Base):
                 self.assertIn(problem, rejects[0]["reason"])
 
     def test_a_duplicate_changes_nothing_and_is_logged(self):
+        # kept again word for word in a nominated turn: the second correction, so the one ask is for its guard (job 5)
         self.keep()
         before = self.rules()
-        self.assertQuiet(self.keep())
+        _, out, _ = self.keep()
+        self.assertIn("corrected this twice", json.loads(out)["reason"])
         self.assertEqual(self.rules(), before)
         self.assertIn("duplicate of r1", self.log())
 
@@ -607,9 +609,9 @@ class HooksJson(unittest.TestCase):
         )
         self.assertNotIn("matcher", hooks["SessionStart"][0])  # every source: startup, resume, clear, compact
         self.assertEqual(hooks["PreToolUse"][0]["matcher"], "Edit|Write|MultiEdit|NotebookEdit|Bash")
-        self.assertEqual(
-            hooks["PostToolUse"][0]["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit"
-        )  # job 2's anchors
+        # Bash for lessons (job 4); the file tools for job 2's anchors and so an edit that settles a pending proposal
+        # is seen (job 5)
+        self.assertEqual(hooks["PostToolUse"][0]["matcher"], "Bash|Edit|Write|MultiEdit|NotebookEdit")
         self.assertEqual(hooks["PostToolUseFailure"][0]["matcher"], "Bash")
         for event, groups in hooks.items():
             with self.subTest(event=event):
