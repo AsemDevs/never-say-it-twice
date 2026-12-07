@@ -305,6 +305,46 @@ class SafeText(Base):
         self.assertIn('said: "no, use retryFetch, fetch breaks auth" (you, 2026-12-06)', text)
 
 
+class SourceName(Base):
+    """The source line names who said it, from the project's git user name; "you" when there is none."""
+
+    def source(self, who):
+        shutil.rmtree(self.root)  # a fresh project each time, so the same rule is never a duplicate
+        os.mkdir(self.root)
+        [r] = store.add(self.root, [item()], TODAY, who=who)
+        return self.read(r["file"])
+
+    def test_the_name_is_written_in_the_source(self):
+        said = 'said: "no, use retryFetch, fetch breaks auth"'
+        self.assertIn(said + " (Dana Reyes, 2026-12-06)", self.source("Dana Reyes"))
+
+    def test_no_name_reads_you(self):
+        for who in (None, "", "   ", 7):
+            with self.subTest(who=who):
+                self.assertIn("(you, 2026-12-06)", self.source(who))
+
+    def test_a_name_cannot_break_the_line_or_fake_a_field(self):
+        text = self.source('Dana "x" · until: never\n- fake (bullet) said: y --> <!-- z')
+        blocks = grade.rule_blocks(text.splitlines())
+        self.assertEqual(len(blocks), 1, text)
+        self.assertEqual(text.lower().count("said:"), 1, text)
+        self.assertNotIn("until:", text)
+        self.assertEqual(text.count("<!--"), 1, text)
+        self.assertNotIn('"x"', text)
+
+    def test_a_long_name_is_cut_and_a_secret_in_it_is_dropped(self):
+        self.assertIn("(" + "A" * 60 + ", 2026-12-06)", self.source("A" * 200))
+        secret = ps.fake_secrets()["github"]
+        text = self.source("Dana " + secret)
+        self.assertNotIn(secret, text)
+        self.assertIn("(Dana [redacted], 2026-12-06)", text)
+
+    def test_a_lesson_keeps_its_own_source(self):
+        lesson = {"failed": "npm test", "worked": "npm run test:unit"}
+        [r] = store.add(self.root, [item(said=None, lesson=lesson)], TODAY, who="Dana Reyes")
+        self.assertNotIn("Dana", self.read(r["file"]))
+
+
 class Secrets(Base):
     def test_a_secret_in_any_field_never_reaches_disk(self):
         for shape, secret in ps.fake_secrets().items():

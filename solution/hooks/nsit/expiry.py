@@ -100,6 +100,7 @@ def _git(root, *args, deadline=None):
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
+            errors="replace",  # a Latin-1 config or ref name raised in the decode, and the hook kept nothing
             timeout=timeout,
             env=_git_env(),
             check=False,  # the exit code is the answer (`merge-base --is-ancestor` exits 1 for "no")
@@ -107,6 +108,13 @@ def _git(root, *args, deadline=None):
     except (OSError, subprocess.TimeoutExpired):
         return None
     return p.returncode, p.stdout.strip()
+
+
+def user_name(root):
+    """The project's git user name (`git config user.name`, as a commit there would take it), for a rule's source
+    line; None when there is none or git can't run."""
+    out = _git(root, "config", "--get", "user.name")
+    return out[1] if out and out[0] == 0 and out[1] else None
 
 
 def _commit(root, ref, deadline):

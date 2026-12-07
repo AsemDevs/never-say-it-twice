@@ -29,7 +29,7 @@ It's built entirely from hooks. It calls no model and makes no network calls (se
    ```
 
    A one-off ("just for this task") gets no tag.
-3. **The `Stop` hook writes the rule.** It checks the fields and scrubs secrets. It refuses an exact duplicate and puts the rule in the file for its scope. The source (your words and the date) comes from the saved excerpt, never from Claude.
+3. **The `Stop` hook writes the rule.** It checks the fields and scrubs secrets. It refuses an exact duplicate and puts the rule in the file for its scope. The source (your words, your name and the date) comes from the saved excerpt and the project's git user name (`git config user.name`, or "you" when there is none), never from Claude.
 4. **Next session, Claude Code loads it by itself.** A scoped rule file loads when Claude reads or edits a matching file. `project.md` loads at every launch and lists each scoped rule file, so Claude reads the right one before touching, searching or running anything for those files.
 
 A kept rule looks like this, in `.claude/rules/nsit/shop.md`:
@@ -43,7 +43,7 @@ paths:
 Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 
 - Use gateway.dispatch for API calls, not the http helpers
-  why: the http helpers skip the auth refresh · said: "no, use dispatch, the old helpers skip the auth refresh" (you, 2026-12-06)
+  why: the http helpers skip the auth refresh · said: "no, use dispatch, the old helpers skip the auth refresh" (Dana Reyes, 2026-12-06)
   <!-- nsit:r1 -->
 ```
 

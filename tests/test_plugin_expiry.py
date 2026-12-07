@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import plugin_support as ps  # noqa: F401  (puts the plugin on the import path)
 from nsit import expiry, scrub
@@ -51,6 +52,43 @@ class Base(unittest.TestCase):
         self.write(rel, text)
         git(self.root, "add", rel)
         git(self.root, "commit", "-q", "-m", rel)
+
+
+class UserName(Base):
+    """The name for a rule's source line: the project's git user name, or None."""
+
+    def setUp(self):
+        super().setUp()
+        # this machine's own git identity must never reach a test; HOME too, for git before 2.32, which ignores
+        # GIT_CONFIG_GLOBAL
+        home = tempfile.mkdtemp(prefix="nsit-home-")
+        self.addCleanup(shutil.rmtree, home)
+        isolated = mock.patch.dict(
+            os.environ,
+            {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "HOME": home, "XDG_CONFIG_HOME": home},
+        )
+        isolated.start()
+        self.addCleanup(isolated.stop)
+
+    def test_the_projects_git_user_name(self):
+        self.repo()
+        git(self.root, "config", "user.name", "  Dana Reyes  ")
+        self.assertEqual(expiry.user_name(self.root), "Dana Reyes")
+
+    def test_a_name_that_is_not_utf8_is_read_without_a_crash(self):
+        # older and Windows-made configs can hold Latin-1; a decode error crashed the Stop hook, so nothing was kept
+        self.repo()
+        with open(os.path.join(self.root, ".git", "config"), "ab") as f:
+            f.write(b"[user]\n\tname = Jos\xe9 Garc\xeda\n")
+        self.assertEqual(expiry.user_name(self.root), "Jos� Garc�a")
+
+    def test_none_without_a_name_a_repo_or_git(self):
+        self.assertIsNone(expiry.user_name(self.root))  # not a repo, and no global name
+        self.repo()
+        self.assertIsNone(expiry.user_name(self.root))  # a repo with no name set
+        git(self.root, "config", "user.name", "Dana Reyes")
+        with mock.patch.dict(os.environ, {"PATH": ""}):
+            self.assertIsNone(expiry.user_name(self.root))  # git can't run
 
 
 class Parse(unittest.TestCase):

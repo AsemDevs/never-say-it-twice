@@ -197,6 +197,17 @@ class Stop(Base):
         self.assertEqual(state["rules"]["r1"]["scope"], ["src/api/**"])
         self.assertIn("kept r1", self.log())
 
+    def test_the_source_names_the_projects_git_user(self):
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")  # never this machine's own name
+        rule_file = ".claude/rules/nsit/src-api.md"
+        self.assertQuiet(self.keep())
+        self.assertIn(f"(you, {self.note()['date']})", self.rules()[rule_file])  # no repo: no name
+        shutil.rmtree(os.path.join(self.project, ".claude"))
+        for args in (["init", "-q"], ["config", "user.name", "Dana Reyes"]):
+            subprocess.run(["git", "-C", self.project, *args], env=self.env, check=True, capture_output=True)
+        self.assertQuiet(self.keep())
+        self.assertIn(f"(Dana Reyes, {self.note()['date']})", self.rules()[rule_file])
+
     def test_two_tags_write_each_file_once(self):
         two = TAG + "\n" + '<nsit add scope="*">Run tests with make test | why: there is no npm test script</nsit>'
         self.assertQuiet(self.keep("Done.\n" + two))

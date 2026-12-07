@@ -170,6 +170,12 @@ Doc pages used:
   - a **short scrubbed excerpt** of what you said (not the whole prompt), with the date;
   - or "learned from a failure", with the failing and working commands.
 - **Why:** it records your actual words, not Claude's paraphrase, and the date isn't guessed.
+- **Who** (*the person's call*, 7 Dec: "a rule's source line names the person who said it, from the project's git user name, not \"you\""): the source line reads `(Dana Reyes, 2026-12-07)`. How is *mine*:
+  - the name is `git config --get user.name` in the project, the name a commit there would carry: a local, read-only git call (§18), with the same 2-second limit as job 2's;
+  - "you" when there's no name, git can't run, or it fails, so a project without git still keeps rules. Outside a repo, `git config` still reads the person's global name, and that name is used: it is who is typing;
+  - bytes that aren't UTF-8 (a Latin-1 name in an older config) are replaced, not a crash. This is set in the shared git helper, so job 2's git calls get it too. Before this, such a name made the Stop hook keep nothing (found in review);
+  - the name is scrubbed and put on one line. Quotes, `·`, `:` and parentheses are taken out, so it can't end the source, start another field or pose as a source. It is cut at 60 characters;
+  - a lesson's source names the commands, not a person, as before.
 
 ## 7. One place for each fact — *agreed*
 

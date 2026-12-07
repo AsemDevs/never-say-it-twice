@@ -92,6 +92,21 @@ def _claude_text(text):
     return _SOURCE.sub(lambda m: m.group(1) + " -", _one_line(text))
 
 
+_WHO_MAX = 60
+
+
+def _who(name):
+    """Who said it, for the source line: the git user name as one plain line that can't end the source's
+    parentheses, start another field or pose as a source (§6), at most 60 characters; "you" when nothing is left."""
+    if not isinstance(name, str):
+        return "you"
+    name = _claude_text(name)  # scrubbed first, while a `password: …` still reads as one
+    for a, b in (('"', "'"), ("·", "-"), ("(", ""), (")", ""), (":", "")):
+        name = name.replace(a, b)
+    name = name[:_WHO_MAX].strip()
+    return name if not _empty(name) else "you"
+
+
 def _command(text):
     """A command in a lesson: scrubbed, on one line, without backticks (it is shown in them), at most 200
     characters; "" when nothing is left."""
@@ -329,8 +344,9 @@ def _load_state(root):
     return state, note
 
 
-def add(root, items, today):
-    """Keep each item (scope list, text, why, said, until, anchor, guard). Returns one result per item, in order:
+def add(root, items, today, who=None):
+    """Keep each item (scope list, text, why, said, until, anchor, guard). `who` is the name the source line gives
+    for the person who said it (the project's git user name), "you" when it is None. Returns one result per item, in order:
     {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call (§8).
     `note` is set on the first result when state.json had to be rebuilt. No items: nothing is read or written.
     `today` must be a YYYY-MM-DD date, or every item is refused: it is written into the rule line as it is."""
@@ -382,7 +398,7 @@ def add(root, items, today):
         if lesson is not None:
             source = f"{LESSON_SOURCE} `{lesson['failed']}` failed, `{lesson['worked']}` worked ({today})"
         else:
-            source = 'said: "' + said.replace('"', "'") + f'" (you, {today})'
+            source = 'said: "' + said.replace('"', "'") + f'" ({_who(who)}, {today})'
         line = f"  why: {why} · {source}"
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
