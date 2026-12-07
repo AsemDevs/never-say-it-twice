@@ -1,8 +1,10 @@
 name: check
-# By hand only (Actions tab, or `gh workflow run check`) until Finishing: `./check` is red by design until the
-# README and solution/ are done, and a red check on every commit hides real failures. Finishing adds `push` to
-# `main` back here (DECISIONS.md, "Build slices", Finishing).
+# On every push to `main` and every pull request, since `./check` has no FAIL (DECISIONS.md, "Build slices",
+# Finishing). A WARN doesn't fail it.
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 jobs:

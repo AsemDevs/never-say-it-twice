@@ -4,8 +4,7 @@ on:
     branches: [main]
   pull_request:
 
-# `test` is the clean green signal on every commit. `./check` lives in check.yml, which runs only by hand until
-# Finishing (DECISIONS.md, "Build slices"), because it stays red by design until the README and solution/ are done.
+# `test` is the clean green signal on every commit. `./check` lives in check.yml, which runs on every commit too.
 jobs:
   test:
     runs-on: ${{ matrix.os }}

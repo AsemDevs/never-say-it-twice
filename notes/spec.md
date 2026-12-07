@@ -6,7 +6,7 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 
 **Every unit:**
 - a failing test first, then `./test` green;
-- a fresh reviewer with nothing open;
+- one review and one fix check, on the plugin code and tests the unit changed; what's left that neither leaks a secret nor breaks a job goes on the Finishing list (DECISIONS, "Lean reviews");
 - a commit, then a push to `main` without asking, and the CI result reported (CLAUDE.md, Commits);
 - once it lands, its section here is cut to one line with the commit, in the next unit's commit.
 
@@ -33,7 +33,8 @@ Job 4's commands were checked on fresh copies: `make test` exits with an error i
 | # | Unit | Estimate (was) |
 |---|---|---|
 | 1 | Basics: done, `16f1b40` | 1 h (part of Finishing's 4 h) |
-| 2 | Scrubber hardening: built as a patch by another session; I apply it | 1 h of that session's; my part is applying it |
+| 2 | Scrubber hardening: done, `bf813553b2828a449d77775ef98e8f1b9995b486` | 1 h of that session's; my part is applying it |
+| 2b | `check.yml` on push | 0.25 h |
 | 3 | Install check in a clean profile: passed in another session, nothing to fix | 0.5 h (part of Finishing) |
 | 4 | Job 3: folder, task and moment | 3.5 h (1.5 h) |
 | 5 | Job 4, plus the shared retire path and "a retired rule stops blocking": built as a patch by another session; I land it | 2.5 h (2 h) of that session's |
@@ -62,18 +63,11 @@ Job 4's commands were checked on fresh copies: `make test` exits with an error i
 
 ## Basics: done, `16f1b40`
 
-## Scrubber hardening, right after Basics
-
-**Built elsewhere**, as a patch by another session. I don't build it. When the patch is ready, I apply it with `./test` green, a fresh reviewer, a commit and a push, as for any unit. Until then the order goes on without it.
-- URL credentials matched on `//user:pass@` only, with no scheme part;
-- the JWT pattern bounded, with a speed test on `"eyJ-" * 25000`;
-- key shapes from gitleaks: the `researcher` gets the rules and their MIT licence. Attribution goes in the code and a notice file.
-
-**Checklist:** tests first; the three changes; DECISIONS §15; reviewer, commit, push.
+## Scrubber hardening: done, `bf813553b2828a449d77775ef98e8f1b9995b486` (its `.env` part is on the Finishing list)
 
 ## `check.yml` on push, right after hardening
 
-Basics' last item, which waited for `./check` to have no FAIL. `check.yml` gets its `push` and `pull_request` triggers, so every later commit shows it passing. The same unit cuts the hardening section above to one line.
+Basics' last item, which waited for `./check` to have no FAIL. `check.yml` gets its `push` and `pull_request` triggers, so every later commit shows it passing. The same unit cuts the hardening section above to one line, and ends each job's checklist with its README step.
 
 ## Install check in a clean profile: [x] passed in another session, nothing to fix; it runs again at hand-in
 
@@ -151,7 +145,8 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
 - [ ] grader;
 - [ ] 3 + 3 runs;
 - [ ] reviewer, commit, push;
-- [ ] DECISIONS.
+- [ ] DECISIONS;
+- [ ] job 2's part of the README updated (the stale-line check, expiry and anchors; Known limits' "Rules don't expire yet").
 
 ## Job 3: apply a rule only where it belongs: folder, task or moment (§1, §2)
 
@@ -222,8 +217,9 @@ Variants:
 - [ ] reminder change with tests;
 - [ ] task cues and moments with tests;
 - [ ] grader;
-- [ ] 5 + 5 runs (a to e).
-- [ ] reviewer, commit, push.
+- [ ] 5 + 5 runs (a to e);
+- [ ] reviewer, commit, push;
+- [ ] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
 
 ## Job 4: learn from what went wrong (§12 learning, §13 retiring)
 
@@ -287,7 +283,8 @@ Variants:
 - [ ] probe;
 - [ ] grader settings;
 - [ ] 3 + 3 runs;
-- [ ] reviewer, commit, push.
+- [ ] reviewer, commit, push;
+- [ ] job 4's part of the README updated (learning from a failure, and retiring).
 
 ## Job 5: keep the instructions clean (§14, §16)
 
@@ -342,7 +339,8 @@ Variants:
 - [ ] probe;
 - [ ] grader;
 - [ ] 3 + 3 runs;
-- [ ] reviewer, commit, push.
+- [ ] reviewer, commit, push;
+- [ ] job 5's part of the README updated (caps, dedupe, proposals; Known limits' duplicates line).
 
 ## Extensions (added 7 Dec)
 
@@ -393,6 +391,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - a named pipe or folder named `.env*` is never opened.
 
   The design to start from: every value is dropped first, while whole, except a single-word value (letters, digits, `_`) that is a secret name, `bearer` or `basic`, or a PEM marker line, which is dropped last. The README's sentence says only what it does: values under secret-looking names, and random-looking ones.
+- [ ] **The new secret-name parts reach code** (DECISIONS §15): after `auth`, `session` or `jwt` names, `auth::verify_token`, `session: AsyncSession` and Laravel's `Auth::attempt(…)` are dropped, and a command guard like `Bash(npm run auth:generate-keys*)` loses its tail and never matches. Pin or narrow, test first.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
