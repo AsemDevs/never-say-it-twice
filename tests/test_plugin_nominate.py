@@ -25,6 +25,18 @@ CORRECTIONS = [
     "Make sure every handler logs its request id.",
     "Avoid global state in the workers.",
     "Wait, that isn't how we name branches here.",
+    # widened 7 Dec (DECISIONS, Word list, "Widened"): the person's four phrasings, then one of each new kind
+    "Leave that alone.",
+    "Revert that.",
+    "Only use the shared HTTP client.",
+    "Stick to the existing naming.",
+    "Put the old timeout back.",
+    "Bring back the retry loop.",
+    "You renamed the fixtures, why?",
+    "the reports module is off limits",
+    "we only deploy from tags",
+    "ugh, semicolons again",
+    "i didnt want a new file",
 ]
 
 TASKS = [
@@ -34,6 +46,11 @@ TASKS = [
     "Write a test for the parser and run it.",
     "Notes from the meeting are in docs/notes.md, summarise them.",
     "Create a CLI command that exports the report as CSV.",
+    # near the widened words, but tasks
+    "Revert commit 4f2a9c1 on the release branch.",
+    "Restore the staging database from last night's backup.",
+    "Leave a comment on each public function.",
+    "Bring the dependencies up to date.",
     "",
 ]
 

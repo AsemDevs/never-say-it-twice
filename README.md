@@ -110,7 +110,7 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 ## Known limits
 
 - **The tag shows in the reply** as a raw `<nsit add …>` line. A short "kept: …" receipt is planned. It has to stay at the very end of the reply: a tag followed by more text is ignored, so a tag merely quoted from a file can't plant a rule.
-- **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a held-out set of 30 prompts it caught 14 of 15 corrections and none of the 15 plain tasks.
+- **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a fresh set written blind it caught 15 of the 20 corrections its words weren't chosen from (16 counting one phrase that wasn't chosen blind), and 2 of 20 plain tasks set it off (that costs one reminder line, and Claude decides).
 - **If Claude forgets the tag, nothing is kept.** The backstop for a missing tag isn't built yet; only the one for a missing guard is.
 - **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
 - **Rules don't expire yet,** and duplicates are caught only when the wording matches exactly (jobs 2 and 5).
@@ -123,7 +123,7 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 - **Unit tests:** `./test` runs them, together with lint and format checks.
 - **Evals:** scripted Claude Code sessions on small template projects, each run with the plugin and without it (the control). Session 1 has the correction; session 2 is a fresh session that has to act on it. A grader decides from what session 2 did, with no model call, and every run is also checked for any secret kept between sessions. All scored runs used `claude-sonnet-5-5`, one run per variant:
   - **job 1:** 3 of 3 variants pass with the plugin, 0 of 3 without;
-  - **job 6:** 2 of 3 pass with the plugin, 0 of 3 without. In the miss, the word list didn't catch the correction. In the two passes the rule was already in context from session 2's first step, so the guard never had to deny anything;
+  - **job 6:** 2 of 3 pass with the plugin, 0 of 3 without. In the miss, the word list didn't catch the correction; after the list was widened, a rerun of all three passed. In the two first passes the rule was already in context from session 2's first step, so the guard never had to deny anything;
   - the full table, the harness and its notes: [evals/README.md](evals/README.md).
 
 ## Repo layout

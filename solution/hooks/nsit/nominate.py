@@ -9,10 +9,17 @@ from . import scrub
 
 EXCERPT_MAX = 200
 
-# §11's words plus general correction and preference markers (DECISIONS "Slice 1's build").
+# §11's words plus general correction and preference markers (DECISIONS "Slice 1's build"), widened on 7 Dec from a
+# fresh blind set's dev half (DECISIONS, Word list, "Widened"): undoing what was just done, leaving something alone,
+# one thing only, what "you" just did, apostrophe-less negations and "ugh".
 _WORDS = re.compile(
     r"\b(?:no|not|never|always|instead|actually|stop|until|because|should|must|prefer|preferred"
-    r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember)\b"
+    r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember"
+    r"|(?:revert|undo|restore) (?:that|this|it|them)|bring (?:\w+ )?back|put (?:\S+ ){1,4}back"
+    r"|leave (?:\S+ ){1,4}alone|off limits|only use|we only|stick (?:to|with)|ugh"
+    r"|you (?:just )?(?:removed|deleted|changed|used|added|broke|renamed|moved|imported|rewrote|reformatted"
+    r"|dropped|replaced|touched|edited|modified)"
+    r"|didnt|doesnt|isnt|wasnt|werent|arent|cant|wont|shouldnt|wouldnt|couldnt|havent|hasnt)\b"
     r"|\b\w+n['’]t\b",  # don't, isn't, shouldn't, with a straight or curly apostrophe
     re.IGNORECASE,
 )

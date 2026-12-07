@@ -392,6 +392,9 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 
   The design to start from: every value is dropped first, while whole, except a single-word value (letters, digits, `_`) that is a secret name, `bearer` or `basic`, or a PEM marker line, which is dropped last. The README's sentence says only what it does: values under secret-looking names, and random-looking ones.
 - [ ] **The new secret-name parts reach code** (DECISIONS §15): after `auth`, `session` or `jwt` names, `auth::verify_token`, `session: AsyncSession` and Laravel's `Auth::attempt(…)` are dropped, and a command guard like `Bash(npm run auth:generate-keys*)` loses its tail and never matches. Pin or narrow, test first.
+- [ ] **The widened word list's edges** (its review, 7 Dec):
+  - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can now push the rule itself past the 200-character trim;
+  - task shapes not pinned yet: "the endpoint you added yesterday", "put a back button on…", "revert this commit". Each false hit costs one reminder line.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
