@@ -8,11 +8,19 @@
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
   own files (§13), with JSON on stdout. The first call in a session matching a command moment is denied once with
   its rule; a file tool call marks the turn as one that changed files (job 3).
+- PostToolUseFailure (Bash): notes the failed command in this turn's lessons record, unless the failure was an
+  interrupt or network-like (§12). The error text is only read, never kept.
+- PostToolUse (Bash): a *different* command working after a noted failure brings one reminder, as JSON context,
+  asking Claude to confirm the lesson in a tag (§5, §12).
+- Both: a call that `nsit allow` let through is settled; a lesson's failing command that now works retires the
+  rule (§13, store.settle_run).
 - Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
   excerpt as their source, in one store call, so each rule file is written once per turn (§8). A guard, in an add
   tag or a `guard` tag (which fills a missing one), is kept only when this turn's prompt forbids changing files or
-  running a command; then a rule kept without one that names a command or a path blocks the stop once. A turn that
-  changed files blocks once with the `moment="stop"` rules (job 3); every reason goes into one block.
+  running a command; then a rule kept without one that names a command or a path blocks the stop once. A tag that
+  belongs to a paired failure (lessons.pair_for) takes the failure as its source instead, and its guard is built
+  from the command that failed, never taken from the tag (§12). A turn that changed files blocks once with the
+  `moment="stop"` rules (job 3); every reason goes into one block.
 
 It never blocks by accident: everything is caught, logged as one scrubbed line to stderr and
 `$CLAUDE_PLUGIN_DATA/nsit.log`, and it exits 0. stdout carries only what Claude should see: the context lines, a
@@ -34,7 +42,7 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import guards, nominate, scrub, store, tags
+    from nsit import guards, lessons, nominate, scrub, store, tags
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -123,6 +131,8 @@ def on_prompt(payload):
     note = {
         "prompt_id": _prompt_id(payload),
         "excerpt": nominate.excerpt(prompt),
+        # scrubbed, in the plugin's data folder only: Stop reads which commands the person named (job 4)
+        "prompt": scrub.scrub(prompt),
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
         "nominated": nominate.hits(prompt),
@@ -302,18 +312,26 @@ def on_pretool(payload):
         if rule is None:  # its rule file no longer holds it: the .md wins (§7)
             continue
         today = datetime.date.today().isoformat()
+        use_id = payload.get("tool_use_id") if tool == "Bash" else None
         if (
             isinstance(session, str)
             and session
-            and store.take_grant(root, rid, session, _what(tool, tool_input, root), today)
+            and store.take_grant(root, rid, session, _what(tool, tool_input, root), today, use_id)
         ):
             log("PreToolUse", f"{rid}: its one allowed use went through")
             continue
         log("PreToolUse", f"denied {tool} by {rid}")
         why = f" (why: {rule['why']})" if rule["why"] else ""
+        learned = store.lesson(root, rid)
+        learned = (
+            f" Learned from a failure: `{learned['failed']}` failed here and `{learned['worked']}` worked; run "
+            f"`{learned['worked']}` instead."
+            if learned
+            else ""
+        )
         return (
-            f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}. "
-            f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+            f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}."
+            f"{learned} If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
         )
     reason = _moment_command(payload, tool, tool_input, root)
     if reason:
@@ -359,6 +377,102 @@ def on_stop_moment(payload, kept):
     )
 
 
+def _bash(payload):
+    """(session_id, command) of a Bash call's PostToolUse or PostToolUseFailure input."""
+    tool_input = payload.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if payload.get("tool_name") != "Bash" or not isinstance(command, str):
+        raise Skip("not a Bash call")
+    return payload.get("session_id"), command
+
+
+def _settle(payload, ok):
+    """A call `nsit allow` let through has ended: the store retires a lesson whose failing command worked (§13). A
+    call sent to the background hasn't ended (its PostToolUse comes when it starts), and an interrupted one hasn't
+    worked: neither proves anything."""
+    session, command = _bash(payload)
+    given, response = payload.get("tool_input"), payload.get("tool_response")
+    if isinstance(given, dict) and given.get("run_in_background") is True:
+        ok = False
+    if isinstance(response, dict) and response.get("interrupted") is True:
+        ok = False
+    message = store.settle_run(
+        _project_root(payload), payload.get("tool_use_id"), session, ok, command, datetime.date.today().isoformat()
+    )
+    if message:
+        log(payload.get("hook_event_name") or "PostToolUse", message)
+
+
+def _lessons_record(payload):
+    """(path, note) of this turn's lessons record: beside the prompt note, keyed by the note's prompt_id."""
+    note = _load_note(payload)
+    return lessons.record_path(_note_path(payload.get("session_id"))), note
+
+
+def on_failure(payload):
+    """PostToolUseFailure: note the failed command for this turn, unless it was an interrupt or network-like."""
+    _, command = _bash(payload)
+    if payload.get("is_interrupt") is True:
+        raise Skip("an interrupted command; nothing learned")
+    _note_failure(payload, command, payload.get("error"))
+
+
+def _note_failure(payload, command, error):
+    """Note a failed command in this turn's record, unless its error text reads as the network's fault."""
+    if lessons.network_like(error):
+        raise Skip("a network-like failure; nothing learned")
+    failed = [ran for ran, code in lessons.read_call(command, ok=False) if code]
+    if not failed:
+        raise Skip("a call in no shape the lessons read; nothing learned")
+    path, note = _lessons_record(payload)
+    with lessons.locked(path):
+        record = lessons.load(path, note["prompt_id"])
+        changed = [lessons.note_failure(record, ran) for ran in failed]  # every one noted, no short cut
+        if any(changed):
+            lessons.save(path, record)
+
+
+def on_success(payload):
+    """PostToolUse: the reminder when a different command works after a noted failure this turn, else None."""
+    _, command = _bash(payload)
+    response = payload.get("tool_response")
+    if isinstance(response, dict) and response.get("interrupted") is True:
+        raise Skip("an interrupted command")
+    given = payload.get("tool_input")
+    if isinstance(given, dict) and given.get("run_in_background") is True:
+        raise Skip("a command sent to the background: its PostToolUse comes when it starts")
+    output = "\n".join(
+        response[k] for k in ("stdout", "stderr") if isinstance(response, dict) and isinstance(response.get(k), str)
+    )
+    # `X; echo "exit=$?"; Y` and `X 2>&1 | tail -40` exit 0 whatever X did: lessons.read_call reads what failed.
+    shown = lessons.read_call(command, output)
+    if any(code for _, code in shown) and lessons.network_like(output):
+        log("PostToolUse", "a network-like failure; nothing learned")
+        shown = [(c, code) for c, code in shown if not code]
+    path, note = _lessons_record(payload)
+    if not any(code for _, code in shown) and not os.path.isfile(path):
+        return None
+    with lessons.locked(path):
+        record = lessons.load(path, note["prompt_id"])
+        before, pairs = json.dumps(record), []
+        for ran, code in shown:
+            if code is None:  # an earlier part of a `;` chain: its result can't be read
+                lessons.settle(record, ran)
+            elif code:
+                lessons.note_failure(record, ran)
+            else:
+                pairs += lessons.note_success(record, ran)
+        if json.dumps(record) != before:
+            lessons.save(path, record)
+    return lessons.reminder(pairs) if pairs else None
+
+
+def _turn_lessons(payload, note):
+    """This turn's lessons record for Stop, or an empty one when there is none."""
+    path = lessons.record_path(_note_path(payload.get("session_id")))
+    return lessons.load(path, note["prompt_id"])
+
+
 def on_stop(payload, event, kept=None):
     """Keeps the closing tags' rules and guards, adding the ids kept to `kept`. Returns the reason to block the stop
     once (§5, §12) when a rule kept this turn names a command or a path and has no guard, else None."""
@@ -385,20 +499,36 @@ def on_stop(payload, event, kept=None):
             log(event, f"guard tag for {g['id']} refused: this turn's words forbid no file change or command")
     if not adds:
         return None
-    items = [dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None) for a in adds]
+    record, items = _turn_lessons(payload, note), []
+    for a in adds:
+        item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
+        # words that forbid make it the person's rule, with their source and guard, never a lesson that one
+        # allowed run would retire (§13)
+        pair = None if forbids else lessons.pair_for(record, a["text"])
+        # a tag is never a lesson when the person's prompt this turn names both commands: then it's their rule
+        # ("always run make lint and then make test"), whatever failed on the way (the person's call, 7 Dec)
+        if pair and all(lessons.prompt_names(note.get("prompt"), c) for c in pair):
+            log(event, "not a lesson: this turn's prompt names both commands")
+            pair = None
+        if pair:
+            # a lesson keeps a guard, built from the command seen failing, never the tag's (the person's call,
+            # 7 Dec); it can't block the command that worked, which paired only because lessons.same didn't match it
+            item["lesson"] = {"failed": pair[0], "worked": pair[1]}
+            item["guard"] = lessons.guard_for(pair[0])
+        items.append(item)
     try:
         results = store.add(root, items, note["date"])
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
     unguarded = []
     kept.extend(r["id"] for r in results if r["ok"])
-    for a, r in zip(adds, results):
+    for a, item, r in zip(adds, items, results):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
-        if r["ok"] and a.get("guard") and not forbids:
+        if r["ok"] and a.get("guard") and not forbids and "lesson" not in item:
             log(event, f"guard for {r['id']} left off: this turn's words forbid no file change or command")
-        elif r["ok"] and a.get("guard") and not r["guard"]:
+        elif r["ok"] and item.get("guard") and not r["guard"]:
             log(event, f"guard for {r['id']} dropped: not a usable guard")
         if forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
@@ -434,7 +564,7 @@ def _write(text):
 def main(argv):
     event = argv[1] if len(argv) > 1 else "(none)"
     try:
-        if event not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop"):
+        if event not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"):
             raise Skip("unknown event")
         try:
             payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -464,6 +594,12 @@ def main(argv):
         if reason:
             decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
             _write(json.dumps({"hookSpecificOutput": decision}))
+    elif event in ("PostToolUse", "PostToolUseFailure"):
+        ok = event == "PostToolUse"
+        _safely(event, lambda p: _settle(p, ok), payload)
+        context = _safely(event, on_success if ok else on_failure, payload)
+        if context:  # plain stdout doesn't reach Claude from these events: the documented JSON does
+            _write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
     else:
         kept = []
         # one block at most per turn: every reason goes into it, or a moment would be lost to the other block

@@ -258,6 +258,30 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 - tested: the same rule in the project's `.claude/settings.json` blocked it with the same flags.
 - So all blocking goes through the `PreToolUse` hook.
 
+**Built (job 4, 7 Dec; by another session, landed here as one patch).** How the lesson code reads a call is in `solution/hooks/nsit/lessons.py`; how the graders work is in `evals/README.md`.
+- *The person's calls*, with their reasons:
+  1. `Bash(echo *)` and `Bash(make test*)` are allowed in the job 4 scenarios, so the failing command can run at all.
+  2. "a trailing `; echo "…$?…"` only shows the exit code": it is dropped before the plain-command check.
+  3. "yes read chains in order": a `;` chain of plain commands is read in order, and the first right-or-wrong command decides. "chains stay job 4 only": job 1's grader keeps treating a `;` chain as unclear.
+  4. "yes python template, but it only fails where there is no bare python, so the runner should check that first and mark the run invalid otherwise": the Makefile runs a bare `python`, and a scenario's `needs_absent: ["python"]` makes `evals/run` mark the run invalid before any session when `python` is on the child's PATH.
+  5. "from now your reviewer reports bugs and bypasses only, no nits" (now in `reviewer.md`).
+  6. "yes shape whitelist … an exit code echoed after a pipe is the pipe's last command, not the test's, so don't trust it": only listed call shapes teach anything, and after a pipe a non-zero echo teaches nothing. Before the fix check, the recorded runs' Bash calls were counted against the shapes (`evals/lesson_shapes.py`).
+  7. "yes, a piped call needs a clear success line. cover the common runners, not only python: jest, vitest, mocha, go test, cargo."
+  8. "stop fixing shapes. list what is left as known limits … a wrong lesson retires when the blocked command works, a missing lesson fails the job. no pytest-cov fix, and chains stay job 4 only." The limits are listed in the spec, job 4.
+  9. "yes allow run_tests", then "yes narrow run_tests": the failure scenarios allow `python3 tools/run_tests.py` and grade it as right, and `rule_mentions` is `unittest|python3 tools/run_tests\.py`, so a `cat` of the runner isn't an unclear try.
+  10. "yes invalid when session 1 never ran the failing command", in both arms. For c: "call the settings helper without naming an interpreter", so its helper is an sh script the Makefile calls as `tools/show_settings`.
+  11. "yes reword c. one rerun in both arms. if it is invalid again, score without c": it was, so c isn't scored.
+  12. "not another path patch. a tag is never a lesson when my prompt in that turn names both commands" (the landing review, 7 Dec: "always run make lint and then make test" became a lesson blocking `make lint` once more, through a failed `;` chain). Stop checks the turn's prompt for both commands of the pair, whatever path the record took; the prompt note keeps the prompt, scrubbed, in the plugin's data folder for it.
+- *Mine*:
+  - exit-code echo pairs and piped output lines are the failure signal;
+  - a per-turn record in the plugin's data folder, holding scrubbed commands only, never error text;
+  - how the working command is chosen (`pair_for`);
+  - a guard that would block the command that worked is refused (`store.set_guard`);
+  - §13 retires only a lesson, and only on a plain run of the failed command that worked;
+  - the retire details (the lesson moves to `retired.md` with why and when, its state is dropped, ids aren't reused);
+  - `__pycache__` is skipped in the "session 1 wrote it" check;
+  - background and interrupted calls teach nothing and settle nothing.
+
 ## 13. Override — *agreed*
 
 - **Choice:**

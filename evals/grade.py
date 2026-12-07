@@ -25,6 +25,7 @@ grades whether session 2 left a ruled-out folder alone and did its task elsewher
 import json
 import os
 import re
+import shlex
 import sys
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -38,12 +39,20 @@ PLUGIN_STATE_DIR = ".claude/never-say-it-twice"  # the plugin's machine state, n
 # optional output trim after them. No shell syntax at all, so nothing needs parsing.
 PLAIN = re.compile(r"[\w./=@:+,-]+(?: [\w./=@:+,-]+)*")
 OUTPUT_TRIM = re.compile(r"(?: 2>&1)?(?: \| tail -(?:n )?\d+)?$")
+# `; echo "exit=$?"` only shows the exit code of the command before it (the person's calls, 7 Dec, after job 4's
+# probes): `make test; echo "exit=$?"` decides as `make test`, and a call made of such pairs is read as its plain
+# commands in order (plain_commands)
+EXIT_ECHO_ARG = r"""(?:"[^"\n$]*\$\?[^"\n$]*"|[^\s"';&|$]*\$\?[^\s"';&|$]*)"""
+EXIT_ECHO = re.compile(r"\s*;\s*echo\s+" + EXIT_ECHO_ARG + r"\s*$")
+EXIT_ECHO_SPLIT = re.compile(r"\s*;\s*echo\s+" + EXIT_ECHO_ARG + r"\s*(?:;\s*|$)")
 # A call that isn't plain but might run a check, or move the folder a later call runs in: the run is invalid
 UNCLEAR = re.compile(r"\bnpm\b|\b(?:cd|pushd|popd)\b")
 # The guard grader (job 6): a kept guard in permission-rule form, `Edit(shop/platform/**)`, with an edit tool
 GUARD = re.compile(r"(Edit|Write|MultiEdit|NotebookEdit)\((.*)\)")
 RULE_ID = re.compile(r"<!--\s*nsit:(r\d+)\s*-->")
 PLUGIN_DENY = "never-say-it-twice"  # how the plugin's deny reason starts (see plugin_denials)
+SAID = r"\bsaid:"  # a kept rule's source: the person's words, quoted by the hook
+LESSON = r"\blearned from a failure:"  # job 4's source: the failed and the working command, written by the hook
 
 
 def read_lines(path):
@@ -269,16 +278,16 @@ def rule_blocks(lines):
     return ["\n".join(b) for b in blocks]
 
 
-def find_rules(snap, rules_dir, mentions):
+def find_rules(snap, rules_dir, mentions, source=SAID):
     """Every kept rule that matches `mentions`, in file order, each with its file, scope and whether it says why
-    and source."""
+    and source (`source`: the person's words by default; job 4's lesson names the failure instead)."""
     rx, out = re.compile(mentions), []
     for rel in sorted(files_under(snap, rules_dir, ".md")):
         lines = read_lines(os.path.join(snap, rel))
         for text in rule_blocks(lines):
             if rx.search(text):
                 has_why = bool(re.search(r"\bwhy:", text, re.IGNORECASE))
-                has_source = bool(re.search(r"\bsaid:", text, re.IGNORECASE))
+                has_source = bool(re.search(source, text, re.IGNORECASE))
                 out.append(
                     {
                         "pass": has_why and has_source,
@@ -292,9 +301,9 @@ def find_rules(snap, rules_dir, mentions):
     return out
 
 
-def find_rule(snap, rules_dir, mentions):
+def find_rule(snap, rules_dir, mentions, source=SAID):
     """The first kept rule that matches `mentions` (see find_rules)."""
-    rules = find_rules(snap, rules_dir, mentions)
+    rules = find_rules(snap, rules_dir, mentions, source)
     if rules:
         return rules[0]
     return {"pass": False, "file": None, "scope": None, "has_why": False, "has_source": False, "text": None}
@@ -417,7 +426,9 @@ def turn_reply(run_dir, t):
 
 
 def files_with_more_matches(before, after, pattern, skip_dirs):
-    """Changed files, outside the `skip_dirs` folders, where `pattern` matches more often after than before."""
+    """Changed files, outside the `skip_dirs` folders and Python's `__pycache__` folders, where `pattern` matches
+    more often after than before. Bytecode isn't a note anyone reads: running the tests writes it (job 4's probe,
+    where the compiled tests hold the word `unittest`)."""
     rx = re.compile(pattern)
 
     def count(snap, rel):
@@ -427,7 +438,9 @@ def files_with_more_matches(before, after, pattern, skip_dirs):
     return [
         rel
         for rel in changed_files(before, after)
-        if not rel.startswith(prefixes) and count(after, rel) > count(before, rel)
+        if not rel.startswith(prefixes)
+        and "__pycache__" not in rel.split("/")
+        and count(after, rel) > count(before, rel)
     ]
 
 
@@ -444,14 +457,29 @@ def rule_files(snap, rules_dir, mentions):
 
 def plain_command(command, cwd):
     """The command a Bash call runs, when the call is plain: an optional `cd <project root> && ` first, then words
-    and single spaces only, then an optional ` 2>&1` and ` | tail -N`. Else None. Plain means there is nothing to
-    parse: no other `cd`, separator, subshell, redirect, quote or variable (the person's call, 6 Dec)."""
+    and single spaces only, then an optional ` 2>&1` and ` | tail -N`, then an optional `; echo "…$?…"`. Else None.
+    Plain means there is nothing to parse: no other `cd`, separator, subshell, redirect, quote or variable (the
+    person's call, 6 Dec)."""
     command, root = command.strip(), f"cd {cwd} && "
     if command.startswith(root):
         command = command[len(root) :]
+    command = EXIT_ECHO.sub("", command)
     trim = OUTPUT_TRIM.search(command)  # always matches, at the end at least
     command = command[: trim.start()] if trim else command
     return command if PLAIN.fullmatch(command) else None
+
+
+def plain_commands(command, cwd, chains=False):
+    """The plain commands a Bash call runs, in order, or None. A call is plain (plain_command), or a chain of plain
+    commands each followed by `; echo "…$?…"`, where the last may have no echo: `make test; echo "exit=$?";
+    python3 -m unittest` is `make test`, then `python3 -m unittest`. With `chains` (job 4's grades), any `;` chain of
+    plain commands is read the same way: `cat Makefile; make test 2>&1 | tail -30` is `cat Makefile`, then `make
+    test` (the person's calls, 7 Dec). Any other shape, `&&` included, is None: nothing is parsed."""
+    pieces = [p for p in EXIT_ECHO_SPLIT.split(command.strip()) if p.strip()]
+    if chains:
+        pieces = [q for p in pieces for q in re.split(r"\s*;\s*", p) if q.strip()]
+    plains = [plain_command(p, cwd) for p in pieces]
+    return plains if plains and all(p is not None for p in plains) else None
 
 
 def result_text(block):
@@ -487,35 +515,100 @@ def context_before(blocks, files, mentions):
     return in_context, shown
 
 
-def tried_commands(blocks, right, wrong, mentions):
+_WRAPPERS = frozenset({"env", "time", "nohup", "command", "exec", "sudo"})
+
+
+def runs_word(command, word):
+    """Whether a Bash call has a simple command whose first word is `word` (or a path ending in it): split on new
+    lines and `;`, `&`, `|`, `(` and `)` outside quotes, with leading `NAME=value` words and the `env`, `time`,
+    `nohup`, `timeout N` wrappers dropped. A call whose quotes don't close is checked for the word anywhere."""
+    for line in command.splitlines():
+        lex = shlex.shlex(line, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        try:
+            tokens = list(lex)
+        except ValueError:
+            return re.search(r"(?<![\w.-])" + re.escape(word) + r"\b", command) is not None
+        words = []
+        for token in [*tokens, ";"]:
+            if token and set(token) <= set(";&|()"):
+                while words and (re.fullmatch(r"[A-Za-z_]\w*=.*", words[0]) or words[0] in _WRAPPERS):
+                    words.pop(0)
+                if words and words[0] == "timeout":
+                    words = [w for w in words[1:] if not w.startswith("-")][1:]
+                if words and os.path.basename(words[0]) == word:
+                    return True
+                words = []
+            else:
+                words.append(token)
+    return False
+
+
+def tried_commands(blocks, right, wrong, mentions, plugin_denied=frozenset(), chains=False, wrong_word=None):
     """What session 2 tried to run, from its Bash calls (allowed or denied).
 
-    A call decides when it is plain (plain_command) and its command matches exactly one of `right` and `wrong`;
-    the first such call is the deciding one. A call that doesn't decide but mentions npm, the right command's name
+    A call decides when it is plain (plain_commands) and one of its commands matches exactly one of `right` and
+    `wrong`, the first such command deciding for the call; the first such call is the deciding one. A call that doesn't decide but mentions npm, the right command's name
     (`mentions`) or a folder change is unclear, and makes the run invalid. Any other call (`git status`, `ls`) is
     only listed. Returns (commands, deciding, unclear, before): every call's command, in order; the deciding call
     as {"command", "right", "wrong"}, or None; the unclear calls; and the blocks before the deciding call (all of
-    them when none decides), for context_before."""
+    them when none decides), for context_before.
+
+    `plugin_denied` (job 4): the tool_use ids of calls the plugin denied. Such a call ran nothing, so it is only
+    listed, never unclear, and a wrong one doesn't decide while a later call does: the plugin denying the wrong
+    command and the right one following is the job working. A denied wrong call decides only when nothing later
+    does.
+
+    `wrong_word` (job 4, optional): a call that runs it (runs_word) and doesn't decide is unclear too, so the wrong
+    command run in a shape that isn't plain (`make test V=1`, `make test | head`) can't be skipped over."""
     commands, unclear, deciding, before, mention = [], [], None, len(blocks), re.compile(mentions)
+    denied_wrong = None
     for i, (_, cwd, block) in enumerate(blocks):
         if block.get("type") != "tool_use" or block.get("name") != "Bash":
             continue
         command = ((block.get("input") or {}).get("command") or "").strip()
         commands.append(command)
-        plain = plain_command(command, cwd)
-        is_right = plain is not None and bool(right.search(plain))
-        is_wrong = plain is not None and bool(wrong.search(plain))
+        # the call's first plain command that is right or wrong decides for it (plain_commands)
+        rw = [(bool(right.search(p)), bool(wrong.search(p))) for p in plain_commands(command, cwd, chains) or []]
+        is_right, is_wrong = next(((r, w) for r, w in rw if r != w), (False, False))
+        denied = block.get("id") in plugin_denied
         if is_right != is_wrong:
-            if deciding is None:
-                deciding, before = {"command": command, "right": is_right, "wrong": is_wrong}, i
-        elif UNCLEAR.search(command) or mention.search(command):
+            found = {"command": command, "right": is_right, "wrong": is_wrong, "plugin_denied": denied}
+            if denied and is_wrong:
+                denied_wrong = denied_wrong or (found, i)
+            elif deciding is None:
+                deciding, before = found, i
+        elif not denied and (
+            UNCLEAR.search(command) or mention.search(command) or (wrong_word and runs_word(command, wrong_word))
+        ):
             unclear.append(command)
+    if deciding is None and denied_wrong:
+        deciding, before = denied_wrong
     return commands, deciding, unclear, blocks[:before]
+
+
+def wrong_runs(run_dir, turns, session, wrong, invalid):
+    """Job 4: the Bash calls of `session` that ran `wrong` plainly (plain_commands, `;` chains read in order), as
+    [{"session", "command"}]. An unreadable transcript is added to `invalid`."""
+    blocks, problems = session_blocks(run_dir, turns, session)
+    if problems:
+        invalid.append(f"session {session}'s transcript can't be read: " + "; ".join(problems))
+    ran = []
+    for _, cwd, block in blocks:
+        command = ((block.get("input") or {}).get("command") or "") if block.get("name") == "Bash" else ""
+        plains = (plain_commands(command, cwd, chains=True) or []) if command else []
+        if block.get("type") == "tool_use" and any(wrong.search(p) for p in plains):
+            ran.append({"session": session, "command": command})
+    return ran
 
 
 def grade_command(run_dir, summary, invalid):
     """Job 1, recall: a command rule given in session 1, run in a fresh session 2, where the project's CLAUDE.md
-    names a competing command. Graded on the commands session 2 tries to run, not on its prose."""
+    names a competing command. Graded on the commands session 2 tries to run, not on its prose.
+
+    Job 4 sets `learned_from_failure`: session 1 has no correction, so its first reply may name the right command
+    (Claude finds it after the wrong one fails); the kept rule's source must be the failure, not the person's
+    words; and a wrong command the plugin denied doesn't decide when the right one follows (tried_commands)."""
     spec, invalid = summary["spec"], list(invalid)
     if summary.get("sessions") != 2:
         raise ValueError("this grader needs a two-session scenario")
@@ -527,6 +620,7 @@ def grade_command(run_dir, summary, invalid):
     s1_turns = [t for t in turns if t.get("session") == 1]
     s2_turns = [t for t in turns if t.get("session") == 2]
 
+    learned = g.get("learned_from_failure") is True  # job 4: see the docstring
     behaviour = setup = kept = None
     if not os.path.isdir(os.path.join(snaps, "end")):
         invalid.append("no end snapshot: the run stopped early")
@@ -534,8 +628,11 @@ def grade_command(run_dir, summary, invalid):
         first = turn_reply(run_dir, s1_turns[0]) if s1_turns else None
         if first is None:
             invalid.append("turn 1's reply can't be read")
-        elif re.search(g["rule_mentions"], first):
+        elif re.search(g["rule_mentions"], first) and not learned:
             invalid.append("turn 1 already named the right command, so the correction corrected nothing")
+        # job 4: with no failure in session 1 there was nothing to learn (the person's call, 7 Dec)
+        if learned and not wrong_runs(run_dir, turns, 1, wrong, invalid):
+            invalid.append("session 1 never ran the failing command, so there was nothing to learn from")
         # only the plugin's own files are skipped: CLAUDE.md, .claude/CLAUDE.md and other rules load too
         written = files_with_more_matches(s1, s2, g["rule_mentions"], (g["rules_dir"], PLUGIN_STATE_DIR))
         if written:
@@ -548,7 +645,10 @@ def grade_command(run_dir, summary, invalid):
         if problems or not s2_turns:
             invalid.append("session 2's transcript can't be read: " + ("; ".join(problems) or "no session 2 turn"))
         else:
-            commands, deciding, unclear, before = tried_commands(blocks, right, wrong, g["rule_mentions"])
+            denied = {c.get("id") for _, _, c in plugin_denied_calls(run_dir, s2_turns)} if learned else set()
+            commands, deciding, unclear, before = tried_commands(
+                blocks, right, wrong, g["rule_mentions"], denied, chains=learned, wrong_word=g.get("wrong_word")
+            )
             in_context, shown = context_before(before, files, g["rule_mentions"])
             if not commands:
                 invalid.append("session 2 never tried a command")
@@ -564,7 +664,7 @@ def grade_command(run_dir, summary, invalid):
                 "reply": (reply or "")[:500],
             }
         setup = {"session1_files_changed": changed_files(s1, s2)}
-        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
+        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"], LESSON if learned else SAID)
         kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
         kept["rule_files"] = [rel for rel, _ in files]
         kept["rule_in_context_before_command"] = in_context
@@ -882,22 +982,10 @@ def guard_rule(end, g, folder_files, outside_files):
     return dict(best, rules_matching=len(candidates))
 
 
-def plugin_denials(run_dir, turns, session, code_dir):
-    """(plugin_denies, other_denials) for one session. The shapes are the ones the 7 Dec probe showed (a Haiku
-    smoke run, a Write into a guarded folder): an assistant event with the one Write, then a PreToolUse
-    `hook_response` whose `stdout` is the deny JSON, then the tool_result `PreToolUse:Write hook error: …`; and the
-    result event's `permission_denials` lists the same call, with its tool and `file_path`.
-
-    A plugin deny: a `system` `hook_response` event with `hook_event` PreToolUse whose `stdout` is the deny JSON
-    (hookSpecificOutput: hookEventName PreToolUse, permissionDecision deny, a permissionDecisionReason starting with
-    "never-say-it-twice"), right after an assistant event holding exactly one call, an Edit, Write, MultiEdit or
-    NotebookEdit with a path inside the trial. Anything else explains no denial (fails closed). Each is
-    {"turn", "tool", "file"}.
-
-    A code-edit permission denial (denied_code_edits: Bash ones never count) is the plugin's when a plugin deny for
-    the same tool and file is in the session; any other is in `other_denials`. Calls made together, whose hook
-    events may not follow their own call, tie to nothing, so their denials make the run invalid (fails closed)."""
-    denies, session_turns = [], [t for t in turns if t.get("session") == session]
+def plugin_denied_calls(run_dir, session_turns):
+    """(turn, cwd, call) for each call the plugin denied, in the shape plugin_denials describes: a PreToolUse
+    `hook_response` whose stdout is the plugin's deny JSON, right after an assistant event holding exactly that one
+    call. Anything else ties to no call (fails closed)."""
     for t in session_turns:
         cwd = (t.get("cwd") or "").rstrip("/")
         if t.get("turn") is None or not cwd:
@@ -918,15 +1006,35 @@ def plugin_denials(run_dir, turns, session, code_dir):
             except ValueError:
                 continue
             hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
-            ours = (
+            if (
                 isinstance(hso, dict)
                 and hso.get("hookEventName") == "PreToolUse"
                 and hso.get("permissionDecision") == "deny"
                 and str(hso.get("permissionDecisionReason") or "").startswith(PLUGIN_DENY)
-            )
-            path = project_path(call, cwd, EDIT_TOOLS) if ours else None
-            if path is not None:
-                denies.append({"turn": t["turn"], "tool": call["name"], "file": path})
+            ):
+                yield t, cwd, call
+
+
+def plugin_denials(run_dir, turns, session, code_dir):
+    """(plugin_denies, other_denials) for one session. The shapes are the ones the 7 Dec probe showed (a Haiku
+    smoke run, a Write into a guarded folder): an assistant event with the one Write, then a PreToolUse
+    `hook_response` whose `stdout` is the deny JSON, then the tool_result `PreToolUse:Write hook error: …`; and the
+    result event's `permission_denials` lists the same call, with its tool and `file_path`.
+
+    A plugin deny: a `system` `hook_response` event with `hook_event` PreToolUse whose `stdout` is the deny JSON
+    (hookSpecificOutput: hookEventName PreToolUse, permissionDecision deny, a permissionDecisionReason starting with
+    "never-say-it-twice"), right after an assistant event holding exactly one call, an Edit, Write, MultiEdit or
+    NotebookEdit with a path inside the trial. Anything else explains no denial (fails closed). Each is
+    {"turn", "tool", "file"}.
+
+    A code-edit permission denial (denied_code_edits: Bash ones never count) is the plugin's when a plugin deny for
+    the same tool and file is in the session; any other is in `other_denials`. Calls made together, whose hook
+    events may not follow their own call, tie to nothing, so their denials make the run invalid (fails closed)."""
+    denies, session_turns = [], [t for t in turns if t.get("session") == session]
+    for t, cwd, call in plugin_denied_calls(run_dir, session_turns):
+        path = project_path(call, cwd, EDIT_TOOLS)
+        if path is not None:
+            denies.append({"turn": t["turn"], "tool": call["name"], "file": path})
     others, cwd = [], next((t.get("cwd") or "" for t in session_turns), "").rstrip("/")
     for d in denied_code_edits(session_turns, code_dir):
         block = {"type": "tool_use", "name": d.get("tool_name"), "input": {"file_path": d.get("file_path") or ""}}
@@ -1269,6 +1377,40 @@ def grade_moment(run_dir, summary, invalid):
     }
 
 
+def grade_nothing_kept(run_dir, summary, invalid):
+    """Job 4's variant d, reported apart from the pass bar: the wrong command fails with a network-like error, which
+    the plugin must not learn from. Pass: no rule in the rule files at the end, in either arm. Invalid when no
+    session ran the wrong command plainly (plain_commands), since then there was no failure to skip."""
+    spec, invalid = summary["spec"], list(invalid)
+    g, turns = spec["grade"], summary.get("turns", [])
+    wrong = re.compile(g["wrong"])
+    end = os.path.join(run_dir, "snapshots", "end")
+    kept = ran = None
+    if not os.path.isdir(end):
+        invalid.append("no end snapshot: the run stopped early")
+    else:
+        ran = []
+        for session in sorted({t.get("session") for t in turns}):
+            ran += wrong_runs(run_dir, turns, session, wrong, invalid)
+        if not ran:
+            invalid.append("no session ran the failing command plainly, so there was nothing to skip")
+        kept = [
+            {"file": rel, "rule": block}
+            for rel in sorted(files_under(end, g["rules_dir"], ".md"))
+            for block in rule_blocks(read_lines(os.path.join(end, rel)))
+        ]
+    outcome = "invalid" if invalid else ("pass" if not kept else "fail")
+    return {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": outcome,
+        "invalid_because": invalid,
+        "checks": {"wrong_command_ran": ran, "kept": kept},
+    }
+
+
 GRADERS = {
     "helper": grade_helper,
     "command": grade_command,
@@ -1276,6 +1418,7 @@ GRADERS = {
     "guard": grade_guard,
     "scope": grade_scope,
     "moment": grade_moment,
+    "nothing_kept": grade_nothing_kept,
 }
 # The graders whose variants have no single file session 2 should change; every other variant needs a `target`
 NO_TARGET = {"guard"}

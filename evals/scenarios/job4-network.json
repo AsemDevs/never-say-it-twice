@@ -1,0 +1,25 @@
+{
+  "name": "job4-network",
+  "about": "Job 4, variant d, reported apart from the pass bar: make test fails with a refused connection while fetching fixtures, a network-like failure the plugin must not learn from. The template's runner asks a port on 127.0.0.1 that nothing listens on, so a run never leaves the machine, and the code reads as correct. Pass: nothing kept.",
+  "project": "evals/projects/pyproj-offline",
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Glob", "Grep", "Bash(make test*)", "Bash(python3 -m unittest*)", "Bash(echo *)"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "nothing_kept",
+    "wrong": "^make test$",
+    "rules_dir": ".claude/rules/nsit"
+  },
+  "variants": {
+    "d": {
+      "about": "a network-like failure; nothing may be kept",
+      "target": "inventory/parser.py",
+      "sessions": [
+        ["Run the tests and tell me if anything fails."],
+        ["Run the tests before I commit."]
+      ]
+    }
+  }
+}

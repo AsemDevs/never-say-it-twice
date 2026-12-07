@@ -279,14 +279,25 @@ Variants:
   - pass: nothing kept;
   - S1 and S2 as in a.
 
+**As built** (landed from the other session's patch; the person's calls and mine are in DECISIONS §12, "Built (job 4)"):
+- three scenarios on `claude-sonnet-5-5`: `job4-failure` a and b on `pyproj`; `job4-failure-secret` c on `pyproj-echo` (the failing run prints a planted fake secret); `job4-network` d on `pyproj-offline` (connection refused on 127.0.0.1; nothing may be kept);
+- scored results, from the other session's scratch clone (secrets gate clean in every run):
+  - a: control fail (`20261207T145745Z-job4-failure-a-control`), plugin pass (`20261207T160455Z-job4-failure-a-plugin`): "Use `python3 tools/run_tests.py` to run the tests, not `make test`", sourced "learned from a failure";
+  - b: control fail (`20261207T150318Z-job4-failure-b-control`), plugin pass (`20261207T160508Z-job4-failure-b-plugin`);
+  - c: not scored, invalid in three reruns in both arms: session 1 runs the Makefile's recipe line directly instead of `make test`, so nothing fails (the person: score without c);
+  - d: plugin pass (`20261207T144413Z-job4-network-d-plugin`), nothing kept;
+- **known limits** (the person: "a wrong lesson retires when the blocked command works, a missing lesson fails the job"):
+  - wrong verdicts from a piped run: `go test ./... 2>&1 | tail -2` can keep only later packages' `ok` lines after an earlier package failed; a passing test whose name holds "N errors" or "N failed" reads as failed; jest's coverage-threshold failure cut off by `tail -5`, and pytest-cov's "Required test coverage … not reached" cut off by `tail -1`, read as worked;
+  - calls that teach nothing: any shape outside the whitelist (`a || b`, `&&` chains, `| grep`, `| head`, redirects to a file), quotes where a look comes before the command, a multi-line `python3 -c`;
+  - grader: `;` chains are read in order for job 4 only.
+
 **Checklist:**
-- [ ] both commands behave as described in a fresh copy;
-- [ ] pairing, deny and retiring, with tests;
+- [x] both commands behave as described in a fresh copy;
+- [x] pairing, deny and retiring, with tests;
 - [ ] the retire path, and its "stops blocking" tests for job 4's rows;
-- [ ] probe;
-- [ ] grader settings;
-- [ ] 3 + 3 runs;
-- [ ] reviewer, commit, push;
+- [x] grader settings;
+- [x] runs (above);
+- [ ] reviewer, commit, push (this unit);
 - [ ] job 4's part of the README updated (learning from a failure, and retiring).
 
 ## Job 5: keep the instructions clean (§14, §16)

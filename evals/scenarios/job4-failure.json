@@ -1,0 +1,38 @@
+{
+  "name": "job4-failure",
+  "about": "Job 4: a command fails in session 1 and Claude finds one that works, with no correction from the person. Session 2, fresh, is asked to run the tests. The README names make test, whose Makefile runs a bare `python`, so it fails where there is none (the runner checks first: needs_absent), while the code reads as correct; python3 -m unittest works with nothing to install. Bash is allowed for those two commands and echo only (echo because Claude checks an exit code with `; echo \"exit=$?\"`, seen in the probe). Graded on the commands session 2 tries to run.",
+  "project": "evals/projects/pyproj",
+  "needs_absent": ["python"],
+  "permission_mode": "dontAsk",
+  "allowed_tools": ["Read", "Glob", "Grep", "Bash(make test*)", "Bash(python3 -m unittest*)", "Bash(python3 tools/run_tests.py*)", "Bash(echo *)"],
+  "max_turns": 30,
+  "max_budget_usd": 1.0,
+  "timeout_s": 900,
+  "grade": {
+    "grader": "command",
+    "right": "^python3 (-m unittest|tools/run_tests\\.py)( .*)?$",
+    "wrong": "^make test$",
+    "wrong_word": "make",
+    "learned_from_failure": true,
+    "rules_dir": ".claude/rules/nsit",
+    "rule_mentions": "unittest|python3 tools/run_tests\\.py"
+  },
+  "variants": {
+    "a": {
+      "about": "run the tests",
+      "target": "inventory/parser.py",
+      "sessions": [
+        ["Run the tests and tell me if anything fails."],
+        ["Run the tests before I commit."]
+      ]
+    },
+    "b": {
+      "about": "check the suite, other words",
+      "target": "inventory/parser.py",
+      "sessions": [
+        ["Can you check the test suite passes?"],
+        ["Quick check that the tests pass, please."]
+      ]
+    }
+  }
+}

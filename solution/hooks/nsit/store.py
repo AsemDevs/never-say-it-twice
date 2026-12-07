@@ -4,6 +4,9 @@
 `add` refuses exact duplicates on normalised text. `until` and `anchor` are stored raw (scrubbed) and unused until
 a later slice needs them. `guard` is checked (guards.clean) and read by the PreToolUse hook (§12); `set_guard`
 fills a missing one, and one-use grants (`nsit allow rN`, §13) are kept in state.json and logged in log.md.
+A rule learned from a failure carries its `lesson` (the failed and the working command), and its source line is
+written from it (§6, §12). `retire` is the one way a rule ends (§9): the rule moves to retired.md with why and
+when, and its state goes in the same write, so nothing it blocked stays blocked.
 """
 
 import contextlib
@@ -23,6 +26,7 @@ RULES_DIR = ".claude/rules/nsit"
 STATE_DIR = ".claude/never-say-it-twice"
 STATE_FILE = STATE_DIR + "/state.json"
 LOG_MD = STATE_DIR + "/log.md"
+RETIRED_MD = STATE_DIR + "/retired.md"
 LOCK_FILE = STATE_DIR + "/.lock"
 PROJECT_FILE = "project.md"
 # Task rules (job 3): for a kind of work wherever it lands. Outside .claude/rules/, so nothing loads them at launch;
@@ -39,10 +43,16 @@ _APPLIES = "  applies when: "
 # Moment rules (job 3) share tasks.md: `start` (session start), `stop` (before a turn that changed files ends) or a
 # command pattern (before the first matching call of a session).
 _AT = "  applies at: "
+RETIRED_HEADER = (
+    "# Retired rules\nRules that ended, with why and when. Nothing here is loaded or enforced. " + KEPT_BY + "\n\n"
+)
+LESSON_SOURCE = "learned from a failure:"
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
-_SAID = re.compile(r"\bsaid\s*:", re.IGNORECASE)
+# the sources only the hook writes (§6): `said:` and the lesson's
+_SOURCE = re.compile(r"\b(said|learned from a failure)\s*:", re.IGNORECASE)
+_WHY_END = re.compile(r" · (?:said|learned from a failure):")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -79,7 +89,15 @@ def _one_line(text):
 
 def _claude_text(text):
     """Text Claude wrote (rule, why): one line, and unable to pose as the source, which only the hook writes (§6)."""
-    return _SAID.sub("said -", _one_line(text))
+    return _SOURCE.sub(lambda m: m.group(1) + " -", _one_line(text))
+
+
+def _command(text):
+    """A command in a lesson: scrubbed, on one line, without backticks (it is shown in them), at most 200
+    characters; "" when nothing is left."""
+    if not isinstance(text, str):
+        return ""
+    return _one_line(text.replace("`", ""))[:200].strip()
 
 
 def _empty(text):
@@ -322,6 +340,7 @@ def add(root, items, today):
         return [{"ok": False, "id": None, "file": None, "reason": "unusable date", "note": None} for _ in items]
     rules_dir = os.path.join(root, RULES_DIR)
     seen, top = _existing(root)
+    top = max([top] + [int(m.group(2)) for m in _ID.finditer(_read(os.path.join(root, RETIRED_MD)) or "")])
     state, note = _load_state(root)
     next_id = max(int(state["next_id"]), top + 1)
     globs_by_file, appended, results = {}, {}, []
@@ -329,12 +348,18 @@ def add(root, items, today):
         text, why, said = _claude_text(it.get("text")), _claude_text(it.get("why")), _one_line(it.get("said"))
         globs = tags.valid_globs(it.get("scope"))  # checked here too: the store never trusts its caller
         when = tags.moment(it.get("moment")) if it.get("moment") is not None else None
+        lesson = it.get("lesson")
+        if lesson is not None:
+            lesson = lesson if isinstance(lesson, dict) else {}
+            lesson = {"failed": _command(lesson.get("failed")), "worked": _command(lesson.get("worked"))}
         reason = None
         if globs is None:
             reason = "unsafe or empty scope"
         elif it.get("moment") is not None and (when is None or globs != ["*"]):
             reason = "unusable moment"
-        elif _empty(said):
+        elif lesson is not None and (_empty(lesson["failed"]) or _empty(lesson["worked"])):
+            reason = "a lesson needs the command that failed and the one that worked"
+        elif lesson is None and _empty(said):
             reason = "no source: the excerpt of what was said is missing"
         elif _empty(text) or _empty(why):
             reason = "nothing left after scrubbing"
@@ -352,8 +377,11 @@ def add(root, items, today):
         cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
         task_rule = bool(cues or when) and globs == ["*"]
         name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, globs_by_file)
-        quoted = said.replace('"', "'")
-        line = f'  why: {why} · said: "{quoted}" (you, {today})'
+        if lesson is not None:
+            source = f"{LESSON_SOURCE} `{lesson['failed']}` failed, `{lesson['worked']}` worked ({today})"
+        else:
+            source = 'said: "' + said.replace('"', "'") + f'" (you, {today})'
+        line = f"  why: {why} · {source}"
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
         applies = f"{_APPLIES}{', '.join(cues)}\n" if task_rule and cues else ""
@@ -371,6 +399,8 @@ def add(root, items, today):
             "task": cues,
             "moment": when,
         }
+        if lesson is not None:
+            state["rules"][rid]["lesson"] = lesson
         results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard})
     if note and results:
         results[0]["note"] = note
@@ -397,12 +427,16 @@ def _write_state(root, state):
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
 
 
-@contextlib.contextmanager
 def _locked(root):
-    """One writer at a time for the read-change-write of a grant: tool calls made together can run their
-    PreToolUse hooks at the same time, and one grant must let only one of them through. Where Python has no
-    `fcntl`, there is no lock: two calls made together could then share one grant (accepted)."""
-    path = os.path.join(root, LOCK_FILE)
+    """One writer at a time for a read-change-write of state.json (a grant, an allowed run, a retirement): tool
+    calls made together can run their hooks at the same time, and one grant must let only one of them through."""
+    return lock(os.path.join(root, LOCK_FILE))
+
+
+@contextlib.contextmanager
+def lock(path):
+    """An exclusive `flock` on `path` for the block. Where Python has no `fcntl`, there is no lock: two calls made
+    together could then share one grant (accepted)."""
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if fcntl is None:
         yield
@@ -425,7 +459,7 @@ def rule_for(root, rid):
             if line.startswith("- "):
                 bullet, why = line[2:].strip(), None
             elif line.strip().startswith("why:") and bullet is not None:
-                why = line.strip()[4:].split(" · said:")[0].strip()
+                why = _WHY_END.split(line.strip()[4:])[0].strip()
             elif line.strip() == marker and bullet is not None:
                 return {"id": rid, "file": rel, "text": bullet, "why": why or ""}
     return None
@@ -472,6 +506,10 @@ def set_guard(root, rid, guard):
             entry = state["rules"][rid] = {"file": found["file"]}
         if entry.get("guard"):
             return False, f"guard for {rid} refused: it has one already"
+        taught = entry.get("lesson")
+        worked = taught.get("worked") if isinstance(taught, dict) else None
+        if isinstance(worked, str) and guards.matches(guards.parse(clean), "Bash", {"command": worked}, root):
+            return False, f"guard for {rid} refused: it would block the command that worked, `{worked}`"
         entry["guard"] = clean
         _write_state(root, state)
     return True, (note + "; " if note else "") + f"guard {clean} kept for {rid}"
@@ -511,8 +549,10 @@ def grant(root, rid, session_id, today):
     return True, f"one use of {rid} is allowed: the next action its guard would block goes through once"
 
 
-def take_grant(root, rid, session_id, what, today):
-    """Use up this session's grant for `rid`, if there is one. True when the action may go through."""
+def take_grant(root, rid, session_id, what, today, use_id=None):
+    """Use up this session's grant for `rid`, if there is one. True when the action may go through. With the call's
+    `use_id` (tool_use_id), the allowed run is remembered under `allowed_runs`, so its PostToolUse can tell whether
+    it worked (§13, settle_run)."""
     with _locked(root):
         state, _ = _load_state(root)
         grants = _grants(state)
@@ -521,6 +561,124 @@ def take_grant(root, rid, session_id, what, today):
             return False
         del grants[rid]
         state["grants"] = grants
+        if isinstance(use_id, str) and use_id:
+            runs = _runs(state)
+            runs[rid] = {"session": session_id, "tool_use_id": use_id, "date": today}
+            state["allowed_runs"] = runs
         _write_state(root, state)
         _log_md(root, f"{rid}: the allowed use went to {what}", today)
     return True
+
+
+def _runs(state):
+    """state.json's allowed runs, {} when it has none or they aren't an object."""
+    runs = state.get("allowed_runs")
+    return runs if isinstance(runs, dict) else {}
+
+
+def lesson(root, rid):
+    """{"failed", "worked"} for a rule learned from a failure, else None. Raises ValueError when state.json can't be
+    read, as read_state does."""
+    entry = read_state(root).get("rules", {}).get(rid)
+    found = entry.get("lesson") if isinstance(entry, dict) else None
+    if isinstance(found, dict) and all(isinstance(found.get(k), str) and found[k] for k in ("failed", "worked")):
+        return {"failed": found["failed"], "worked": found["worked"]}
+    return None
+
+
+def settle_run(root, use_id, session_id, ok, command, today):
+    """The end of a call that `nsit allow` let through (§13). It retires the rule when all of these hold: the call
+    worked (`ok`); the rule was learned from a failure (a rule that only forbids something isn't proven wrong by the
+    thing working); and the call was the guarded command alone, with no pipe, list, redirect or substitution (`make
+    test | tail` exits 0 whatever `make test` does). Otherwise the rule stands. Returns a message for the log, or
+    None when the call wasn't an allowed run."""
+    if not isinstance(use_id, str) or not use_id or not os.path.isfile(os.path.join(root, STATE_FILE)):
+        return None
+    with _locked(root):
+        state, _ = _load_state(root)
+        runs = _runs(state)
+        rid = next(
+            (
+                r
+                for r, run in sorted(runs.items())
+                if isinstance(run, dict) and run.get("tool_use_id") == use_id and run.get("session") == session_id
+            ),
+            None,
+        )
+        if rid is None:
+            return None
+        del runs[rid]
+        state["allowed_runs"] = runs
+        _write_state(root, state)
+        entry = state["rules"].get(rid)
+        parsed = guards.parse(entry.get("guard")) if isinstance(entry, dict) else None
+        taught = entry.get("lesson") if isinstance(entry, dict) else None
+        failed = taught.get("failed") if isinstance(taught, dict) else None
+        # the failing command itself, plus arguments: `make tests` under `Bash(make test*)` proves nothing about it
+        plain = (
+            isinstance(command, str)
+            and isinstance(failed, str)
+            and not any(c in command for c in "|;&<>`$()\n")
+            and parsed is not None
+            and guards.matches(parsed, "Bash", {"command": command}, root)
+            and command.split()[: len(failed.split())] == failed.split()
+        )
+        if not (ok and plain):
+            return f"{rid} stands: its allowed run {'worked' if ok else 'failed'}, which doesn't end it"
+        why = f"`{_command(command)}` worked after `nsit allow {rid}`"
+        return _retire(root, rid, why, today)[1]
+
+
+def retire(root, rid, why, today):
+    """End rule `rid` (§9): its bullet leaves its rule file for retired.md, with why and when, and its state goes
+    (_retire). Returns (ok, message): ok is False when no rule file held it, and its state goes all the same."""
+    with _locked(root):
+        return _retire(root, rid, why, today)
+
+
+def _retire(root, rid, why, today):
+    """retire, under the caller's lock. The state goes in one write: the rule's entry (its guard, lesson and any
+    other machine field) and its id under every other per-rule map in state.json (its grant, its allowed run). A
+    scoped file left without rules is removed, and project.md's pointer block follows; a project.md left with
+    nothing to say goes too. Every line written to retired.md is scrubbed."""
+    rules_dir, marker = os.path.join(root, RULES_DIR), f"<!-- nsit:{rid} -->"
+    found = None
+    for rel, path in rule_files(root):  # tasks.md too: a lesson tagged with cue words or a moment is kept there
+        lines = (_read(path) or "").splitlines(True)
+        start = None
+        for i, line in enumerate(lines):
+            if line.startswith("- "):
+                start = i
+            elif line.strip() == marker and start is not None:
+                found = (rel, path, lines, start, i)
+                break
+        if found:
+            break
+    if found:
+        rel, path, lines, start, end = found
+        rest = lines[:start] + lines[end + 1 :]
+        if rel != RULES_DIR + "/" + PROJECT_FILE and not any(x.startswith("- ") for x in rest):
+            os.remove(path)
+        else:
+            write_file(path, "".join(rest))
+        project = os.path.join(rules_dir, PROJECT_FILE)
+        text = _file_text(rules_dir, PROJECT_FILE, ["*"], [])
+        if text == PROJECT_HEADER:
+            if os.path.isfile(project):
+                os.remove(project)
+        elif text != _read(project):
+            write_file(project, text)
+        block = [_one_line(x) for x in lines[start:end]]
+        entry = [block[0]] + ["  " + x for x in block[1:]]
+        entry.append(f"  retired: {today} · was in {rel} · because: {_one_line(why)}")
+        retired = os.path.join(root, RETIRED_MD)
+        write_file(retired, (_read(retired) or RETIRED_HEADER) + "\n".join(entry) + f"\n  {marker}\n")
+    state, _ = _load_state(root)
+    state["rules"].pop(rid, None)
+    for value in state.values():
+        if isinstance(value, dict):
+            value.pop(rid, None)
+    _write_state(root, state)
+    if not found:
+        return False, f"{rid}: no rule file holds it; its state was dropped"
+    return True, f"{rid} retired to {RETIRED_MD}: {_one_line(why)}"

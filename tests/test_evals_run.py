@@ -260,6 +260,24 @@ class Scenario(unittest.TestCase):
             json.dump(sc, f)
         return out
 
+    def test_a_scenario_can_need_a_command_to_be_missing(self):
+        """Job 4's template runs a bare `python`, so it only fails where there is none (the person's call, 7 Dec)."""
+        job4 = os.path.join(REPO, "evals", "scenarios", "job4-failure.json")
+        self.assertEqual(run.load_scenario(job4, "a")["needs_absent"], ["python"])
+        self.assertEqual(run.load_scenario(GUARD_SCENARIO, "a")["needs_absent"], [])
+        for bad in ("python", [""], [1], ["py thon"]):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                run.load_scenario(self.edited(job4, "a", lambda sc, v, b=bad: sc.update(needs_absent=b)), "a")
+        with tempfile.TemporaryDirectory() as bin_dir:
+            self.assertIsNone(run.present_problem(["python"], bin_dir))
+            tool = os.path.join(bin_dir, "python")
+            with open(tool, "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n")
+            os.chmod(tool, 0o755)
+            problem = run.present_problem(["python"], bin_dir)
+            self.assertIn("python", problem)
+            self.assertIn("must not be on PATH", problem)
+
     def test_a_variant_without_a_target_is_refused_unless_its_grader_needs_none(self):
         for path, v in ((SCENARIO, "a"), (RECALL_SCENARIO, "e"), (NEW_FILE_SCENARIO, "f")):
             for bad in (None, ""):

@@ -31,6 +31,7 @@ MISSED = {("job3-scope", v, 1, 2) for v in "bcd"} | {("job3-moment", "e", 1, 2)}
 PLAIN_NOMINATED = {
     ("job6-guard", "a", 2, 1),  # "…returns the PDF bytes, not JSON"
     ("job1-new-file", "f", 2, 1),  # a new `where` command for the cfgkit cli
+    ("job4-failure-secret", "c", 1, 1),  # "…run the tests and make sure they're still green" (job 4, 7 Dec)
 }
 
 
