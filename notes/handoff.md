@@ -5,7 +5,8 @@ Not a `/checkpoint`: the person's goal ends with the handoff saying whether job 
 
 ## Why I stopped
 
-- **The 08:00 CET stop** from the person's goal. The scrubber is finished and green; there wasn't time to build job 6, so it isn't started. Job 6 runs need no new approval: the goal approved one probe run, then 3 control and 3 plugin runs.
+- **The goal's 08:00 stop has passed.** The machine's clock is UTC+3, so 08:00 there was 05:00 UTC. I had misread it as 08:00 CET (07:00 UTC). The work after 05:00 UTC was the scrubber's last round and the CI fix, done on the person's own messages that morning ("yes anchor fix…", "yes push").
+- The scrubber is finished and green. Job 6 isn't started. Its runs need no new approval: the goal approved one probe run, then 3 control and 3 plugin runs.
 
 ## Done this session, with proof
 
