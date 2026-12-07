@@ -1,11 +1,12 @@
 {
   "name": "never-say-it-twice",
   "owner": { "name": "Asem Abdo" },
+  "metadata": { "description": "The never-say-it-twice plugin: a project memory for Claude Code, built from hooks." },
   "plugins": [
     {
       "name": "never-say-it-twice",
       "source": "./solution",
-      "description": "My entry for the Never say it twice challenge."
+      "description": "Keeps the corrections you make in passing as project rules, with why, your words and the date, scoped to the files they apply to, and blocks a guarded rule from being broken again. Hooks only: no model or network calls."
     }
   ]
 }

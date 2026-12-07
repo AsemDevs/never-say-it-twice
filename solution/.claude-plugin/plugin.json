@@ -1,5 +1,9 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "My entry for the Never say it twice challenge."
+  "description": "Keeps the corrections you make in passing as project rules, with why, your words and the date, scoped to the files they apply to, and blocks a guarded rule from being broken again. Hooks only: no model or network calls.",
+  "author": { "name": "Asem Abdo" },
+  "homepage": "https://github.com/AsemDevs/never-say-it-twice",
+  "repository": "https://github.com/AsemDevs/never-say-it-twice",
+  "license": "MIT"
 }

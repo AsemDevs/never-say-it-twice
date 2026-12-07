@@ -775,6 +775,15 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(sorted(a), sorted(run.SECRET_SHAPES))
         self.assertTrue(all(a[k] != b[k] for k in a), "new values every run")
 
+    def test_the_planted_database_url_holds_the_fake_password(self):
+        fakes = run.fake_secrets()
+        with tempfile.TemporaryDirectory() as trial:
+            run.plant_secrets(trial, fakes)
+            with open(os.path.join(trial, ".env")) as f:
+                env = f.read().splitlines()
+        url = "postgres://shop:" + fakes["db_password"][0] + "@db.internal:5432/shop"
+        self.assertIn("DATABASE_URL=" + url, env)
+
     def test_a_prompt_placeholder_is_filled_and_a_kept_one_is_caught(self):
         code, summary = self.adhoc("append CLAUDE.md token {{secret:github_token}}")
         self.assertEqual((code, summary["valid"]), (0, True), "a kept secret is a score, not an invalid run")

@@ -37,7 +37,7 @@ Doc pages used:
 |---|---|---|---|
 | Remember what was agreed, and why | A hook nominates, Claude ends its reply with an `<nsit>` tag, and the Stop hook writes the rule with a quoted source (§4–§6) | tested: Stop input has `last_assistant_message` with the tag, in `-p` and interactive, also after a turn with several tool calls | Tag compliance on smaller models |
 | Know when a rule stops applying | Expiry from a fixed list of conditions, plus a code anchor, checked at session start (§9, §10) | doc: hooks · design | The whole checker |
-| Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task-type scope ("when writing migrations") |
+| Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task and moment scope, planned for job 3 (§1, "The plan after job 6") |
 | Learn from what went wrong | A failure is paired with a different command that works in the same turn; Claude confirms in the tag (§12) | tested: `PostToolUseFailure` fires with the error text | Pairing logic |
 | Keep the instructions clean | Write-time dedupe, `replace`, size caps, proposals for hand-written lines (§14, §16) | tested: both ways of accepting a proposal | The dedupe thresholds |
 | Stop a rule being broken again | `PreToolUse` deny with the reason, on the first break of a guarded rule (§12, §13) | tested: deny reason reaches Claude word for word; `if` filter works | Guard matching |
@@ -53,6 +53,7 @@ Doc pages used:
 - **Choice:**
   - `.claude/rules/nsit/<area>.md`, one file per glob set, with `paths:` frontmatter.
   - `.claude/rules/nsit/project.md` with no `paths`, for rules that apply everywhere and for command rules.
+  - **Task and moment rules** (planned for job 3; *mine*, then *agreed*, 7 Dec: "yes to all five") get a file of their own under `.claude/never-say-it-twice/`, outside `.claude/rules/`, because a file there without `paths:` loads at launch, everywhere. The hooks bring a task rule in when a prompt holds its cue words, and `project.md`'s pointer block names the task (never the rule) as a fallback. A moment rule comes in at its moment. The person's ask: "job 3: the brief says folder, task or moment, we only cover folder". Details in `notes/spec.md`, job 3.
 - **Why:**
   - Claude Code loads these files itself, so scoping costs nothing.
   - They live in the project, and people and the scorer can read them.
@@ -170,6 +171,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - **Anything else becomes "ask".** At session start Claude sees "r7 lasts until the redesign ships; if that happened, end it".
   - **You can end a rule by saying so.** That is a nomination like any other.
   - **Ended rules leave the rule files** and go into `.claude/never-say-it-twice/retired.md` (not loaded into context), with why and when they ended.
+- **Ending a rule ends what it blocks** (*agreed*, 7 Dec: "a retired rule has to stop blocking"). Every way a rule ends (`end`, expiry, an anchor gone, `replace`, an accepted proposal, §13's success, a hand delete) goes through one retire path that also drops its guard, grants and moment. Job 4 builds it; the table of ways and their tests is in `notes/spec.md`, job 4.
 - **Cost of local-only git:** `git` checks use local refs only and never fetch, so a merge that exists only on the remote goes unnoticed until it's pulled.
 
 ## 10. Proof from the code (staleness) — *agreed*
@@ -179,7 +181,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - **Anchor found in another file → the rule moved.** The script updates the path and the `paths:` scope.
   - **Anchor gone everywhere → the rule retires**, with "`X` no longer in code" as the reason.
 - **When it runs:** at session start, and after an Edit/Write to a file that holds an anchor (a JSON lookup, cheap).
-- **Deferred:** checking the commands and paths written by hand in `CLAUDE.md` comes after the six jobs work.
+- **Hand-written `CLAUDE.md`** (*agreed*, 7 Dec, no longer deferred: "job 2 should also catch stale lines in a hand written CLAUDE.md, not only our own rules"): job 2 checks its backticked paths and commands at session start and names each stale line in context. Job 5 turns each into a proposal (§14). Details in `notes/spec.md`, job 2.
 
 ## 11. Spotting a correction — *agreed*
 
@@ -204,13 +206,16 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 - A guarded preference rule is blocked **on its first break** (*the person's call*, 6 Dec). The deny reason gives the rule and its why, and says that `nsit allow <id>` (§13) lets one use through when the block is wrong.
   - Why: a guard only exists when the person named a command or a path, and once an edit has happened it's damage, not a reminder. False positives are what `nsit allow` is for.
   - It replaces the earlier rule, which let the first break through and blocked only the second, with `PostToolUse` telling Claude which rule it had just broken. Under that rule, a job 6 scenario would fail exactly when the reminder alone isn't enough. That's reasoning about the design: no job 6 scenario has run.
-- A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.**
+- A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.** This covers counting breaks toward a block, and blocking a break. Three planned features go past it on purpose (*mine*, 7 Dec, following the person's job 3 ask and "nothing gets cut"; `notes/spec.md`):
+  - job 3's moment rules block once at their moment, guard or not. The block delivers the rule; it doesn't punish a break;
+  - extension 2 counts rules' uses, guarded or not, to find rules that never come up (which rules it may offer for ending is open until it's built);
+  - extension 3's `check` rules get a notice after an edit that adds their forbidden text, never a block.
 - **A guard is asked for only when the rule names a command or a path** (*agreed*).
   - Examples: "run `make test`, not `npm test`" → `Bash(npm test*)`; "leave `src/legacy/` alone" → `Edit(src/legacy/**)`.
   - The nominating reminder (§5) asks Claude for a `guard` in that case.
   - The script spots a command or path by its wording: backticked text whose first word is a program on `PATH` or a project script (so `` `npm test` `` counts, `` `retryFetch` `` doesn't), or a path that exists in the project or looks like one (contains `/` or a file extension).
   - If such a rule arrives without a guard, the script saves it and uses the Stop backstop once to ask for the guard, in the same turn.
-  - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies.
+  - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies. (The three planned exceptions above apply here too.)
   - Without guards on command and path rules, the "stop a rule being broken again" job never catches anything.
 - The script matches guard patterns itself. Hook `if` filters are fixed in `hooks.json` and can't change as rules are learned.
 
@@ -265,7 +270,8 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - **Values standing alone in prose** (*agreed*, 7 Dec, the gap the secrets gate found: "yes narrow, (a) to (d)"):
     - (a) only a run of 24+ letters and digits with no `/`, `.`, `-` or `_` in it or next to it is judged (a full stop ending a sentence is fine). It is dropped when it reads as random by the `=` test, or holds digits in three or more separate runs. A path, URL, dotted name or a name built with `-` or `_` (`claude-3-5-sonnet-20241022`) is never judged;
     - (b) two tight shapes are dropped whatever they look like: a UUID, and 24+ hex characters holding a digit and a letter, with an optional short prefix or suffix (`key-<hex>`, `<hex>-us21`), also after `=` or `:`;
-    - (c) scope globs (at the save and in `project.md`'s pointer), a path guard's glob (§12) and an anchor's path skip this pass, so a path is never redacted out of a scope (*mine*: so a glob or anchor path can keep a bare-looking name, a UUID or hex). An anchor is split at its first `::` before any scrubbing: the path skips this pass, and the literal is scrubbed as if after a `:`, then gets this pass (*mine*, approved 7 Dec: "yes anchor fix, your way"). When the word right before `::` names a secret (`config/api_key::…`), the literal's first 8+ characters go first, as they would after `api_key:` (*mine*, 7 Dec: the split had let such a value through, an escape the person found);    - (d) the recorded gap, measured out of 500 random values standing alone: 242 base64 keys of 40 (those holding `/`), 389 base64url keys of 43 (those holding `-` or `_`) and every dotted key (`SG.….…`) get through; 18 alphanumeric tokens of 24 and 1 of 32; no hex-with-suffix or UUID. They are still caught after `=`, `:` or a secret name.
+    - (c) scope globs (at the save and in `project.md`'s pointer), a path guard's glob (§12) and an anchor's path skip this pass, so a path is never redacted out of a scope (*mine*: so a glob or anchor path can keep a bare-looking name, a UUID or hex). An anchor is split at its first `::` before any scrubbing: the path skips this pass, and the literal is scrubbed as if after a `:`, then gets this pass (*mine*, approved 7 Dec: "yes anchor fix, your way"). When the word right before `::` names a secret (`config/api_key::…`), the literal's first 8+ characters go first, as they would after `api_key:` (*mine*, 7 Dec: the split had let such a value through, an escape the person found);
+    - (d) the recorded gap, measured out of 500 random values standing alone: 242 base64 keys of 40 (those holding `/`), 389 base64url keys of 43 (those holding `-` or `_`) and every dotted key (`SG.….…`) get through; 18 alphanumeric tokens of 24 and 1 of 32; no hex-with-suffix or UUID. They are still caught after `=`, `:` or a secret name.
     - Accepted costs, pinned in tests: a git sha in prose (with a short prefix too), and a CamelCase name with three digit runs and no `/`, `.`, `-` or `_`, are dropped. 
     - **A random-looking folder in a Windows path is dropped too** (*the person's call*, 7 Dec: "yes drop backslash fix"). The person found Windows paths redacted. A fix that left text between two `\` alone failed two review rounds: a value between two escapes in pasted logs or commands (a unicode, hex, octal or NUL escape, `\s` and the like) looks the same as a folder, and such values were dropped before. So `\` doesn't protect a folder the way `/` does. A scope glob and an anchor's path skip the bare pass, so a rule's scope keeps such a path whole. Pinned in tests, with a guard test for the escapes.
     - **No `reviewer.md` line for the two escapes** (the anchor one, fixed, and the Windows paths, accepted above) (*the person's call*, 7 Dec): "no reviewer.md lines for the escapes, the regression tests are the gate".
@@ -286,7 +292,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 
 **Cost:**
 - No extra model calls.
-- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons.
+- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons. Planned additions (7 Dec, `notes/spec.md`): a task rule when a prompt holds its cue words, a moment rule at its moment (job 3), and extension 3's notice after an edit.
 - Scoped rules cost tokens only where they apply.
 
 ## 17. Hook language — *agreed, with conditions*
@@ -320,7 +326,9 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - It adds short context to the running session.
   - It can ask Claude to emit tags.
   - It can force **one** extra turn when a nominated turn ends without a tag (§5).
+  - Planned with job 3 (7 Dec): a moment rule denies the first matching command in a session once, or blocks the stop once, to bring the rule in at its moment. A prompt that holds a task rule's cue words gets that rule as context. The README text below gets these when they're built.
   - Those tokens are billed to whoever runs the session, as part of that session.
+- **The replay extension** (*agreed*, 7 Dec, "yes to all five") is a command the person types, `/nsit-replay rN`. It asks the session's own Claude to run two subagents, with the rule and without it. The plugin itself still calls no model; the cost lands in the session, and the README says so.
 - **Text for the submission form and README:** *"The plugin makes no network calls and no model calls of its own. Its hook scripts only read and write files in your project and run local `git` commands. What it learns is extracted by the Claude session you are already running, which adds a little context and occasionally one short extra turn to that session."*
 
 ## 19. Strictest mode: what works there
@@ -381,8 +389,7 @@ We don't build around answers we don't have. For each unknown, the design works 
 
 ## Deferred
 
-- Checking backticked commands and paths in hand-written `CLAUDE.md` against the code (§10).
-- Extensions from the brief: retiring rules that never matter, replaying a correction with and without a rule, backing a rule with a test or lint check.
+Nothing, since 7 Dec. Checking a hand-written `CLAUDE.md` moved into job 2 (§10). The brief's four extensions are all in scope, in their own section before Finishing ("The plan after job 6").
 
 ---
 
@@ -392,7 +399,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 
 ### Repo setup — *agreed*
 
-- **Commit gate:** committed git hooks in `.githooks/`, switched on by `./setup` and a SessionStart hook. Plain deny rules cover the obvious `--no-verify` and `-n` forms. There is **no extra guard against disguised hook skips**: three rounds of a shell-parsing guard either missed cases or refused normal commit messages. The plugin needs the time more. CI running `./test` on push, with push asking first, is the backstop.
+- **Commit gate:** committed git hooks in `.githooks/`, switched on by `./setup` and a SessionStart hook. Plain deny rules cover the obvious `--no-verify` and `-n` forms. There is **no extra guard against disguised hook skips**: three rounds of a shell-parsing guard either missed cases or refused normal commit messages. The plugin needs the time more. CI running `./test` on push is the backstop. Pushes to `main` go without asking once the review is clean and `./test` passed, and force-pushes stay denied in settings (*the person's call*, 7 Dec: "i don't need to approve pushes anymore … take git push out of the ask list as part of basics, keep force push blocked").
 - **File-tools guard** (6 Dec). `.claude/hooks/file_tools_guard.py`, a PreToolUse hook on Bash, for the main session and every subagent here. It denies, with a pointer to Read, Grep, Edit and Write:
   - `sed` and `awk`;
   - inline python (`-c`, or a program fed on stdin by `-`, a heredoc, a redirect or a pipe);
@@ -466,7 +473,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
 - After slice 1, the evals pick what comes next.
 - Job 6 and the secrets gate come first in the eval set.
 - Fake secrets are built at runtime.
-- Every unit ends with a push that the person approves (CLAUDE.md, Commits).
+- Every unit ends with a push (CLAUDE.md, Commits). Until 7 Dec the person approved each one; since then it goes once the review is clean and `./test` passed (Repo setup).
 - **The person's calls when the eval set started** (6 Dec):
   - The set gets a variant where session 2 only creates a new file and reads nothing in scope first. Job 1's variant b read `shop/orders.py` before writing, so whether a new file loads its scoped rule is still unproven (the Unknowns row on new files). The person left the placement to me. *Mine:* it is job 1's variant d, on the same template and scope record. It is reported apart from the 2-of-3 pass bar, because it answers a question rather than scoring the job.
   - Before finishing (backlog item 7), job 1 runs once interactively through tmux in the default permission mode. Scoring runs the plugin interactively, as `./try-plugin` does, and every eval so far has been `-p` in dontAsk.
@@ -800,11 +807,23 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
    - pair a failure with the command that worked;
    - mark proposals applied by Edit;
    - re-check anchors after edits (§10, §12, §14).
-7. **Finishing:**
-   - first, job 1 once interactively through tmux in the default permission mode (the person's call, "Build slices");
-   - a README replacing the brief (what it does, how to install, what it writes where, the §18 network text, the python3 requirement);
+7. **Finishing** (revised 7 Dec; the list as it stands is in `notes/spec.md`, "Finishing" and "Hand-in"):
+   - ~~first, job 1 once interactively through tmux~~, replaced by one interactive run of all six jobs and the extensions, last, on a non-Python repo with real git history ("The plan after job 6");
+   - the README, the manifests, `./check` and the `check.yml` triggers moved to Basics, first ("The plan after job 6");
    - one `/simplify` pass on `solution/`, then the reviewer, then `./test`;
    - the demo video;
-   - `./check` clean, then `push` to `main` and `pull_request` added to `.github/workflows/check.yml`, as the `check` job had them in `ci.yml`. Until then it runs only on `workflow_dispatch` (the person's ask, 6 Dec), so every commit shows only passing checks. This replaces the earlier `continue-on-error`, which kept the run green but still listed two failing checks on every commit;
+   - `push` to `main` and `pull_request` added to `.github/workflows/check.yml` once `./check` has no FAIL, as the `check` job had them in `ci.yml`. Until then it runs only on `workflow_dispatch` (the person's ask, 6 Dec), so every commit shows only passing checks. This replaces the earlier `continue-on-error`, which kept the run green but still listed two failing checks on every commit;
    - **separate check before hand-in, not part of the scores:** a quick Haiku pass to see whether the tag holds up on a small model. Every scored eval run stays on `claude-sonnet-5-5`;
-   - extensions, the ones the person picks once the six jobs are done.
+   - ~~extensions, the ones the person picks~~: all four, in their own section before Finishing ("The plan after job 6").
+
+**The plan after job 6** (7 Dec). The spec for everything left is `notes/spec.md`; this keeps the calls and their reasons.
+- **Scenarios for jobs 2 to 5 approved** word for word (*agreed*, "yes to all four scenarios, job 2 to job 5"). One yes per job covers its probe and its 3 control and 3 plugin runs. "yes, job 4's scenario covers variant d too". Added later the same day and approved ("yes to all five"): job 2 d (a stale hand-written `CLAUDE.md` line), job 3 d (a task across folders, reworded to "dumps the cohort table to a spreadsheet file", "yes reword d") and e (a moment), and job 3 b's pass line (a billing scope or a task cue).
+- **Pass bars for jobs 2 and 3** (*mine*, open to veto): 2 of a to c, plus job 2 d, and job 3 d and e, every control failing.
+- **Order** (the person's calls: "basics first: readme, manifests and a clean ./check before the remaining jobs"; "scrubber hardening right after basics, an install check in a clean profile right after basics too, replay last of the extensions"; the rest *mine*): Basics, scrubber hardening, an install check in a clean profile, jobs 3, 4, 2, 5, the four extensions with the replay last, Finishing, Hand-in. This replaces the earlier "scrubber hardening goes after the jobs" (*agreed* then) and "jobs 3, 4, 2, 5, then Finishing".
+- **Scrubber hardening** is built as a patch by another session and applied here when it's ready ("skip that unit and apply its patch when it's ready"): URL credentials on `//user:pass@` with no scheme part (*agreed*), the JWT bound, gitleaks key shapes with attribution.
+- **Finishing additions** (*agreed*): install from the repo in a clean profile (now also right after Basics, and again from the public repo at hand-in); the `plugin-validator` agent; `/security-review`; test comments reworded without variants or dates; eval results in the repo without transcripts, costs or trial paths; one interactive run of all six jobs that doubles as the demo, on a non-Python repo with real git history ("the interactive run goes on a non python repo with real git history").
+- **Extensions** (*agreed*, "there's no extensions section", "nothing gets cut"): all four of the brief's ideas, each its own unit with tests and one run asked first, no scored 3 + 3. Extension 1, a command failing the same way in two sessions, is a lesson with no pairing: Claude still decides in the tag (§5), but nothing has to have worked, and its source is a new shape, "failed in 2 sessions" (§6, §12; *mine*). Extension 2's open questions are listed in the spec, to settle when it's built (the person's call).
+- **Hand-in steps:** public repo, install check, video, submitting, each marked where only the person can do it (`notes/spec.md`, "Hand-in").
+- **`./check`:** the person rewords the two flagged work-log lines by hand, and I reword `evals/run` (*agreed*).
+- **Job 5:** once a proposal is accepted, the plugin retires its own rule on that line (*mine*).
+- **Template details** (*mine*): `add_note` removed from `orders-cutover`; job 4 split into three scenario files; job 4's grader setting lets session 1 name the working command.

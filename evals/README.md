@@ -161,7 +161,7 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 - **What it is:** `permissions.blockReadsOutsideWorkingDirectories`, plus `/Users/Shared/nsit-trials` as an extra working directory. Read, Grep and Glob outside the repo and the trials folder are refused. So are Bash commands that *name* a path outside them.
 - **Best-effort against Bash.** A command that reaches outside without naming the path (a `cd` first, a variable, a script) isn't caught. There's no Bash sandbox: see probe 2.
 - **Rule that follows:** never `cd`. Run commands from the repo root, and use `git -C` and absolute paths only for other folders, such as trial projects. Otherwise the fence refuses or prompts.
-- **Permission rules match the start of the command.** So the push `ask` rule also has a `git * push *` form, which catches `git -C <dir> push`, `git --no-pager push` and the like. A false match, such as a message containing "push", only costs a prompt. The deny rules cover only the plain, obvious forms; see DECISIONS.md, "Repo setup".
+- **Permission rules match the start of the command.** Until 7 Dec the push `ask` rule had a `git * push *` form, to catch `git -C <dir> push` and the like. The `ask` list was removed on 7 Dec, when pushes stopped needing the person's approval: `git push origin main` is allowed exactly, and the force-push deny rules all start with `git push`, so a commit message mentioning a push can't match them. The deny rules cover only the plain, obvious forms; see DECISIONS.md, "Repo setup".
 
 ## Probe results (6 Dec 2026, Claude Code 2.1.337)
 

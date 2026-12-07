@@ -26,7 +26,7 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 **Every unit:**
 - a failing test first, then `./test` green;
 - a fresh reviewer with nothing open;
-- a commit, then a push you approve.
+- a commit, then a push to `main` without asking, and the CI result reported (your rule since 7 Dec; CLAUDE.md, Commits).
 
 **Eval runs:**
 - scored runs use `claude-sonnet-5-5`, in `/Users/Shared/nsit-trials`;
@@ -73,10 +73,10 @@ The scrubber fixes are done (`8cacb04`).
 - **What grew:** job 3 gets a new rule home, prompt matching, moment delivery and two variants. Job 2 gets a `CLAUDE.md` checker and a scenario file. Job 4 builds the retire path that jobs 2 and 5 reuse. Extensions are new.
 - **Total:** about 26 h of my work, up from about 15 h, with the hardening built by another session.
 - **Against the clock:** from 10:45 UTC on 7 Dec to 08:00 UTC on 9 Dec is about 45 h. That leaves about 19 h for:
-  - your approvals: each unit waits on a push yes, and a night without approvals stops the chain for about 8 h;
+  - your approvals: pushes no longer wait on you (since 7 Dec), but eval runs outside an approved scenario and your calls on open questions still do, and a night without answers can stop the chain;
   - review fix rounds beyond the one per unit that the estimates assume;
   - your demo run and video, about 2 h of yours, after Extensions.
-- **So it fits, but only just.** It needs approvals within about an hour while you're up. If job 5 isn't pushed by 18:00 UTC on 8 Dec, I stop and tell you what's left and what it needs. Nothing is cut.
+- **So it fits, but only just.** It needs your answers within about an hour while you're up. If job 5 isn't pushed by 18:00 UTC on 8 Dec, I stop and tell you what's left and what it needs. Nothing is cut.
 - **Target:** submitted by 06:00 UTC on 9 Dec, two hours before the deadline.
 - **Why this order:**
   - Basics first, then scrubber hardening and the install check, your calls;
@@ -448,6 +448,11 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 
 ## Finishing
 
+- [ ] **Two scrubber gaps**, found in Basics' review (7 Dec), closed by a fresh session with tests first (your call: "the two new gaps do not go into this patch … a fresh session closes them later"):
+  - a secret after a two-character operator (`:=`, `==`, `=>`) under a secret-sounding name can be kept, whole or in part (`dbPassword := "hunter2hunter2"` is kept);
+  - a passphrase after a secret-sounding name can be kept, whole or in part (`password: correct horse battery staple` is kept whole, because its first word is under 8 characters).
+
+  Both are in the README's Known limits until then, and come out of it when they're fixed.
 - [ ] **The "kept: …" receipt** (approved), then one rerun of job 1 a to c, asked first.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
