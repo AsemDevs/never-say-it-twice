@@ -17,6 +17,7 @@ after `make test` failed is a blip, not a lesson, and a guard learned from the p
 """
 
 import contextlib
+import hashlib
 import json
 import os
 import re
@@ -287,18 +288,55 @@ def _named(text, command):
     return len(want) >= 2 and re.search(whole, text) is not None
 
 
-def prompt_names(prompt, command):
-    """Whether the person's prompt names `command`: as rule text does (_named), or, for a one-word command, as a
-    whole word. Any case: people write commands as they like."""
-    if not isinstance(prompt, str) or not prompt:
+# The longest run of words a mark covers; a longer command counts as named when its first _MARK_WORDS words are.
+_MARK_WORDS = 8
+# A longer prompt is marked at both ends, where an instruction sits (a pasted log, then "from now on …"), so the
+# note stays small: at most 2 × _MARK_END × _MARK_WORDS run marks, and _MARK_TICKED backticked spans.
+_MARK_END = 500
+_MARK_TICKED = 200
+_EDGE = "`'\"()[]{}<>,;:.!?"
+
+
+def _words(text):
+    """Lower-case words, split on spaces and backticks, with punctuation at their edges dropped."""
+    out = []
+    for w in text.lower().replace("`", " ").split():
+        w = w.strip(_EDGE)
+        if w:
+            out.append(w)
+    return out
+
+
+def _mark(words):
+    """A short one-way digest of a run of words: the note keeps these, never the words (the person's call, 7 Dec)."""
+    # "replace": a lone surrogate in a prompt must not crash the note (a test pins it)
+    return hashlib.sha256(" ".join(words).encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def prompt_marks(prompt):
+    """What the prompt note keeps so Stop can tell whether the person named a command, with none of the prompt's
+    text: digests of every run of 1 to _MARK_WORDS words, and of each backticked span's leading runs of 2 words or
+    more (`npm test` names `npm test -- --watch`, as in rule text)."""
+    if not isinstance(prompt, str):
+        return {"runs": [], "ticked": []}
+    words = _words(prompt)
+    parts = [words] if len(words) <= 2 * _MARK_END else [words[:_MARK_END], words[-_MARK_END:]]
+    runs = {_mark(p[i : i + n]) for p in parts for n in range(1, _MARK_WORDS + 1) for i in range(len(p) - n + 1)}
+    spans = _TICKED.findall(prompt)
+    spans = spans if len(spans) <= _MARK_TICKED else spans[: _MARK_TICKED // 2] + spans[-_MARK_TICKED // 2 :]
+    ticked = {_mark(_words(span)) for span in spans if len(_words(span)) >= 2}
+    return {"runs": sorted(runs), "ticked": sorted(ticked)}
+
+
+def prompt_names(marks, command):
+    """Whether the prompt the marks came from names `command`, in any case: its words written out whole (a command
+    longer than _MARK_WORDS by its first _MARK_WORDS), or its first two words or more in backticks."""
+    if not isinstance(marks, dict) or not isinstance(command, str):
         return False
-    if _named(prompt, command) or _named(prompt.lower(), command.lower()):
+    want, runs, ticked = _words(command), set(marks.get("runs") or []), set(marks.get("ticked") or [])
+    if want and _mark(want[:_MARK_WORDS]) in runs:
         return True
-    want = command.split()
-    return (
-        len(want) == 1
-        and re.search(r"(?<![\w-])" + re.escape(want[0]) + r"(?![\w-])", prompt, re.IGNORECASE) is not None
-    )
+    return any(_mark(want[:k]) in ticked for k in range(2, len(want) + 1))
 
 
 def pair_for(record, text):

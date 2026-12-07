@@ -131,8 +131,8 @@ def on_prompt(payload):
     note = {
         "prompt_id": _prompt_id(payload),
         "excerpt": nominate.excerpt(prompt),
-        # scrubbed, in the plugin's data folder only: Stop reads which commands the person named (job 4)
-        "prompt": scrub.scrub(prompt),
+        # digests of the prompt's word runs, never its text: Stop checks which commands the person named (job 4)
+        "prompt_marks": lessons.prompt_marks(prompt),
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
         "nominated": nominate.hits(prompt),
@@ -507,7 +507,7 @@ def on_stop(payload, event, kept=None):
         pair = None if forbids else lessons.pair_for(record, a["text"])
         # a tag is never a lesson when the person's prompt this turn names both commands: then it's their rule
         # ("always run make lint and then make test"), whatever failed on the way (the person's call, 7 Dec)
-        if pair and all(lessons.prompt_names(note.get("prompt"), c) for c in pair):
+        if pair and all(lessons.prompt_names(note.get("prompt_marks"), c) for c in pair):
             log(event, "not a lesson: this turn's prompt names both commands")
             pair = None
         if pair:

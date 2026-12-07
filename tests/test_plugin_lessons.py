@@ -700,18 +700,36 @@ class Hooks(Base):
         self.assertIn("not a lesson: this turn's prompt names both commands", self.log())
 
     def test_a_prompt_naming_one_command_still_allows_the_lesson(self):
-        for prompt in ("Run the tests.", "Run make test and tell me what fails."):
-            with self.subTest(prompt=prompt):
-                self.assertFalse(lessons.prompt_names(prompt, "python3 -m unittest"))
-        self.assertTrue(lessons.prompt_names("run `pytest` then MAKE LINT", "make lint"))
-        self.assertTrue(lessons.prompt_names("run pytest first", "pytest"))
-        self.assertFalse(lessons.prompt_names("run pytests first", "pytest"))
+        def names(prompt, command):
+            return lessons.prompt_names(lessons.prompt_marks(prompt), command)
 
-    def test_the_note_keeps_the_prompt_scrubbed(self):
-        fakes = ps.fake_secrets()
-        self.prompt(f"Run make test with token {fakes['github']}.")
-        self.assertNotIn(fakes["github"], json.dumps(self.note()))
-        self.assertIn("Run make test", self.note()["prompt"])
+        for prompt in ("Run the tests.", "Run make test and tell me what fails.", "run python3 -m tests"):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(names(prompt, "python3 -m unittest"))
+        self.assertTrue(names("run `pytest` then MAKE LINT.", "make lint"))
+        self.assertTrue(names("run pytest first", "pytest"))
+        self.assertFalse(names("run pytests first", "pytest"))
+        self.assertFalse(names("run make lint-fix", "make lint"))
+        self.assertTrue(names("use `npm test` here", "npm test -- --watch"))  # backticked, as in rule text
+        self.assertFalse(names("use npm test here", "npm test -- --watch"))
+        self.assertFalse(lessons.prompt_names(None, "make lint"))  # a note from before the marks
+        # review, 7 Dec: a long command written out, and a command named after a long pasted log
+        long_cmd = "python3 -m unittest discover -s tests"
+        self.assertTrue(names(f"From now on run make lint and then {long_cmd}", long_cmd))
+        nine = "a b c d e f g h i"
+        self.assertTrue(names(f"always run {nine} first", nine))
+        log = " ".join(f"line{i} ok" for i in range(2000))
+        self.assertTrue(names(f"{log}\nfrom now on always run make lint and then make test", "make lint"))
+        self.assertTrue(names(f"run make lint first.\n{log}", "make lint"))
+        self.assertLessEqual(len(lessons.prompt_marks(log + " `a b`" * 1000)["ticked"]), 200)
+
+    def test_the_note_keeps_no_prompt_text(self):
+        # the person's call, 7 Dec ("yes keep less"): only digests of the prompt's word runs, never its words
+        self.prompt("From now on run make lint and then make test; the db pw is hunter2xyz")
+        note = json.dumps(self.note())
+        self.assertNotIn("hunter2xyz", note.replace(self.note()["excerpt"], ""))
+        self.assertNotIn("prompt", self.note())
+        self.assertTrue(lessons.prompt_names(self.note()["prompt_marks"], "make lint"))
 
     def test_a_failure_whose_own_command_works_later_is_settled(self):
         """The second fix check after the merge: "always run make lint and then make test" where make lint failed,
