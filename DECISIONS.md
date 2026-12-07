@@ -54,6 +54,13 @@ Doc pages used:
   - `.claude/rules/nsit/<area>.md`, one file per glob set, with `paths:` frontmatter.
   - `.claude/rules/nsit/project.md` with no `paths`, for rules that apply everywhere and for command rules.
   - **Task and moment rules** (planned for job 3; *mine*, then *agreed*, 7 Dec: "yes to all five") get a file of their own under `.claude/never-say-it-twice/`, outside `.claude/rules/`, because a file there without `paths:` loads at launch, everywhere. The hooks bring a task rule in when a prompt holds its cue words, and `project.md`'s pointer block names the task (never the rule) as a fallback. A moment rule comes in at its moment. The person's ask: "job 3: the brief says folder, task or moment, we only cover folder". Details in `notes/spec.md`, job 3.
+  - **Built** (task rules, 7 Dec; details *mine*):
+    - the file is `.claude/never-say-it-twice/tasks.md`, so the own-files guard (§13) already covers it, and a Read of it is allowed;
+    - the tag is `task="cue, words"` with no `scope`, or `scope="*"`. A task with a folder scope stays in that folder's file, which already applies only there;
+    - cue words are lower case, at most 8, each at most 40 characters of letters, digits, spaces, `_` and `-`; anything else refuses the tag. So does a cue the scrubber would change, as written or in upper case, checked before it is lowered (§15; review, 7 Dec: cues were kept and printed unscrubbed);
+    - a cue matches at the start of a word in the prompt, so its other forms count ("export" in "exporting");
+    - the pointer line names the file, the rule's id and its cue words, never the rule;
+    - duplicate checks and `rule_for` (and so guards) read `tasks.md` too. The reminder's example is "whenever you add a migration", not any eval's wording.
 - **Why:**
   - Claude Code loads these files itself, so scoping costs nothing.
   - They live in the project, and people and the scorer can read them.

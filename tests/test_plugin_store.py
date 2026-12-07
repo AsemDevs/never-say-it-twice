@@ -153,6 +153,7 @@ class State(Base):
                 "until": "branch-merged:redesign",
                 "anchor": "src/api/client.ts::retryFetch",
                 "guard": "Bash(npm test*)",
+                "task": None,
             },
         )
 

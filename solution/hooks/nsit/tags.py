@@ -8,6 +8,8 @@ its guard (§12); other verbs are ignored. The hook fills in the source, never C
 
 import re
 
+from . import scrub
+
 _START = re.compile(r"<nsit\s+(?:add\b|guard\s*=)", re.IGNORECASE)
 _TAG = re.compile(
     r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
@@ -21,6 +23,30 @@ _WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
 _GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+$")
 _ROOTED = re.compile(r"(?:^|[{,])/")
 _EVERYWHERE = ("*", "**")
+# A task rule's cue words (job 3): a few short words or phrases naming the kind of work, matched in the prompt.
+_CUE = re.compile(r"^[a-z0-9][a-z0-9 _-]{0,39}$")
+MAX_CUES = 8
+MAX_CUE_WORD = 20
+
+
+def cues(task):
+    """The cue words of a `task` attribute (comma-separated), lower case, or None when it holds none or any is
+    unusable: longer than 40 characters, any word in it longer than 20, holding anything but letters, digits, spaces,
+    `_` and `-`, or anything the scrubber would drop (§15). The scrub runs on the cue as written, in upper case and in
+    the lower case form that is stored: some key shapes match only one case (`AKIA…`, `dapi…`)."""
+    if not isinstance(task, str):
+        return None
+    raw = [" ".join(w.split()) for w in task.split(",") if w.strip()]
+    if any(scrub.scrub(f) != f for w in raw for f in (w, w.upper(), w.lower())):
+        return None
+    words = list(dict.fromkeys(w.lower() for w in raw))
+    if (
+        not words
+        or len(words) > MAX_CUES
+        or not all(_CUE.match(w) and all(len(p) <= MAX_CUE_WORD for p in w.split()) for w in words)
+    ):
+        return None
+    return words
 
 
 def _split_globs(scope):
@@ -105,7 +131,8 @@ def parse(reply):
 
 
 def parse_all(reply):
-    """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard; each guard has
+    """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard, task (cue words
+    or None; a tag with `task` and no `scope` applies everywhere); each guard has
     the rule id and the guard as written; each reject has the raw tag and a reason."""
     reply = reply or ""
     found, closing = _closing_tags(reply)
@@ -129,9 +156,14 @@ def parse_all(reply):
         parts = _WHY.split(m.group(2), maxsplit=1)
         text = parts[0].strip()
         why = parts[1].strip() if len(parts) > 1 else ""
+        task = cues(attrs.get("task")) if "task" in attrs else None
+        if "scope" not in attrs and task:
+            attrs["scope"] = "*"  # a task rule applies to its kind of work wherever it lands
         scope = valid_scope(attrs.get("scope"))
         reason = None
-        if "scope" not in attrs:
+        if "task" in attrs and task is None:
+            reason = "unusable task cue words"
+        elif "scope" not in attrs:
             reason = "no scope"
         elif scope is None:
             reason = "unsafe or empty scope"
@@ -150,6 +182,7 @@ def parse_all(reply):
                 "until": attrs.get("until"),
                 "anchor": attrs.get("anchor"),
                 "guard": attrs.get("guard"),
+                "task": task,
             }
         )
     return adds, guards, rejects

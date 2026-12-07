@@ -2,7 +2,8 @@
 
 - UserPromptSubmit: saves the prompt's excerpt (§6), the date and the prompt_id as this session's note in the
   plugin data folder, and prints the reminder as plain-text context when the prompt may hold a correction (§5).
-  A line `nsit allow rN` records a one-use grant for that guarded rule (§13).
+  A line `nsit allow rN` records a one-use grant for that guarded rule (§13). A task rule whose cue words the
+  prompt holds comes in as context (job 3).
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
   own files (§13), with JSON on stdout.
 - Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
@@ -154,6 +155,21 @@ def on_allow(payload):
         _, message = store.grant(root, rid, session, datetime.date.today().isoformat())
         log("UserPromptSubmit", message)
         lines.append("never-say-it-twice: " + message + ".")
+    return lines
+
+
+def on_task(payload):
+    """Task rules (job 3) whose cue words the prompt holds, as context lines. Read from tasks.md (the `.md` wins)."""
+    prompt = payload.get("prompt")
+    if not isinstance(prompt, str) or not prompt:
+        return []
+    lines = []
+    for r in store.task_rules(_project_root(payload)):
+        # at the start of a word, so a cue's other forms count too ("export" in "exports", "exporting")
+        hit = next((c for c in r["cues"] if re.search(r"(?<!\w)" + re.escape(c), prompt, re.IGNORECASE)), None)
+        if hit:
+            why = f" (why: {r['why']})" if r["why"] else ""
+            lines.append(f"never-say-it-twice: rule {r['id']} applies to this work ({hit}): {r['text']}{why}")
     return lines
 
 
@@ -322,7 +338,11 @@ def main(argv):
         log(event, e)
         return 0
     if event == "UserPromptSubmit":
-        lines = (_safely(event, on_allow, payload) or []) + [_safely(event, on_prompt, payload)]
+        lines = (
+            (_safely(event, on_allow, payload) or [])
+            + (_safely(event, on_task, payload) or [])
+            + [_safely(event, on_prompt, payload)]
+        )
         context = "\n".join(line for line in lines if line)
         if context:
             _write(context)

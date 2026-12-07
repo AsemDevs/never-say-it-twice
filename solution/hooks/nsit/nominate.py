@@ -49,7 +49,9 @@ _FORBIDS = re.compile(
 _TAG_FORM = (
     'one line per rule: <nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is '
     "the project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
-    "everywhere. The tag only records the rule; it doesn't change the task."
+    'everywhere. If the rule is for a kind of work wherever it happens ("whenever you add a migration") rather '
+    'than for certain files, write task="a few cue words for that work, with commas between them" in place of '
+    "scope. The tag only records the rule; it doesn't change the task."
 )
 # "When unsure, keep it" (the person's call, 7 Dec): on Haiku, "…use gateway.dispatch for that one instead" got no
 # tag in 2 of 5 runs, read as a one-off. A plain request with nothing to correct still gets none.

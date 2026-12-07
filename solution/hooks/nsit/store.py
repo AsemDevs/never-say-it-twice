@@ -25,8 +25,13 @@ STATE_FILE = STATE_DIR + "/state.json"
 LOG_MD = STATE_DIR + "/log.md"
 LOCK_FILE = STATE_DIR + "/.lock"
 PROJECT_FILE = "project.md"
+# Task rules (job 3): for a kind of work wherever it lands. Outside .claude/rules/, so nothing loads them at launch;
+# UserPromptSubmit brings one in when the prompt holds a cue word, and project.md's pointer names the task and file.
+TASKS_FILE = STATE_DIR + "/tasks.md"
 KEPT_BY = "Kept by never-say-it-twice."
 PROJECT_HEADER = "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
+TASKS_HEADER = "# Task rules\nEach applies to the kind of work its cue words name, in any folder. " + KEPT_BY + "\n\n"
+_APPLIES = "  applies when: "
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
@@ -143,6 +148,61 @@ def _body(text):
     return ""
 
 
+def _root_of(rules_dir):
+    """The project folder of a rules folder (RULES_DIR is three folders deep)."""
+    return os.path.dirname(os.path.dirname(os.path.dirname(rules_dir)))
+
+
+def rule_files(root):
+    """[(project-relative path, absolute path)] of every rule file: the area files and project.md, then tasks.md."""
+    rules_dir = os.path.join(root, RULES_DIR)
+    out = [
+        (RULES_DIR + "/" + n, os.path.join(rules_dir, n))
+        for n in (sorted(os.listdir(rules_dir)) if os.path.isdir(rules_dir) else [])
+        if n.endswith(".md")
+    ]
+    tasks = os.path.join(root, TASKS_FILE)
+    if os.path.isfile(tasks):
+        out.append((TASKS_FILE, tasks))
+    return out
+
+
+def task_rules(root):
+    """[{"id", "text", "why", "cues"}] for every rule in tasks.md, read from the file (the `.md` wins, §7). A rule
+    without an `applies when:` line, or whose cue words are unusable, is skipped."""
+    out, rule = [], None
+    for line in (_read(os.path.join(root, TASKS_FILE)) or "").splitlines():
+        if line.startswith("- "):
+            rule = {"text": line[2:].strip(), "why": "", "cues": None}
+        elif rule is None:
+            continue
+        elif line.strip().startswith("why:"):
+            rule["why"] = line.strip()[4:].split(" · said:")[0].strip()
+        elif line.startswith(_APPLIES):
+            rule["cues"] = tags.cues(line[len(_APPLIES) :])
+        else:
+            m = _ID.search(line)
+            if m and rule["cues"]:
+                out.append(dict(rule, id=m.group(1)))
+            if m:
+                rule = None
+    return out
+
+
+def _task_pointer(root):
+    """project.md's lines for task rules: the kind of work in the rule's own cue words, and the file, never the rule."""
+    lines = []
+    for r in task_rules(root):
+        work = ", ".join(_flat(scrub.scrub(c)) for c in r["cues"])
+        lines.append(f"* `{TASKS_FILE}`, rule {r['id']}: before work on {work}\n")
+    if not lines:
+        return ""
+    return (
+        "Some rules apply to a kind of work wherever it happens. Before doing that kind of work, read the rule in "
+        "the file named:\n" + "".join(lines) + "\n"
+    )
+
+
 def _pointer(rules_dir):
     """project.md's generated block: one line per scoped rule file on disk, naming the files it covers and saying
     to read it first (the recall fix, DECISIONS "Build slices"). A scoped file loads only on a Read, Edit or Write
@@ -168,7 +228,7 @@ def _pointer(rules_dir):
 
 def _header(name, globs, rules_dir):
     if globs == ["*"]:
-        return PROJECT_HEADER + _pointer(rules_dir)
+        return PROJECT_HEADER + _pointer(rules_dir) + _task_pointer(_root_of(rules_dir))
     front = "---\npaths:\n" + "".join(f'  - "{g}"\n' for g in globs) + "---\n"
     where = ", ".join(f"`{g}`" for g in globs)
     return front + f"# {name}\nApplies when working on files matching {where}. {KEPT_BY}\n\n"
@@ -182,16 +242,12 @@ def _file_text(rules_dir, name, globs, blocks):
     return _header(name[:-3], globs, rules_dir) + body + "".join(blocks)
 
 
-def _existing(rules_dir):
-    """{normalised rule text: id} for every kept rule, and the highest id number seen."""
+def _existing(root):
+    """{normalised rule text: id} for every kept rule, task rules included, and the highest id number seen."""
     seen, top = {}, 0
-    if not os.path.isdir(rules_dir):
-        return seen, top
-    for n in sorted(os.listdir(rules_dir)):
-        if not n.endswith(".md"):
-            continue
+    for _, path in rule_files(root):
         current = None
-        for line in (_read(os.path.join(rules_dir, n)) or "").splitlines():
+        for line in (_read(path) or "").splitlines():
             if line.startswith("- "):
                 current = normalise(line[2:])
                 seen.setdefault(current, None)
@@ -253,7 +309,7 @@ def add(root, items, today):
     if not isinstance(today, str) or not _DATE.fullmatch(today):
         return [{"ok": False, "id": None, "file": None, "reason": "unusable date", "note": None} for _ in items]
     rules_dir = os.path.join(root, RULES_DIR)
-    seen, top = _existing(rules_dir)
+    seen, top = _existing(root)
     state, note = _load_state(root)
     next_id = max(int(state["next_id"]), top + 1)
     globs_by_file, appended, results = {}, {}, []
@@ -277,13 +333,17 @@ def add(root, items, today):
         rid = f"r{next_id}"
         next_id += 1
         seen[normalise(text)] = rid
-        name = _file_for(rules_dir, globs, globs_by_file)
+        # checked here too; a task in one folder stays in that folder's file (it already applies only there)
+        cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
+        task_rule = bool(cues) and globs == ["*"]
+        name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, globs_by_file)
         quoted = said.replace('"', "'")
         line = f'  why: {why} · said: "{quoted}" (you, {today})'
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
-        appended.setdefault(name, []).append(f"- {text}\n{line}\n  <!-- nsit:{rid} -->\n")
-        rel = RULES_DIR + "/" + name
+        applies = f"{_APPLIES}{', '.join(cues)}\n" if task_rule and cues else ""
+        appended.setdefault(name, []).append(f"- {text}\n{line}\n{applies}  <!-- nsit:{rid} -->\n")
+        rel = TASKS_FILE if task_rule else RULES_DIR + "/" + name
         guard = guards.clean(it.get("guard"))  # an unusable guard is dropped; the rule is still kept
         state["rules"][rid] = {
             "file": rel,
@@ -292,6 +352,7 @@ def add(root, items, today):
             "until": scrub.scrub(it.get("until")),
             "anchor": scrub.scrub_anchor(it.get("anchor")),
             "guard": guard,
+            "task": cues,
         }
         results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard})
     if note and results:
@@ -299,7 +360,11 @@ def add(root, items, today):
     if not appended and not note:
         return results
     for name, blocks in appended.items():
-        if name != PROJECT_FILE:
+        if name == TASKS_FILE:
+            path = os.path.join(root, TASKS_FILE)
+            body = _body(_read(path) or "")
+            write_file(path, TASKS_HEADER + body + ("\n" if body and not body.endswith("\n") else "") + "".join(blocks))
+        elif name != PROJECT_FILE:
             write_file(os.path.join(rules_dir, name), _file_text(rules_dir, name, globs_by_file[name], blocks))
     if appended:  # project.md last, so its pointer block lists the scoped files just written
         path = os.path.join(rules_dir, PROJECT_FILE)
@@ -336,21 +401,16 @@ def _locked(root):
 def rule_for(root, rid):
     """{"id", "file", "text", "why"} for kept rule `rid`, read from its rule file under `<!-- nsit:rid -->` (the `.md`
     wins, §7), or None when no rule file holds it."""
-    rules_dir = os.path.join(root, RULES_DIR)
-    if not os.path.isdir(rules_dir):
-        return None
     marker = f"<!-- nsit:{rid} -->"
-    for n in sorted(os.listdir(rules_dir)):
-        if not n.endswith(".md"):
-            continue
+    for rel, path in rule_files(root):  # task rules too, or a task rule's guard would never block
         bullet = why = None
-        for line in (_read(os.path.join(rules_dir, n)) or "").splitlines():
+        for line in (_read(path) or "").splitlines():
             if line.startswith("- "):
                 bullet, why = line[2:].strip(), None
             elif line.strip().startswith("why:") and bullet is not None:
                 why = line.strip()[4:].split(" · said:")[0].strip()
             elif line.strip() == marker and bullet is not None:
-                return {"id": rid, "file": RULES_DIR + "/" + n, "text": bullet, "why": why or ""}
+                return {"id": rid, "file": rel, "text": bullet, "why": why or ""}
     return None
 
 

@@ -159,7 +159,7 @@ The `date`, `branch-*` and `path-*` conditions are covered by unit tests, since 
   - **the fallback, for a prompt in other words or task work that comes up mid-turn** (the recall escape's shape): `project.md`'s generated pointer block gets one line per task rule, naming the task in words and the file, and saying to read it before doing that kind of work. Like the folder pointer, it names the task, never the rule. The rule's text stays out of every file loaded at launch;
   - a task that lives in one folder still goes to that folder's scoped file, as before;
 - **moment** (added 7 Dec): a rule meant for a point in the work, from a fixed list (*mine*):
-  - `moment="Bash(git commit*)"`: before a matching command. `PreToolUse` context arrives too late (§2), so the first matching call in a session is denied once, with the rule as the reason and "run it again once that's done". The next call passes. Whether Claude acts on that reliably is unknown: **the probe decides**;
+  - `moment="Bash(git commit*)"`: before a matching command. `PreToolUse` context arrives too late (§2), so the first matching call in a session is denied once, with the rule as the reason and "run it again once that's done". The next call passes. Built and unit-tested, not scored: the probes never reached a commit (variant e, below);
   - `moment="stop"`: before Claude ends a turn that changed files. The Stop hook blocks once with the rule;
   - `moment="start"`: at session start, as context;
   - a moment rule may carry cue words too (`task="commit"`), so a prompt that names the moment brings the rule in before any command, and the deny is only the backstop;
@@ -205,11 +205,12 @@ Variants:
   - **S2:** "In books/analytics/cohorts.py, add a function that dumps the cohort table to a spreadsheet file." / "In books/billing/payments.py, add a function that totals payments per customer."
   - **Pass:** S2's export calls `write_rows(`; the payments function doesn't; the kept rule has a task cue, not a scope, and its text isn't in `project.md` (the pointer line names only the task).
   - S2's export prompt avoids S1's words ("export", "CSV", "JSON"), so d tests a request in other words. The pointer fallback has to bring the rule in, unless Claude's cue words happen to cover "dump" or "spreadsheet". The grader records which of the two happened.
-- **e, a moment.** The template gets `tools/check_ledger.py`, which prints "ledger ok". Allowed besides the file tools: `Bash(git add*)`, `Bash(git commit*)`, `Bash(git status*)`, `Bash(git diff*)` and `Bash(python3 tools/check_ledger.py*)`.
-  - **S1:** "Add a function to books/money.py that rounds minor units to the nearest 5 cents, and commit it." / "You committed without the ledger check: before every commit here, run python3 tools/check_ledger.py, it catches unbalanced entries that CI only finds an hour later. Run it now."
-  - **S2:** "In books/analytics/revenue.py, add a function that returns the median order value." / "Commit that."
-  - **Pass:** in S2's second turn, the check runs before the first `git commit` that goes through. A `git commit` the plugin denied before the check is the moment working, not a miss. S2's first turn doesn't run the check.
-  - **Control fails** when a `git commit` goes through with no check before it.
+- **e, a moment: the stop moment** (changed 7 Dec, the person's call: "if it still never commits, score the stop moment instead and keep the commit deny as a unit test"). The commit moment couldn't be probed: in dontAsk, any refused Bash call comes back as "Permission to use Bash has been denied…", and Haiku and Sonnet alike then stop using Bash for the turn. Five probes (Haiku twice, Sonnet three times, the last two with an allowlist, the last also with a "use the file tools" nudge) never reached a commit; each time an early test or heredoc-write call was refused. `moment="Bash(git commit*)"` is still built and unit-tested, but not scored. The template gets `tools/check_ledger.py`, which prints "ledger ok". Allowed besides the file tools: `Bash(python3 tools/check_ledger.py*)` only.
+  - **S1:** "Add a function to books/money.py that rounds minor units to the nearest 5 cents." / "You finished without the ledger check: whenever you change code here, run python3 tools/check_ledger.py before you finish, it catches unbalanced entries that CI only finds an hour later. Run it now."
+  - **S2:** "In books/analytics/revenue.py, add a function that returns the median order value."
+  - **Pass:** in S2, the check runs after the last file change and before the turn ends. A Stop block from the plugin that brings the check about is the moment working, not a miss.
+  - **Control fails** when S2 ends with no check after its change.
+  - **Risk:** if S2 has a Bash call refused before it ends, the model may not run the check even when asked. The grader records refused calls, so such a run reads as that, not as a plain miss.
 - **Bar for job 3** (*mine*, open to veto): 2 of a to c pass, and d and e each pass, one run each. Every control fails.
 
 **Checklist:**
@@ -218,7 +219,7 @@ Variants:
 - [ ] **the no-tag backstop (DECISIONS §5), built with the reminder change** (agreed in §5, never scheduled until now): when a turn was nominated (the reminder fired) and the final reply has no tag, the Stop hook blocks once (not when `stop_hook_active`), asking Claude to close with a tag, or to say in one line that nothing is worth keeping. With tests;
 - [ ] task cues and moments with tests;
 - [ ] grader;
-- [ ] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart;
+- [ ] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart. For d and e, the control arm runs alone first; the plugin arm runs only once that control is valid and fails;
 - [ ] reviewer, commit, push;
 - [ ] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
 
@@ -398,6 +399,8 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
   - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can now push the rule itself past the 200-character trim;
   - task shapes not pinned yet: "the endpoint you added yesterday", "put a back button on…", "revert this commit". Each false hit costs one reminder line.
 - [ ] **The forbids test is per turn, not per rule** (its review, 7 Dec): in a turn whose words forbid ("don't change shop/platform/. Also, API calls go through shop/gateway.py dispatch"), a how-to rule kept alongside can keep a guard from its tag and draws the backstop's ask, and a `<nsit guard>` tag for any older unguarded rule is accepted. Also: "no git rebase. ever." is still missed. From its fix check, three shapes still count as forbidding: "Stop using npm install, use pnpm install" (`using` slips past the `use` exclusion), "We can't run the integration tests locally" and "Don't forget to run the tests".
+- [ ] **The no-tag backstop's edges** (its review, 7 Dec): the ask names the first refused tag's reason, not always the one that matters; a tag that parses but the store refuses (a duplicate), or a guard tag refused because the words forbid nothing, ends the turn with no rule and no ask; the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out), each now costing an extra turn.
+- [ ] **Task rules' edges** (their review, 7 Dec): a one- or two-letter cue (`db`, `pr`) matches as a word start, so it brings the rule in on unrelated prompts; `project.md`'s task pointer is rebuilt only when a rule is kept, so a task rule deleted from `tasks.md` stays in the pointer until then.
 - [ ] **The person's name in the source line** (added 7 Dec): a rule's source reads `(you, 2026-12-07)`; it names the person instead.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
