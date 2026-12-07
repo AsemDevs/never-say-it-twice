@@ -117,6 +117,14 @@ class Reminder(unittest.TestCase):
         self.assertIn("A plain request with no correction or preference gets no tag.", r)
         self.assertNotIn("\n", r)  # one line (§5)
 
+    def test_a_kind_of_work_in_any_folder_takes_a_task_cue_not_star(self):
+        """Job 3 d (7 Dec): "whenever you write an export … in any folder" was tagged scope="*" with no cue, so the
+        rule's text went into project.md, which loads in every session (the person's call: "yes task wording")."""
+        r = nominate.REMINDER
+        self.assertIn("or * if it applies to every change.", r)
+        self.assertIn("even when that work can happen in any folder: * is only for a rule about every change.", r)
+        self.assertNotIn("applies everywhere", r)
+
     def test_reminder_names_nothing_project_specific(self):
         for word in ("dispatch", "gateway", "get_json", "shop", "rate", "platform", "nightly"):
             self.assertNotIn(word, nominate.REMINDER)
