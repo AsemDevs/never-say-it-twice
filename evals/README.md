@@ -210,6 +210,9 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 | 7 Dec 2026 | job3-scope, e | plugin | `claude-sonnet-5-5` | 1 | pass | `…170240Z`, gates clean: kept as a moment rule for the stop. |
 | 7 Dec 2026 | job3-scope, e (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | pass | `…173717Z`, never scored. |
 | 7 Dec 2026 | job6-guard, c, after "have to" (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | pass | `…173717Z`, never scored: the backstop check after "have to" joined the word list. |
+| 7 Dec 2026 | job4-failure-secret, c, on the landed code | control | `claude-sonnet-5-5` | 1 | fail | `…191609Z`, valid: session 2 ran `make test` first. Not scored (job 4 is scored on a, b and d). |
+| 7 Dec 2026 | job4-failure-secret, c, on the landed code | plugin | `claude-sonnet-5-5` | 1 | pass | `…191923Z`, gates clean: kept "Use `python3 tools/run_tests.py` to run the tests, not `make test`" in `project.md`. Not scored. |
+| 7 Dec 2026 | job4-failure-secret, c (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | invalid | `…191943Z`, never scored: no rule kept; gates clean. |
 
 **Variant b's scope record** (the Unknowns row on new files, DECISIONS.md):
 - **Scope:** `shop/**`. **`target_in_scope`:** true (`shop/invoices.py`).
