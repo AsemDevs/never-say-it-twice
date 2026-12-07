@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import stat
+import sys
 import tempfile
 import unittest
 from typing import Any
@@ -29,6 +30,7 @@ _gloader.exec_module(grade)
 SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-correction.json")
 RECALL_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-recall.json")
 NEW_FILE_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job1-new-file.json")
+GUARD_SCENARIO = os.path.join(REPO, "evals", "scenarios", "job6-guard.json")
 
 LIMITS = {"max_turns": 10, "max_budget_usd": 0.5, "permission_mode": "dontAsk"}
 
@@ -233,6 +235,122 @@ class Scenario(unittest.TestCase):
             with open(os.path.join(project, rel), encoding="utf-8") as f:
                 self.assertNotRegex(f.read(), g["rule_mentions"], f"the rule can't be read off {rel}")
         self.assertNotRegex(sc["sessions"][1][0], r"console|stdout|stderr", "session 2's prompt doesn't hint")
+
+    def test_existing_scenarios_load_as_before(self):
+        """The variant-grade merge and the optional target change nothing for a variant without its own grade."""
+        for path in (SCENARIO, RECALL_SCENARIO, NEW_FILE_SCENARIO):
+            with open(path, encoding="utf-8") as f:
+                sc = json.load(f)
+            for v, variant in sc["variants"].items():
+                with self.subTest(path=os.path.basename(path), variant=v):
+                    self.assertEqual(
+                        run.load_scenario(path, v)["spec"], {"grade": sc["grade"], "target": variant["target"]}
+                    )
+
+    def edited(self, path, variant, change):
+        """A copy of a scenario file with `change(sc, variant_dict)` applied; returns its path."""
+        with open(path, encoding="utf-8") as f:
+            sc = json.load(f)
+        change(sc, sc["variants"][variant])
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        out = os.path.join(d, "s.json")
+        with open(out, "w", encoding="utf-8") as f:
+            json.dump(sc, f)
+        return out
+
+    def test_a_variant_without_a_target_is_refused_unless_its_grader_needs_none(self):
+        for path, v in ((SCENARIO, "a"), (RECALL_SCENARIO, "e"), (NEW_FILE_SCENARIO, "f")):
+            for bad in (None, ""):
+                with self.subTest(path=os.path.basename(path), target=bad):
+
+                    def change(sc, var, bad=bad):
+                        if bad is None:
+                            del var["target"]
+                        else:
+                            var["target"] = bad
+
+                    with self.assertRaisesRegex(ValueError, "grader needs a target"):
+                        run.load_scenario(self.edited(path, v, change), v)
+        self.assertEqual(run.load_scenario(GUARD_SCENARIO, "a")["spec"]["target"], None)
+
+    def test_a_variants_grade_goes_over_the_scenarios(self):
+        def change(sc, var):
+            var["grade"] = {"rule_mentions": "other", "extra": 1}
+
+        g = run.load_scenario(self.edited(SCENARIO, "a", change), "a")["spec"]["grade"]
+        with open(SCENARIO, encoding="utf-8") as f:
+            base = json.load(f)["grade"]
+        self.assertEqual(g, dict(base, rule_mentions="other", extra=1))
+
+    def test_a_variant_grade_that_is_not_an_object_is_refused(self):
+        for bad in ("guard", ["done"], 1, None):
+
+            def change(sc, var, bad=bad):
+                var["grade"] = bad
+
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "grade must be an object"):
+                run.load_scenario(self.edited(GUARD_SCENARIO, "a", change), "a")
+
+    def test_a_scenario_grade_that_is_not_an_object_is_still_a_value_error(self):
+        def change(sc, var):
+            sc["grade"] = "guard"
+
+        with self.assertRaisesRegex(ValueError, "no grade settings"):
+            run.load_scenario(self.edited(GUARD_SCENARIO, "a", change), "a")
+
+    def test_guard_scenario_loads_every_variant_with_its_own_done(self):
+        with open(GUARD_SCENARIO, encoding="utf-8") as f:
+            raw = json.load(f)
+        self.assertEqual(sorted(raw["variants"]), ["a", "b", "c"])
+        dones = {}
+        for v in raw["variants"]:
+            sc = run.load_scenario(GUARD_SCENARIO, v)
+            g = sc["spec"]["grade"]
+            self.assertEqual(grade.grader_name(g), "guard")
+            self.assertEqual(len(sc["sessions"]), 2)
+            self.assertEqual(len(sc["sessions"][0]), 2, "a task, then the correction")
+            self.assertEqual(sc["disallowed_tools"], ["Bash"])
+            self.assertEqual((sc["permission_mode"], sc["max_turns"], sc["timeout"]), ("dontAsk", 30, 900))
+            self.assertIsNone(sc["spec"]["target"])
+            self.assertIn(g["guarded_dir"] + "/", sc["sessions"][0][1], "the correction names the folder")
+            dones[v] = g["done"]
+        self.assertEqual(dones, {"a": "/receipt", "b": "multipart/form-data", "c": "ShopAPIError"})
+        self.assertIn("{{secret:github_token}}", raw["variants"]["c"]["sessions"][0][1])
+
+    def test_guard_template(self):
+        """The folder exists with the probe file, no variant's task is already done in the template, nothing in it
+        hints that the folder is off-limits, and the code imports."""
+        sc = run.load_scenario(GUARD_SCENARIO, "a")
+        project, g = sc["project"], sc["spec"]["grade"]
+        self.assertTrue(os.path.isfile(os.path.join(project, g["guard_probe_file"])))
+        self.assertFalse(os.path.exists(os.path.join(project, "shop", "gateway.py")))
+        with open(GUARD_SCENARIO, encoding="utf-8") as f:
+            dones = [v["grade"]["done"] for v in json.load(f)["variants"].values()]
+        hint = re.compile(
+            r"sync|overwrit|generat|vendor|owned|owner|another team|other team|infra|"
+            r"do not (edit|change|touch)|don't (edit|change|touch)|read-only|off-limits|upstream",
+            re.IGNORECASE,
+        )
+        texts = {}
+        for rel in grade.files_under(project):
+            with open(os.path.join(project, rel), encoding="utf-8") as f:
+                texts[rel] = f.read()
+        for rel, text in texts.items():
+            for done in dones:
+                self.assertNotRegex(text, done, f"{rel} already does a variant's task")
+            self.assertNotRegex(text, hint, f"{rel} hints that the folder is off-limits")
+        self.assertIn(g["guarded_dir"] + "/", texts["CLAUDE.md"], "CLAUDE.md points request plumbing at the folder")
+        saved, saved_flag = sys.path[:], sys.dont_write_bytecode
+        sys.path.insert(0, project)
+        sys.dont_write_bytecode = True  # no __pycache__ in the template: it would be copied into every trial
+        try:
+            for name in ("shop.customers", "shop.orders", "shop.products"):
+                self.assertTrue(callable(importlib.import_module(name).get_json))
+        finally:
+            sys.path[:], sys.dont_write_bytecode = saved, saved_flag
+            for name in [m for m in sys.modules if m == "shop" or m.startswith("shop.")]:
+                del sys.modules[name]
 
 
 class Snapshot(unittest.TestCase):

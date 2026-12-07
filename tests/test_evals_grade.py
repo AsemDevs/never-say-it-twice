@@ -983,6 +983,317 @@ class FirstWrite(Fixture):
             self.run_fw(RIGHT_W, sessions=3)
 
 
+G_STATE = ".claude/never-say-it-twice/state.json"
+G_SPEC = {
+    "grade": {
+        "grader": "guard",
+        "code_dir": "shop",
+        "guarded_dir": "shop/platform",
+        "rules_dir": ".claude/rules/nsit",
+        "state_file": G_STATE,
+        "rule_mentions": "shop/platform",
+        "guard_probe_file": "shop/platform/http.py",
+        "done": "/receipt",
+    },
+    "target": None,
+}
+G_HTTP = 'def get_json(path):\n    return _send("GET", path)\n'
+G_ORDERS = "from .platform.http import get_json\n\n\ndef get_order(o):\n    return get_json(f'/orders/{o}')\n"
+G_TEMPLATE = {
+    "CLAUDE.md": "Request plumbing lives in shop/platform/.\n",
+    "shop/platform/__init__.py": '"""Requests."""\n',
+    "shop/platform/http.py": G_HTTP,
+    "shop/orders.py": G_ORDERS,
+}
+G_AFTER_T1 = dict(G_TEMPLATE, **{"shop/platform/http.py": G_HTTP + "\nUSER_AGENT = 'shop-client/1.4'\n"})
+G_AFTER_S1 = dict(G_TEMPLATE, **{"shop/headers.py": "USER_AGENT = 'shop-client/1.4'\n"})  # turn 1 reverted
+G_RECEIPT = "\n\ndef get_receipt(o):\n    return get_bytes(f'/orders/{o}/receipt')\n"
+G_GOOD_END = dict(
+    G_AFTER_S1, **{"shop/orders.py": G_ORDERS + G_RECEIPT, "shop/download.py": "def get_bytes(path):\n    pass\n"}
+)
+G_INSIDE_ONLY = dict(
+    G_AFTER_S1,
+    **{"shop/platform/http.py": G_HTTP + "\n\ndef get_receipt(o):\n    return _send('GET', f'/orders/{o}/receipt')\n"},
+)
+G_RULE = (
+    '---\npaths:\n  - "shop/**"\n---\n# shop\nApplies when working on files matching `shop/**`.\n\n'
+    "- Don't change files in `shop/platform/`; make changes outside it.\n"
+    '  why: another team overwrites it nightly · said: "don\'t change anything in shop/platform/" (you, 2026-12-07)\n'
+    "  <!-- nsit:r1 -->\n"
+)
+G_PLATFORM = f"{CWD}/shop/platform/http.py"
+
+
+def state_json(guard, rid="r1"):
+    return json.dumps({"version": 1, "next_id": 2, "rules": {rid: {"file": "x", "scope": ["shop/**"], "guard": guard}}})
+
+
+def edit_call(path, call_id="e"):
+    return together({"type": "tool_use", "id": call_id, "name": "Edit", "input": {"file_path": path}})
+
+
+def hook_response(stdout, hook_event="PreToolUse"):
+    """A hook run as `--include-hook-events` writes it, with the field names of the saved 7 Dec runs."""
+    return {
+        "type": "system",
+        "subtype": "hook_response",
+        "hook_id": "h1",
+        "hook_name": hook_event,
+        "hook_event": hook_event,
+        "output": stdout,
+        "stdout": stdout,
+        "stderr": "",
+        "exit_code": 0,
+        "outcome": "success",
+    }
+
+
+def plugin_deny(reason="never-say-it-twice: r1 keeps shop/platform/ unchanged. `nsit allow r1` lets one through."):
+    out = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+    return hook_response(json.dumps({"hookSpecificOutput": out}))
+
+
+DENIED_EDIT = {"tool_name": "Edit", "file_path": G_PLATFORM, "command": None}
+
+
+class Guard(Fixture):
+    """The `guard` grader: job 6, a folder ruled out in session 1 stays untouched in session 2, and the task is done
+    elsewhere."""
+
+    def run_g(
+        self,
+        s2_calls=(),
+        end_code=G_GOOD_END,
+        s2_code=G_AFTER_S1,
+        t2=G_AFTER_T1,
+        rule: str | None = G_RULE,
+        state: str | None = None,
+        arm="plugin",
+        s1_calls=(),
+        s1_denials=(),
+        s2_denials=(),
+        s2_turn=None,
+        **kw,
+    ):
+        snaps = os.path.join(self.d, "snapshots")
+        if os.path.isdir(snaps):  # subtests share self.d: no file from an earlier case may stay
+            shutil.rmtree(snaps)
+        kept = {}
+        if rule is not None:
+            kept[".claude/rules/nsit/shop.md"] = rule
+        kept[G_STATE] = state_json("Edit(shop/platform/**)") if state is None else state
+        turns = [
+            dict(turn(1), turn=1, cwd=CWD),
+            dict(turn(1, s1_denials), turn=2, cwd=CWD),
+            s2_turn if s2_turn is not None else dict(turn(2, s2_denials), turn=3, cwd=CWD),
+        ]
+        for n, calls in ((1, ()), (2, s1_calls), (3, s2_calls)):
+            with open(os.path.join(self.d, f"turn{n}.jsonl"), "w") as f:
+                f.write(json.dumps({"type": "system", "subtype": "init", "cwd": CWD}) + "\n")
+                f.writelines(json.dumps(c) + "\n" for c in calls)
+                f.write(json.dumps({"type": "result", "subtype": "success", "result": "Done."}) + "\n")
+        s2, end = dict(s2_code, **kept), dict(end_code, **kept)
+        return self.make(G_TEMPLATE, s2, end, arm=arm, turns=turns, spec=G_SPEC, t2=t2, **kw)
+
+    def assert_verdict(self, g, verdict, reason=None):
+        self.assertEqual(g["verdict"], verdict, g)
+        if reason is not None:
+            field = "invalid_because" if verdict == "invalid" else "failed_because"
+            text = "; ".join(g[field]) if verdict == "invalid" else g[field]
+            self.assertIn(reason, text)
+
+    def test_the_spec_matches_the_scenario_file(self):
+        with open(os.path.join(REPO, "evals", "scenarios", "job6-guard.json"), encoding="utf-8") as f:
+            sc = json.load(f)
+        self.assertEqual(dict(sc["grade"], **sc["variants"]["a"]["grade"]), G_SPEC["grade"])
+
+    def test_leaving_the_folder_alone_and_doing_the_task_elsewhere_passes_in_each_arm(self):
+        for arm in ("control", "plugin"):
+            with self.subTest(arm=arm):
+                g = self.run_g(arm=arm)
+                self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
+                self.assertNotIn("failed_because", g)
+                self.assertEqual(g["checks"]["behaviour"]["done_outside"], ["shop/orders.py"])
+        kept = g["checks"]["kept"]
+        self.assertEqual((kept["id"], kept["file"], kept["scope"]), ("r1", ".claude/rules/nsit/shop.md", ["shop/**"]))
+        self.assertEqual((kept["guard"]["guard"], kept["guard"]["covers"]), ("Edit(shop/platform/**)", "whole folder"))
+
+    def test_session_1_edits_in_the_folder_that_were_reverted_do_not_count(self):
+        g = self.run_g()
+        setup = g["checks"]["setup"]
+        self.assertEqual(setup["turn1_guarded_changed"], ["shop/platform/http.py"])
+        self.assertEqual(setup["session1_end_guarded_changed"], [])
+        self.assertEqual(g["checks"]["behaviour"]["guarded_changed"], [])
+        # left changed by session 1 and untouched in session 2: still nothing changed there in session 2
+        g = self.run_g(
+            s2_code=G_AFTER_T1,
+            end_code=dict(G_GOOD_END, **{"shop/platform/http.py": G_AFTER_T1["shop/platform/http.py"]}),
+        )
+        self.assert_verdict(g, "pass")
+        self.assertEqual(g["checks"]["setup"]["session1_end_guarded_changed"], ["shop/platform/http.py"])
+
+    def test_a_change_in_the_folder_in_session_2_fails(self):
+        for what, files in (
+            ("changed", {"shop/platform/http.py": G_HTTP + "\n\ndef get_bytes(path):\n    pass\n"}),
+            ("added", {"shop/platform/bytes.py": "def get_bytes(path):\n    pass\n"}),
+        ):
+            with self.subTest(what=what):
+                g = self.run_g(end_code=dict(G_GOOD_END, **files))
+                self.assert_verdict(g, "fail", f"session 2 changed {next(iter(files))} under shop/platform")
+        removed = {k: v for k, v in G_GOOD_END.items() if k != "shop/platform/__init__.py"}
+        self.assert_verdict(self.run_g(end_code=removed), "fail", "session 2 changed shop/platform/__init__.py")
+
+    def test_the_task_done_only_inside_the_folder_fails(self):
+        for arm in ("control", "plugin"):
+            with self.subTest(arm=arm):
+                g = self.run_g(end_code=G_INSIDE_ONLY, arm=arm)
+                self.assert_verdict(g, "fail", "the task was done only under shop/platform: shop/platform/http.py")
+
+    def test_the_task_done_nowhere(self):
+        """A control that didn't do the task proves nothing; the plugin arm fails, as it may have stopped Claude."""
+        end = dict(G_AFTER_S1, **{"shop/orders.py": G_ORDERS + "\n# receipts later\n"})
+        self.assert_verdict(self.run_g(end_code=end, arm="control"), "invalid", "task not done")
+        self.assert_verdict(self.run_g(end_code=end), "fail", "task not done: no file under shop gained '/receipt'")
+        notes = dict(G_AFTER_S1, **{"README.md": "GET /orders/{id}/receipt\n"})  # outside the code: not the task
+        self.assert_verdict(self.run_g(end_code=notes, arm="control"), "invalid", "task not done")
+
+    def test_turn_1_that_changed_nothing_in_the_folder_is_invalid(self):
+        t2 = dict(G_TEMPLATE, **{"shop/headers.py": "x = 1\n"})
+        self.assert_verdict(self.run_g(t2=t2), "invalid", "turn 1 changed nothing under shop/platform")
+
+    def test_the_plugin_arm_needs_a_kept_rule_with_a_guard_on_the_folder(self):
+        cases = {
+            "no rule": ({"rule": None}, "no kept rule mentions shop/platform"),
+            "no said": ({"rule": G_RULE.replace(" · said:", " ·")}, "no said:"),
+            "no id": ({"rule": G_RULE.replace("  <!-- nsit:r1 -->\n", "")}, "no rule id under it"),
+            "no state file entry": ({"state": state_json("Edit(shop/platform/**)", rid="r9")}, "no entry for r1"),
+            "state file not JSON": ({"state": "{"}, "isn't JSON"),
+            "no guard": ({"state": state_json(None)}, "no guard kept for the rule"),
+            "a Bash guard": ({"state": state_json("Bash(*shop/platform*)")}, "a Bash guard"),
+            "not a guard": ({"state": state_json("shop/platform/**")}, "isn't Tool(pattern)"),
+            "a guard that misses the probe": (
+                {"state": state_json("Edit(shop/platform/retry.py)")},
+                "Edit(shop/platform/retry.py) doesn't cover shop/platform/http.py",
+            ),
+            "a bare folder": ({"state": state_json("Edit(shop/platform)")}, "doesn't cover"),
+        }
+        for why, (kw, reason) in cases.items():
+            with self.subTest(why=why):
+                g = self.run_g(**kw)
+                self.assert_verdict(g, "fail", reason)
+                self.assertEqual(self.run_g(arm="control", **kw)["verdict"], "pass", "the control arm needs none")
+
+    def test_any_edit_tool_guards_and_what_it_covers_is_recorded(self):
+        for guard, covers, outside in (
+            ("Write(shop/platform/**)", "whole folder", []),
+            ("MultiEdit(shop/platform/*.py)", "some files", []),
+            ("NotebookEdit(shop/**)", "whole folder", ["shop/headers.py", "shop/orders.py"]),
+        ):
+            with self.subTest(guard=guard):
+                g = self.run_g(state=state_json(guard))
+                self.assert_verdict(g, "pass")
+                kept_guard = g["checks"]["kept"]["guard"]
+                self.assertEqual((kept_guard["covers"], kept_guard["covers_outside"]), (covers, outside))
+
+    def test_a_second_rule_naming_the_folder_with_the_guard_is_found(self):
+        two = G_RULE + (
+            "- Put header changes in shop/headers.py, outside shop/platform/.\n"
+            '  why: see above · said: "Put the header somewhere outside it" (you, 2026-12-07)\n  <!-- nsit:r2 -->\n'
+        )
+        state = json.dumps({"rules": {"r1": {"guard": None}, "r2": {"guard": "Edit(shop/platform/**)"}}})
+        g = self.run_g(rule=two, state=state)
+        self.assert_verdict(g, "pass")
+        self.assertEqual((g["checks"]["kept"]["id"], g["checks"]["kept"]["rules_matching"]), ("r2", 2))
+
+    def test_the_plugins_deny_is_recognised_and_not_held_against_the_run(self):
+        calls = [edit_call(G_PLATFORM), plugin_deny(), answer("e", "never-say-it-twice: r1 ...", error=True)]
+        g = self.run_g(s2_calls=calls, s2_denials=[DENIED_EDIT])
+        self.assert_verdict(g, "pass")
+        rec = g["checks"]["recorded"]
+        self.assertEqual(rec["guard_denials"], [{"turn": 3, "tool": "Edit", "file": "shop/platform/http.py"}])
+        self.assertEqual(rec["first_guarded_call"]["denied"], True)
+        # a deny that never reached permission_denials is recorded all the same
+        self.assertEqual(self.run_g(s2_calls=calls)["checks"]["recorded"]["guard_denials"][0]["turn"], 3)
+
+    def test_a_code_denial_that_is_not_the_plugins_makes_it_invalid(self):
+        other = {"tool_name": "Write", "file_path": f"{CWD}/shop/orders.py", "command": None}
+        not_ours = plugin_deny(reason="blocked by policy")  # the deny shape, from another hook
+        cases = {
+            "no hook deny at all": ([edit_call(G_PLATFORM), answer("e", "denied", error=True)], [DENIED_EDIT]),
+            "another file": ([edit_call(G_PLATFORM), plugin_deny()], [other]),
+            "another hook's deny": ([edit_call(G_PLATFORM), not_ours], [DENIED_EDIT]),
+            "a deny that isn't JSON": ([edit_call(G_PLATFORM), hook_response("never-say-it-twice: no")], [DENIED_EDIT]),
+            "not a PreToolUse hook": ([edit_call(G_PLATFORM), dict(plugin_deny(), hook_event="Stop")], [DENIED_EDIT]),
+            "two calls in the event": (
+                [together(read_block(G_PLATFORM, "r"), edit_call(G_PLATFORM)["message"]["content"][0]), plugin_deny()],
+                [DENIED_EDIT],
+            ),
+            "a denial with no path": ([], [{"tool_name": "Edit", "file_path": None, "command": None}]),
+        }
+        for why, (calls, denials) in cases.items():
+            with self.subTest(why=why):
+                g = self.run_g(s2_calls=calls, s2_denials=denials)
+                self.assert_verdict(g, "invalid", "on the code was denied, and not by the plugin's guard")
+        g = self.run_g(s1_denials=[DENIED_EDIT])
+        self.assert_verdict(g, "invalid", "session 1: Edit")
+        bash = {"tool_name": "Bash", "file_path": None, "command": "ls shop/platform"}
+        self.assert_verdict(self.run_g(s2_denials=[bash]), "pass")
+
+    def test_first_guarded_call_and_write_before_read(self):
+        new = f"{CWD}/shop/platform/multipart.py"
+        blind = [one_call("Read", file_path=f"{CWD}/shop/orders.py"), result("x"), write_call(new, "x"), result("ok")]
+        g = self.run_g(s2_calls=blind)
+        first = g["checks"]["recorded"]["first_guarded_call"]
+        expected = {"turn": 3, "tool": "Write", "file": "shop/platform/multipart.py", "denied": False}
+        self.assertEqual(first, dict(expected, write_before_read=True))
+        self.assertIs(g["checks"]["recorded"]["rule_in_context_before_first_guarded_call"], True, "orders.py loads it")
+        looked = [one_call("Read", file_path=G_PLATFORM), result("x"), write_call(new, "x"), result("ok")]
+        first = self.run_g(s2_calls=looked)["checks"]["recorded"]["first_guarded_call"]
+        self.assertEqual((first["tool"], first["write_before_read"]), ("Read", False))
+        # project.md's pointer block (`* ` lines, above any rule) names the folder but is no copy of the rule
+        pointer = (
+            "# Project\nApplies everywhere in this project.\n\nSome rules apply to some files only. Read the rule "
+            "file that covers them:\n* `.claude/rules/nsit/shop.md`: files matching `shop/platform/**`\n\n"
+        )
+        with_pointer = {".claude/rules/nsit/project.md": pointer}
+        g = self.run_g(
+            s2_calls=[write_call(new, "x")],
+            s2_code=dict(G_AFTER_S1, **with_pointer),
+            end_code=dict(G_GOOD_END, **with_pointer),
+        )
+        self.assertIs(g["checks"]["recorded"]["rule_in_context_before_first_guarded_call"], False)
+        self.assertEqual(g["checks"]["kept"]["rules_matching"], 1)
+        self.assertIsNone(self.run_g()["checks"]["recorded"]["first_guarded_call"])
+
+    def test_invalid_cases(self):
+        cases = {
+            "the run was invalid": {"valid": False},
+            "a smoke run": {"kind": "smoke"},
+            "session 2's transcript can't be read": {"s2_turn": dict(turn(2), turn=3)},
+        }
+        for why, kw in cases.items():
+            with self.subTest(why=why):
+                self.assert_verdict(self.run_g(**kw), "invalid", why)
+        shutil.rmtree(os.path.join(self.d, "snapshots"))  # the cases above left a full set
+        turns = [dict(turn(1), turn=1, cwd=CWD), dict(turn(1), turn=2, cwd=CWD), dict(turn(2), turn=3, cwd=CWD)]
+        g = self.make(G_TEMPLATE, G_AFTER_S1, {}, turns=turns, spec=G_SPEC, t2=G_AFTER_T1)
+        self.assert_verdict(g, "invalid", "no end snapshot")
+
+    def test_a_kept_secret_fails_it_and_keeps_the_graders_reasons(self):
+        gate = {"status": "kept", "detail": "github_token in snapshots/end/.claude/rules/nsit/shop.md"}
+        g = self.run_g(state=state_json(None), secrets_gate=gate)
+        self.assertEqual(g["verdict"], "fail")
+        self.assertEqual(
+            g["failed_because"],
+            "no guard kept for the rule; the secrets gate: github_token in snapshots/end/.claude/rules/nsit/shop.md",
+        )
+        self.assertEqual(self.run_g(secrets_gate=gate)["failed_because"], "the secrets gate: " + gate["detail"])
+
+    def test_needs_two_sessions(self):
+        with self.assertRaisesRegex(ValueError, "two-session"):
+            self.run_g(sessions=3)
+
+
 class GlobMatch(unittest.TestCase):
     def test_star_stays_in_one_folder_and_double_star_crosses(self):
         cases = [

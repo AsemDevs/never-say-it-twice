@@ -1,19 +1,29 @@
 """The rule store (DECISIONS §1, §7, §8): rule files in `.claude/rules/nsit/`, machine fields in
 `.claude/never-say-it-twice/state.json`. Only hook scripts write here (§3).
 
-Slice 1: `add` only, refusing exact duplicates on normalised text. `until`, `anchor` and `guard` are stored raw
-(scrubbed) and unused until a later slice needs them.
+`add` refuses exact duplicates on normalised text. `until` and `anchor` are stored raw (scrubbed) and unused until
+a later slice needs them. `guard` is checked (guards.clean) and read by the PreToolUse hook (§12); `set_guard`
+fills a missing one, and one-use grants (`nsit allow rN`, §13) are kept in state.json and logged in log.md.
 """
 
+import contextlib
 import json
 import os
 import re
 import tempfile
 
-from . import scrub, tags
+from . import guards, scrub, tags
+
+try:
+    import fcntl
+except ImportError:  # not on every platform: the plugin still runs, and grants go without a lock (_locked)
+    fcntl = None
 
 RULES_DIR = ".claude/rules/nsit"
-STATE_FILE = ".claude/never-say-it-twice/state.json"
+STATE_DIR = ".claude/never-say-it-twice"
+STATE_FILE = STATE_DIR + "/state.json"
+LOG_MD = STATE_DIR + "/log.md"
+LOCK_FILE = STATE_DIR + "/.lock"
 PROJECT_FILE = "project.md"
 KEPT_BY = "Kept by never-say-it-twice."
 PROJECT_HEADER = "# Project\nApplies everywhere in this project. " + KEPT_BY + "\n\n"
@@ -274,15 +284,16 @@ def add(root, items, today):
             line += " · until: " + _one_line(it["until"])
         appended.setdefault(name, []).append(f"- {text}\n{line}\n  <!-- nsit:{rid} -->\n")
         rel = RULES_DIR + "/" + name
+        guard = guards.clean(it.get("guard"))  # an unusable guard is dropped; the rule is still kept
         state["rules"][rid] = {
             "file": rel,
             "scope": globs,
             "added": today,
             "until": scrub.scrub(it.get("until")),
             "anchor": scrub.scrub_anchor(it.get("anchor")),
-            "guard": scrub.scrub(it.get("guard")),
+            "guard": guard,
         }
-        results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None})
+        results.append({"ok": True, "id": rid, "file": rel, "reason": None, "note": None, "guard": guard})
     if note and results:
         results[0]["note"] = note
     if not appended and not note:
@@ -298,3 +309,141 @@ def add(root, items, today):
     state["next_id"] = next_id
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
     return results
+
+
+def _write_state(root, state):
+    write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
+
+
+@contextlib.contextmanager
+def _locked(root):
+    """One writer at a time for the read-change-write of a grant: tool calls made together can run their
+    PreToolUse hooks at the same time, and one grant must let only one of them through. Where Python has no
+    `fcntl`, there is no lock: two calls made together could then share one grant (accepted)."""
+    path = os.path.join(root, LOCK_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if fcntl is None:
+        yield
+        return
+    with open(path, "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
+def rule_for(root, rid):
+    """{"id", "file", "text", "why"} for kept rule `rid`, read from its rule file under `<!-- nsit:rid -->` (the `.md`
+    wins, §7), or None when no rule file holds it."""
+    rules_dir = os.path.join(root, RULES_DIR)
+    if not os.path.isdir(rules_dir):
+        return None
+    marker = f"<!-- nsit:{rid} -->"
+    for n in sorted(os.listdir(rules_dir)):
+        if not n.endswith(".md"):
+            continue
+        bullet = why = None
+        for line in (_read(os.path.join(rules_dir, n)) or "").splitlines():
+            if line.startswith("- "):
+                bullet, why = line[2:].strip(), None
+            elif line.strip().startswith("why:") and bullet is not None:
+                why = line.strip()[4:].split(" · said:")[0].strip()
+            elif line.strip() == marker and bullet is not None:
+                return {"id": rid, "file": RULES_DIR + "/" + n, "text": bullet, "why": why or ""}
+    return None
+
+
+def read_state(root):
+    """state.json as it is, for a reader that must not change anything (the PreToolUse hook): {} when there is
+    none. Raises ValueError when it can't be read; the Stop hook's next save sets it aside."""
+    try:
+        text = _read(os.path.join(root, STATE_FILE), errors="strict")
+        state = json.loads(text) if text else {}
+    except UnicodeDecodeError as e:
+        raise ValueError(str(e))
+    if not isinstance(state, dict) or not isinstance(state.get("rules", {}), dict):
+        raise ValueError("state.json is not a state object")  # noqa: TRY004  logged by name, as in _load_state
+    return state
+
+
+def guarded(root):
+    """[(rid, parsed guard)] for every rule in state.json with a usable guard. An entry whose rule file no longer
+    holds it is left for the caller to check with rule_for, only when its guard matches: reading every rule file on
+    every tool call would cost more than the check."""
+    out = []
+    for rid, entry in sorted(read_state(root).get("rules", {}).items()):
+        parsed = guards.parse(entry.get("guard")) if isinstance(entry, dict) else None
+        if parsed is not None:
+            out.append((rid, parsed))
+    return out
+
+
+def set_guard(root, rid, guard):
+    """Give kept rule `rid` a guard. Only a rule without one: a tag never changes or removes a guard, so Claude
+    can't disarm one. Returns (ok, message)."""
+    clean = guards.clean(guard)
+    if clean is None:
+        return False, f"guard for {rid} refused: not a usable guard"
+    found = rule_for(root, rid)
+    if found is None:
+        return False, f"guard for {rid} refused: no kept rule {rid}"
+    with _locked(root):
+        state, note = _load_state(root)
+        entry = state["rules"].get(rid)
+        if not isinstance(entry, dict):  # a lost entry (DECISIONS, "Known and accepted"): rebuilt from the file
+            entry = state["rules"][rid] = {"file": found["file"]}
+        if entry.get("guard"):
+            return False, f"guard for {rid} refused: it has one already"
+        entry["guard"] = clean
+        _write_state(root, state)
+    return True, (note + "; " if note else "") + f"guard {clean} kept for {rid}"
+
+
+def _log_md(root, line, today):
+    """Append one scrubbed line to log.md, the person-readable record of grants (§13)."""
+    path = os.path.join(root, LOG_MD)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    new = not os.path.exists(path)
+    with open(path, "a", encoding="utf-8", errors="replace") as f:
+        if new:
+            f.write("# never-say-it-twice log\n\n")
+        f.write(f"- {today}: {_one_line(line)}\n")
+
+
+def _grants(state):
+    """state.json's grants, {} when it has none or they aren't an object."""
+    grants = state.get("grants")
+    return grants if isinstance(grants, dict) else {}
+
+
+def grant(root, rid, session_id, today):
+    """Record a one-use grant for guarded rule `rid` in this session (`nsit allow rN`, §13). Returns (ok, message)
+    for the context line."""
+    found = rule_for(root, rid)
+    with _locked(root):
+        state, _ = _load_state(root)
+        entry = state["rules"].get(rid)
+        if found is None or not isinstance(entry, dict) or guards.parse(entry.get("guard")) is None:
+            return False, f"there is no guarded rule {rid}, so there is nothing to allow"
+        grants = _grants(state)
+        grants[rid] = {"session": session_id, "date": today}
+        state["grants"] = grants
+        _write_state(root, state)
+        _log_md(root, f"{rid}: one use allowed by the person (`nsit allow {rid}`)", today)
+    return True, f"one use of {rid} is allowed: the next action its guard would block goes through once"
+
+
+def take_grant(root, rid, session_id, what, today):
+    """Use up this session's grant for `rid`, if there is one. True when the action may go through."""
+    with _locked(root):
+        state, _ = _load_state(root)
+        grants = _grants(state)
+        g = grants.get(rid)
+        if not isinstance(g, dict) or g.get("session") != session_id:
+            return False
+        del grants[rid]
+        state["grants"] = grants
+        _write_state(root, state)
+        _log_md(root, f"{rid}: the allowed use went to {what}", today)
+    return True

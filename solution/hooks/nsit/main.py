@@ -2,11 +2,16 @@
 
 - UserPromptSubmit: saves the prompt's excerpt (§6), the date and the prompt_id as this session's note in the
   plugin data folder, and prints the reminder as plain-text context when the prompt may hold a correction (§5).
+  A line `nsit allow rN` records a one-use grant for that guarded rule (§13).
+- PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
+  own files (§13), with JSON on stdout.
 - Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
-  excerpt as their source, in one store call, so each rule file is written once per turn (§8).
+  excerpt as their source, in one store call, so each rule file is written once per turn (§8). A `guard` tag fills
+  a missing guard. A rule kept this turn that names a command or a path without a guard blocks the stop once.
 
-It never blocks: everything is caught, logged as one scrubbed line to stderr and `$CLAUDE_PLUGIN_DATA/nsit.log`,
-and it exits 0. Only the reminder goes to stdout, which Claude sees; Claude never sees an exit-0 hook's stderr.
+It never blocks by accident: everything is caught, logged as one scrubbed line to stderr and
+`$CLAUDE_PLUGIN_DATA/nsit.log`, and it exits 0. stdout carries only what Claude should see: the context lines, a
+deny, or a stop block. Claude never sees an exit-0 hook's stderr.
 """
 
 import datetime
@@ -24,7 +29,7 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import nominate, scrub, store, tags
+    from nsit import guards, nominate, scrub, store, tags
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -33,6 +38,17 @@ LOG_FILE = "nsit.log"
 SESSIONS_DIR = "sessions"
 # The session id becomes a file name, so it must have this shape.
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+# `nsit allow r3` on a line of its own, any case, with an optional full stop (§13).
+_ALLOW = re.compile(r"^[ \t]*nsit[ \t]+allow[ \t]+(r[1-9]\d{0,8})[ \t]*\.?[ \t]*$", re.IGNORECASE | re.MULTILINE)
+OWN_DIRS = (store.RULES_DIR, store.STATE_DIR)
+# A plain look at the plugin's files, or a git command that leaves the working files as they are (`git add` and
+# `git commit` change only the index and history, so the rules can be committed).
+_LOOK = re.compile(r"(?:cat|head|tail|ls|grep|wc|git (?:add|commit|diff|status|log|show|ls-files|blame|grep))(?: .*)?")
+OWN_REASON = (
+    "never-say-it-twice: only its own hooks write the rule files (.claude/rules/nsit/) and its state "
+    "(.claude/never-say-it-twice/). To keep a rule, end your reply with an <nsit add> tag; to look at a rule file, "
+    "use Read."
+)
 
 
 class Skip(Exception):
@@ -120,15 +136,102 @@ def _load_note(payload):
     return note
 
 
+def on_allow(payload):
+    """`nsit allow rN` on a line of its own (§13): a one-use grant for this session. Returns the context lines."""
+    prompt = payload.get("prompt")
+    ids = list(dict.fromkeys(m.lower() for m in _ALLOW.findall(prompt))) if isinstance(prompt, str) else []
+    if not ids:
+        return []
+    session = payload.get("session_id")
+    if not isinstance(session, str) or not _SESSION_ID.fullmatch(session):
+        raise Skip("unusable session_id; no grant recorded")
+    root = _project_root(payload)
+    lines = []
+    for rid in ids:
+        _, message = store.grant(root, rid, session, datetime.date.today().isoformat())
+        log("UserPromptSubmit", message)
+        lines.append("never-say-it-twice: " + message + ".")
+    return lines
+
+
+def _what(tool, tool_input, root):
+    """A tool call in a few words, for log.md. Scrubbed before it is cut: a cut can leave too little of a secret
+    for the scrubber to recognise."""
+    if tool == "Bash":
+        return "Bash: " + " ".join(scrub.scrub(str(tool_input.get("command") or "")).split())[:120]
+    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    return f"{tool} {guards.project_relative(path, root) or path}"
+
+
+def _own_files(tool, tool_input, root):
+    """The deny reason when a call would change the plugin's own files (§13), else None. A file tool on them is
+    denied; so is a Bash call naming them, unless it is one plain look (`cat`, `head`, `tail`, `ls`, `grep`, `wc`)
+    or a git command that leaves the working files alone (`git add`, `commit`, `diff`, `status`, `log`, `show`,
+    `ls-files`, `blame`, `grep`), with no redirect, pipe, list or substitution. Best-effort: a command can hide a
+    path. `nsit allow` never lifts it."""
+    if tool in guards.FILE_TOOLS:
+        rel = guards.project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
+        if rel and any(rel == d or rel.startswith(d + "/") for d in OWN_DIRS):
+            return OWN_REASON
+    command = tool_input.get("command")
+    if tool != "Bash" or not isinstance(command, str) or not any(d in command for d in OWN_DIRS):
+        return None
+    plain_look = not any(c in command for c in "<>|;&`$\n") and _LOOK.fullmatch(" ".join(command.split()))
+    return None if plain_look else OWN_REASON
+
+
+def on_pretool(payload):
+    """The deny reason when the call breaks a guarded rule (§12) or would change the plugin's own files (§13),
+    else None. A guarded break with this session's grant goes through once and uses it up."""
+    tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
+    if not isinstance(tool, str) or not isinstance(tool_input, dict):
+        raise Skip("the input has no tool call")
+    root = _project_root(payload)
+    reason = _own_files(tool, tool_input, root)
+    if reason:
+        return reason
+    try:
+        kept = store.guarded(root)
+    except (OSError, ValueError) as e:
+        raise Skip(f"state.json can't be read ({type(e).__name__}); no guard checked")
+    session = payload.get("session_id")
+    for rid, parsed in kept:
+        if not guards.matches(parsed, tool, tool_input, root):
+            continue
+        rule = store.rule_for(root, rid)
+        if rule is None:  # its rule file no longer holds it: the .md wins (§7)
+            continue
+        today = datetime.date.today().isoformat()
+        if (
+            isinstance(session, str)
+            and session
+            and store.take_grant(root, rid, session, _what(tool, tool_input, root), today)
+        ):
+            log("PreToolUse", f"{rid}: its one allowed use went through")
+            continue
+        log("PreToolUse", f"denied {tool} by {rid}")
+        why = f" (why: {rule['why']})" if rule["why"] else ""
+        return (
+            f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}. "
+            f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+        )
+    return None
+
+
 def on_stop(payload, event):
+    """Keeps the closing tags' rules and guards. Returns the reason to block the stop once (§5, §12) when a rule
+    kept this turn names a command or a path and has no guard, else None."""
     reply = payload.get("last_assistant_message")
     if not isinstance(reply, str):
         raise Skip("the input has no last_assistant_message; nothing kept")
-    adds, rejects = tags.parse(reply)
+    adds, guard_tags, rejects = tags.parse_all(reply)
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
+    # A guard tag only adds a block to a rule without one, so it needs no prompt note: it can't widen anything.
+    for g in guard_tags:
+        log(event, store.set_guard(_project_root(payload), g["id"], g["guard"])[1])
     if not adds:
-        return
+        return None
     note = _load_note(payload)
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")
@@ -138,16 +241,48 @@ def on_stop(payload, event):
         results = store.add(root, items, note["date"])
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
-    for r in results:
+    unguarded = []
+    for a, r in zip(adds, results):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
+        if r["ok"] and a.get("guard") and not r["guard"]:
+            log(event, f"guard for {r['id']} dropped: not a usable guard")
+        if r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
+            unguarded.append(r["id"])
+    if not unguarded or payload.get("stop_hook_active") is True:
+        return None
+    ids = ", ".join(unguarded)
+    example = unguarded[0]
+    return (
+        f"never-say-it-twice: the rule you just kept ({ids}) names a command or a path but has no guard. If it "
+        "forbids running that command or changing those files, end your reply with "
+        f'<nsit guard="{example}">Bash(the command *)</nsit> or <nsit guard="{example}">Edit(glob of the files)'
+        "</nsit> (one per rule), so a break can be blocked. If it forbids nothing like that, just say in one line "
+        "that it needs no guard."
+    )
+
+
+def _safely(event, handler, payload):
+    """handler(payload), or None when it skips or crashes: logged, scrubbed, no traceback. A crash never blocks
+    (§17): nothing is printed, so a PreToolUse call is allowed and a stop goes through."""
+    try:
+        return handler(payload)
+    except Skip as e:
+        log(event, e)
+    except Exception as e:  # noqa: BLE001  a crash never blocks (§17)
+        log(event, f"crashed: {type(e).__name__}: {e}")
+    return None
+
+
+def _write(text):
+    sys.stdout.buffer.write((text + "\n").encode("utf-8", "replace"))
 
 
 def main(argv):
     event = argv[1] if len(argv) > 1 else "(none)"
     try:
-        if event not in ("UserPromptSubmit", "Stop"):
+        if event not in ("UserPromptSubmit", "PreToolUse", "Stop"):
             raise Skip("unknown event")
         try:
             payload = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
@@ -155,16 +290,23 @@ def main(argv):
             raise Skip("the input is not JSON")
         if not isinstance(payload, dict):
             raise Skip("the input is not a JSON object")
-        if event == "UserPromptSubmit":
-            context = on_prompt(payload)
-            if context:
-                sys.stdout.buffer.write((context + "\n").encode("utf-8"))
-        else:
-            on_stop(payload, event)
     except Skip as e:
         log(event, e)
-    except Exception as e:  # noqa: BLE001  a crash never blocks (§17): logged, scrubbed, no traceback
-        log(event, f"crashed: {type(e).__name__}: {e}")
+        return 0
+    if event == "UserPromptSubmit":
+        lines = (_safely(event, on_allow, payload) or []) + [_safely(event, on_prompt, payload)]
+        context = "\n".join(line for line in lines if line)
+        if context:
+            _write(context)
+    elif event == "PreToolUse":
+        reason = _safely(event, on_pretool, payload)
+        if reason:
+            decision = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+            _write(json.dumps({"hookSpecificOutput": decision}))
+    else:
+        reason = _safely(event, lambda p: on_stop(p, event), payload)
+        if reason:
+            _write(json.dumps({"decision": "block", "reason": reason}))
     return 0
 
 

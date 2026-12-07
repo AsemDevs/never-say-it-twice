@@ -418,7 +418,17 @@ def load_scenario(path, variant):
     project = os.path.join(REPO, sc["project"])
     if not os.path.isdir(project):
         raise ValueError(f"template project {sc['project']} not found")
-    grade_module().grader_name(sc["grade"])  # a misspelt grader is caught before the run is paid for
+    # a variant's own grade settings (job 6's `done` pattern) go over the scenario's; the variant's keys win
+    extra = v.get("grade", {})
+    if not isinstance(extra, dict):
+        # ValueError, not TypeError: main() reports a bad scenario file by catching ValueError
+        raise ValueError(f"variant {variant!r}: grade must be an object")  # noqa: TRY004
+    g = dict(sc["grade"], **extra) if isinstance(sc["grade"], dict) else sc["grade"]
+    grades = grade_module()
+    name = grades.grader_name(g)  # a misspelt grader is caught before the run is paid for
+    target = v.get("target")
+    if name not in grades.NO_TARGET and not (isinstance(target, str) and target):
+        raise ValueError(f"variant {variant!r}: the {name} grader needs a target, the file session 2 should change")
     denied = sc.get("disallowed_tools")
     names = isinstance(denied, list) and denied and all(isinstance(t, str) and t for t in denied)
     if denied is not None and not names:
@@ -433,7 +443,7 @@ def load_scenario(path, variant):
         "max_turns": sc["max_turns"],
         "max_budget_usd": float(sc["max_budget_usd"]),
         "timeout": sc["timeout_s"],
-        "spec": {"grade": sc["grade"], "target": v["target"]},
+        "spec": {"grade": g, "target": target},  # None only for a grader in NO_TARGET (job 6)
     }
 
 

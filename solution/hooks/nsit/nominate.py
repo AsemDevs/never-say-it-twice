@@ -23,8 +23,9 @@ REMINDER = (
     "preference (not a one-off for this task only), end your final reply with one line per rule: "
     '<nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is the '
     "project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
-    "everywhere. The tag only records the rule; it doesn't change the task. If nothing here is worth keeping, "
-    "add no tag."
+    'everywhere. If the rule forbids running a command or changing certain files, add guard="Bash(the command *)" '
+    'or guard="Edit(glob of those files)" to the tag, so a break can be blocked. The tag only records the rule; it '
+    "doesn't change the task. If nothing here is worth keeping, add no tag."
 )
 
 

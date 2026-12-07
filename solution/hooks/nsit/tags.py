@@ -2,16 +2,19 @@
 
 Only the tags that close the reply count: one after another at its very end, with nothing but whitespace between
 them. A tag earlier in the reply (quoted from a file, inside a code fence, followed by more text) is refused, so
-text Claude merely shows can't plant a rule. Slice 1 knows only `add`; other verbs are ignored. The hook fills in
-the source, never Claude.
+text Claude merely shows can't plant a rule. It knows `add`, and `guard`, which gives a rule kept without a guard
+its guard (§12); other verbs are ignored. The hook fills in the source, never Claude.
 """
 
 import re
 
-_START = re.compile(r"<nsit\s+add\b", re.IGNORECASE)
+_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=)", re.IGNORECASE)
 _TAG = re.compile(
     r"""<nsit\s+add\b((?:\s+\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
 )
+# `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask)
+_GUARD_TAG = re.compile(r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
+_RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
@@ -59,8 +62,11 @@ def valid_globs(globs):
 
 
 def _closing_tags(reply):
-    """[(start, match or None)] for every `<nsit add`, and the set of starts that belong to the closing block."""
-    found = [(s.start(), _TAG.match(reply, s.start())) for s in _START.finditer(reply)]
+    """[(start, match or None)] for every `<nsit add` or `<nsit guard=`, and the set of starts that belong to the
+    closing block."""
+    found = [
+        (s.start(), _TAG.match(reply, s.start()) or _GUARD_TAG.match(reply, s.start())) for s in _START.finditer(reply)
+    ]
     closing, boundary = set(), len(reply.rstrip())
     for start, m in reversed(found):
         end = m.end() if m else None
@@ -75,11 +81,17 @@ def _closing_tags(reply):
 
 
 def parse(reply):
-    """(adds, rejects): each add has scope (list of globs), text, why, until, anchor, guard; each reject has the
-    raw tag and a reason."""
+    """(adds, rejects): parse_all without the guard tags."""
+    adds, _, rejects = parse_all(reply)
+    return adds, rejects
+
+
+def parse_all(reply):
+    """(adds, guards, rejects): each add has scope (list of globs), text, why, until, anchor, guard; each guard has
+    the rule id and the guard as written; each reject has the raw tag and a reason."""
     reply = reply or ""
     found, closing = _closing_tags(reply)
-    adds, rejects = [], []
+    adds, guards, rejects = [], [], []
     for start, m in found:
         raw = m.group(0) if m else reply[start : start + 200]
         if start not in closing:
@@ -87,6 +99,13 @@ def parse(reply):
             continue
         if m is None:
             rejects.append({"tag": raw, "reason": "malformed tag"})
+            continue
+        if m.re is _GUARD_TAG:
+            rid = (m.group(1) or m.group(2) or "").strip()
+            if not _RULE_ID.fullmatch(rid) or not m.group(3).strip():
+                rejects.append({"tag": raw, "reason": "a guard tag needs a rule id and a guard"})
+            else:
+                guards.append({"id": rid, "guard": m.group(3).strip()})
             continue
         attrs = {k.lower(): a or b for k, a, b in _ATTR.findall(m.group(1))}  # unmatched quote style is ""
         parts = _WHY.split(m.group(2), maxsplit=1)
@@ -115,4 +134,4 @@ def parse(reply):
                 "guard": attrs.get("guard"),
             }
         )
-    return adds, rejects
+    return adds, guards, rejects

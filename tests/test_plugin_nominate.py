@@ -99,8 +99,14 @@ class Reminder(unittest.TestCase):
         self.assertNotIn("\n", r)  # one line (§5)
 
     def test_reminder_names_nothing_project_specific(self):
-        for word in ("dispatch", "gateway", "get_json", "shop", "rate"):
+        for word in ("dispatch", "gateway", "get_json", "shop", "rate", "platform", "nightly"):
             self.assertNotIn(word, nominate.REMINDER)
+
+    def test_reminder_asks_for_a_guard_only_for_a_forbidden_command_or_files(self):
+        r = nominate.REMINDER
+        self.assertIn("forbids running a command or changing certain files", r)
+        self.assertIn('guard="Bash(', r)
+        self.assertIn('guard="Edit(', r)
 
 
 if __name__ == "__main__":

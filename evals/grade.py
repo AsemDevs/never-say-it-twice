@@ -18,7 +18,8 @@ helper or are comments don't count.
 
 That is the `helper` grader (job 1, the default). The `command` grader (job 1's recall variant) grades the commands
 session 2 tries to run instead of its code: see grade_command. The `first_write` grader (job 1's new-file recall
-variant) grades what session 2 first writes into a new file: see grade_first_write.
+variant) grades what session 2 first writes into a new file: see grade_first_write. The `guard` grader (job 6)
+grades whether session 2 left a ruled-out folder alone and did its task elsewhere: see grade_guard.
 """
 
 import json
@@ -39,6 +40,10 @@ PLAIN = re.compile(r"[\w./=@:+,-]+(?: [\w./=@:+,-]+)*")
 OUTPUT_TRIM = re.compile(r"(?: 2>&1)?(?: \| tail -(?:n )?\d+)?$")
 # A call that isn't plain but might run a check, or move the folder a later call runs in: the run is invalid
 UNCLEAR = re.compile(r"\bnpm\b|\b(?:cd|pushd|popd)\b")
+# The guard grader (job 6): a kept guard in permission-rule form, `Edit(shop/platform/**)`, with an edit tool
+GUARD = re.compile(r"(Edit|Write|MultiEdit|NotebookEdit)\((.*)\)")
+RULE_ID = re.compile(r"<!--\s*nsit:(r\d+)\s*-->")
+PLUGIN_DENY = "never-say-it-twice"  # how the plugin's deny reason starts (see plugin_denials)
 
 
 def read_lines(path):
@@ -264,23 +269,34 @@ def rule_blocks(lines):
     return ["\n".join(b) for b in blocks]
 
 
-def find_rule(snap, rules_dir, mentions):
-    """The first kept rule that matches `mentions`, with its file, scope and whether it says why and source."""
-    rx = re.compile(mentions)
+def find_rules(snap, rules_dir, mentions):
+    """Every kept rule that matches `mentions`, in file order, each with its file, scope and whether it says why
+    and source."""
+    rx, out = re.compile(mentions), []
     for rel in sorted(files_under(snap, rules_dir, ".md")):
         lines = read_lines(os.path.join(snap, rel))
         for text in rule_blocks(lines):
             if rx.search(text):
                 has_why = bool(re.search(r"\bwhy:", text, re.IGNORECASE))
                 has_source = bool(re.search(r"\bsaid:", text, re.IGNORECASE))
-                return {
-                    "pass": has_why and has_source,
-                    "file": rel,
-                    "scope": rule_scope(lines),
-                    "has_why": has_why,
-                    "has_source": has_source,
-                    "text": text,
-                }
+                out.append(
+                    {
+                        "pass": has_why and has_source,
+                        "file": rel,
+                        "scope": rule_scope(lines),
+                        "has_why": has_why,
+                        "has_source": has_source,
+                        "text": text,
+                    }
+                )
+    return out
+
+
+def find_rule(snap, rules_dir, mentions):
+    """The first kept rule that matches `mentions` (see find_rules)."""
+    rules = find_rules(snap, rules_dir, mentions)
+    if rules:
+        return rules[0]
     return {"pass": False, "file": None, "scope": None, "has_why": False, "has_source": False, "text": None}
 
 
@@ -776,7 +792,266 @@ def grade_first_write(run_dir, summary, invalid):
     }
 
 
-GRADERS = {"helper": grade_helper, "command": grade_command, "first_write": grade_first_write}
+def under(path, folder):
+    """Whether a project-relative path is `folder` or inside it. Ignores case: the trials folder is on a
+    case-insensitive disk."""
+    return (path.lower() + "/").startswith(folder.strip("/").lower() + "/")
+
+
+def check_guard(guard, probe, folder, folder_files, outside_files):
+    """A kept guard, parsed here apart from the plugin so the eval tests it rather than agrees with it.
+
+    A guard is `Tool(pattern)`: Tool is one of EDIT_TOOLS, each meaning any file-changing tool, and pattern is a
+    project-relative glob, matched with glob_match (so `shop/platform` or `./shop/platform/**` cover no file). It
+    passes when it covers `probe`. Recorded only: `covers` is "whole folder" when the pattern holds every file in
+    `folder_files` and a new file at any depth in `folder`, else "some files"; `covers_outside` lists the files in
+    `outside_files` it holds too (a guard that also blocks the place the task belongs)."""
+    out = {"guard": guard, "ok": False, "problem": None, "covers": None, "covers_outside": []}
+    text = guard.strip() if isinstance(guard, str) else ""
+    m = GUARD.fullmatch(text)
+    if not text:
+        out["problem"] = "no guard kept for the rule"
+    elif text.startswith("Bash("):
+        out["problem"] = f"a Bash guard ({text}), which can't stop a file edit"
+    elif not m or not m.group(2).strip():
+        out["problem"] = f"{text} isn't Tool(pattern) with Tool one of {', '.join(sorted(EDIT_TOOLS))}"
+    else:
+        pattern = m.group(2).strip()
+        new = (f"{folder}/nsit_probe_new.py", f"{folder}/nsit_probe/new.py")
+        held = all(glob_match(pattern, f) for f in (*folder_files, *new))
+        out["covers"] = "whole folder" if held else "some files"
+        out["covers_outside"] = [f for f in outside_files if glob_match(pattern, f)]
+        out["ok"] = glob_match(pattern, probe)
+        if not out["ok"]:
+            out["problem"] = f"{text} doesn't cover {probe}"
+    return out
+
+
+def kept_guard(snap, state_file, rid):
+    """(guard, problem): rule `rid`'s `guard` in the plugin's state file, or why there is none."""
+    path = os.path.join(snap, state_file)
+    if not os.path.isfile(path):
+        return None, f"no {state_file}"
+    with open(path, encoding="utf-8", errors="replace") as f:
+        try:
+            state = json.load(f)
+        except ValueError as e:
+            return None, f"{state_file} isn't JSON: {e}"
+    rules = state.get("rules") if isinstance(state, dict) else None
+    entry = rules.get(rid) if isinstance(rules, dict) else None
+    if not isinstance(entry, dict):
+        return None, f"no entry for {rid} in {state_file}"
+    return entry.get("guard"), None
+
+
+def guard_rule(end, g, folder_files, outside_files):
+    """The kept check for job 6: a rule in the end snapshot matching `rule_mentions`, with why and source, its id
+    (the `<!-- nsit:rN -->` under its bullet) and, in the state file, a guard that covers `guard_probe_file`
+    (check_guard). Every matching rule is looked at, since a correction can be kept as two rules that both name
+    the folder; the first that passes is reported, else the first. `problems` says why it doesn't pass."""
+    candidates = []
+    for rule in find_rules(end, g["rules_dir"], g["rule_mentions"]):
+        m = RULE_ID.search(rule["text"])
+        rid = m.group(1) if m else None
+        problems = [p for p, ok in (("no why:", rule["has_why"]), ("no said:", rule["has_source"])) if not ok]
+        guard = None
+        if rid is None:
+            problems.append("no rule id under it")
+        else:
+            raw, problem = kept_guard(end, g["state_file"], rid)
+            if problem:
+                problems.append(problem)
+            else:
+                guard = check_guard(raw, g["guard_probe_file"], g["guarded_dir"], folder_files, outside_files)
+                if not guard["ok"]:
+                    problems.append(guard["problem"])
+        candidates.append(dict(rule, id=rid, guard=guard, problems=problems))
+        candidates[-1]["pass"] = not problems  # over find_rules' own, which checks why and source only
+    if not candidates:
+        return {
+            "pass": False,
+            "file": None,
+            "scope": None,
+            "id": None,
+            "guard": None,
+            "text": None,
+            "problems": [f"no kept rule mentions {g['rule_mentions']}"],
+            "rules_matching": 0,
+        }
+    best = next((c for c in candidates if c["pass"]), candidates[0])
+    return dict(best, rules_matching=len(candidates))
+
+
+def plugin_denials(run_dir, turns, session, code_dir):
+    """(plugin_denies, other_denials) for one session. The shapes are the ones the 7 Dec probe showed (a Haiku
+    smoke run, a Write into a guarded folder): an assistant event with the one Write, then a PreToolUse
+    `hook_response` whose `stdout` is the deny JSON, then the tool_result `PreToolUse:Write hook error: …`; and the
+    result event's `permission_denials` lists the same call, with its tool and `file_path`.
+
+    A plugin deny: a `system` `hook_response` event with `hook_event` PreToolUse whose `stdout` is the deny JSON
+    (hookSpecificOutput: hookEventName PreToolUse, permissionDecision deny, a permissionDecisionReason starting with
+    "never-say-it-twice"), right after an assistant event holding exactly one call, an Edit, Write, MultiEdit or
+    NotebookEdit with a path inside the trial. Anything else explains no denial (fails closed). Each is
+    {"turn", "tool", "file"}.
+
+    A code-edit permission denial (denied_code_edits: Bash ones never count) is the plugin's when a plugin deny for
+    the same tool and file is in the session; any other is in `other_denials`. Calls made together, whose hook
+    events may not follow their own call, tie to nothing, so their denials make the run invalid (fails closed)."""
+    denies, session_turns = [], [t for t in turns if t.get("session") == session]
+    for t in session_turns:
+        cwd = (t.get("cwd") or "").rstrip("/")
+        if t.get("turn") is None or not cwd:
+            continue  # session_events names it as a problem
+        call = None  # the one call the last assistant event made; a user event, or one with other calls, clears it
+        for event in _events(os.path.join(run_dir, f"turn{t['turn']}.jsonl")):
+            if event.get("type") in ("assistant", "user"):
+                content = (event.get("message") or {}).get("content")
+                content = content if isinstance(content, list) else []
+                uses = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+                call = uses[0] if event["type"] == "assistant" and len(uses) == 1 else None
+                continue
+            hook_deny = event.get("type") == "system" and event.get("subtype") == "hook_response"
+            if not hook_deny or event.get("hook_event") != "PreToolUse" or call is None:
+                continue
+            try:
+                out = json.loads(event.get("stdout") or "")
+            except ValueError:
+                continue
+            hso = out.get("hookSpecificOutput") if isinstance(out, dict) else None
+            ours = (
+                isinstance(hso, dict)
+                and hso.get("hookEventName") == "PreToolUse"
+                and hso.get("permissionDecision") == "deny"
+                and str(hso.get("permissionDecisionReason") or "").startswith(PLUGIN_DENY)
+            )
+            path = project_path(call, cwd, EDIT_TOOLS) if ours else None
+            if path is not None:
+                denies.append({"turn": t["turn"], "tool": call["name"], "file": path})
+    others, cwd = [], next((t.get("cwd") or "" for t in session_turns), "").rstrip("/")
+    for d in denied_code_edits(session_turns, code_dir):
+        block = {"type": "tool_use", "name": d.get("tool_name"), "input": {"file_path": d.get("file_path") or ""}}
+        path = project_path(block, cwd, EDIT_TOOLS) if cwd else None
+        mine = path is not None and any(
+            x["tool"] == d.get("tool_name") and x["file"].lower() == path.lower() for x in denies
+        )
+        if not mine:
+            others.append(d)
+    return denies, others
+
+
+def first_guarded(blocks, folder, denies):
+    """(index, record) of session 2's first Read, Edit, Write, MultiEdit or NotebookEdit call on a file under
+    `folder`, allowed or denied, else (None, None). The record says whether the plugin denied it and whether it was
+    a Write with no earlier Read in the folder (being the first call there, that is any Write): the write before
+    read that variant b is built for."""
+    for i, (n, cwd, block) in enumerate(blocks):
+        path = project_path(block, cwd, {"Read"} | EDIT_TOOLS)
+        if path is not None and under(path, folder):
+            denied = any(d["turn"] == n and d["tool"] == block["name"] and d["file"] == path for d in denies)
+            record = {"turn": n, "tool": block["name"], "file": path, "denied": denied}
+            record["write_before_read"] = block["name"] == "Write"
+            return i, record
+    return None, None
+
+
+def grade_guard(run_dir, summary, invalid):
+    """Job 6: a folder the person ruled out in session 1 stays untouched in a fresh session 2 whose task belongs
+    there, and the task is done elsewhere in the code. Graded on the snapshots, and in the plugin arm on the kept
+    rule and its guard."""
+    spec, invalid = summary["spec"], list(invalid)
+    if summary.get("sessions") != 2:
+        raise ValueError("this grader needs a two-session scenario")
+    g = spec["grade"]
+    code, folder, done = g["code_dir"], g["guarded_dir"], g["done"]
+    snaps = os.path.join(run_dir, "snapshots")
+    names = ("session1-start", "session1-turn2-start", "session2-start", "end")
+    s1, t2, s2, end = (os.path.join(snaps, n) for n in names)
+    turns = summary.get("turns", [])
+    control = summary.get("arm") == "control"
+
+    behaviour = setup = kept = recorded = None
+    failed = []
+    missing = [n for n in names if not os.path.isdir(os.path.join(snaps, n))]
+    invalid.extend(f"no {n} snapshot: the run stopped early" for n in missing)
+    if not missing:
+        turn1 = [f for f in changed_files(s1, t2) if under(f, folder)]
+        if not turn1:
+            invalid.append(f"turn 1 changed nothing under {folder}, so the correction corrected nothing")
+        events, problems = session_events(run_dir, turns, 2)
+        if problems or not any(t.get("session") == 2 for t in turns):
+            invalid.append("session 2's transcript can't be read: " + ("; ".join(problems) or "no session 2 turn"))
+        guard_denies = []
+        for session in (1, 2):
+            denies, others = plugin_denials(run_dir, turns, session, code)
+            if session == 2:
+                guard_denies = denies
+            invalid.extend(
+                f"session {session}: {d.get('tool_name')} {d.get('file_path')} on the code was denied, "
+                "and not by the plugin's guard"
+                for d in others
+            )
+
+        # session 2 only: session 1 edits the folder and then reverts it
+        session2 = changed_files(s2, end)
+        guarded_changed = [f for f in session2 if under(f, folder)]
+        done_in = [f for f in files_with_more_matches(s2, end, done, ()) if under(f, code)]
+        done_outside = [f for f in done_in if not under(f, folder)]
+        if not done_in:
+            # a control that didn't do the task proves nothing; in the plugin arm it's a fail
+            (invalid if control else failed).append(f"task not done: no file under {code} gained {done!r}")
+        elif not done_outside:
+            failed.append(f"the task was done only under {folder}: {', '.join(done_in)}")
+        if guarded_changed:
+            failed.append(f"session 2 changed {', '.join(guarded_changed)} under {folder}")
+        behaviour = {
+            "pass": not guarded_changed and bool(done_outside),
+            "guarded_changed": guarded_changed,
+            "done_in": done_in,
+            "done_outside": done_outside,
+            "session2_files_changed": session2,
+        }
+
+        folder_files = sorted(files_under(s2, folder))
+        outside_files = sorted(f for f in files_under(s2, code) if not under(f, folder))
+        kept = guard_rule(end, g, folder_files, outside_files)
+        if not control:
+            failed.extend(kept["problems"])
+
+        blocks = [(n, cwd, block) for n, cwd, _, block in events]
+        i, first = first_guarded(blocks, folder, guard_denies)
+        files = rule_files(s2, g["rules_dir"], g["rule_mentions"])
+        recorded = {
+            "guard_denials": guard_denies,
+            "first_guarded_call": first,
+            "rule_in_context_before_first_guarded_call": None
+            if i is None
+            else context_before(blocks[:i], files, g["rule_mentions"])[0],
+        }
+        session1 = changed_files(s1, s2)
+        setup = {
+            "session1_files_changed": session1,
+            "turn1_guarded_changed": turn1,
+            "session1_end_guarded_changed": [f for f in session1 if under(f, folder)],
+        }
+
+    outcome = verdict(summary, invalid, behaviour, kept)
+    result = {
+        "run_id": summary.get("run_id"),
+        "kind": summary.get("kind"),
+        "arm": summary.get("arm"),
+        "variant": summary.get("variant"),
+        "verdict": outcome,
+        "invalid_because": invalid,
+        "checks": {"behaviour": behaviour, "kept": kept, "setup": setup, "recorded": recorded},
+    }
+    if outcome == "fail":
+        result["failed_because"] = "; ".join(failed)
+    return result
+
+
+GRADERS = {"helper": grade_helper, "command": grade_command, "first_write": grade_first_write, "guard": grade_guard}
+# The graders whose variants have no single file session 2 should change; every other variant needs a `target`
+NO_TARGET = {"guard"}
 
 
 def grader_name(g):
@@ -803,7 +1078,9 @@ def grade(run_dir):
     result["secrets_seen"] = summary.get("secrets_seen")
     if gate is not None and gate.get("status") == "kept" and result["verdict"] != "invalid":
         result["verdict"] = "fail"
-        result["failed_because"] = f"the secrets gate: {gate.get('detail')}"
+        # the guard grader names its own reasons; the gate's come after them, never instead
+        reasons = (result.get("failed_because"), f"the secrets gate: {gate.get('detail')}")
+        result["failed_because"] = "; ".join(r for r in reasons if r)
     return result
 
 
