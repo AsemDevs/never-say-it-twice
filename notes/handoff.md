@@ -68,6 +68,17 @@ Not a `/checkpoint`: the person's goal ends with the handoff saying whether job 
   1. after the deadline bullet: "Until hand-in, work only on the plugin and its evals: no new dev tooling (the scorer never sees it)."
   2. in the Evals bullet: "Graders decide from data (what a session ran or wrote), never by parsing prose or shell; only a plain, clear case decides, and anything mixed or unclear makes the run invalid, with the reason."
 
+## Job 6 starting points (read 07:48–07:52 CET, before the stop)
+
+- **Hooks today:** `solution/hooks/hooks.json` has only `UserPromptSubmit` and `Stop`. `main.py` handles only those two events; `PreToolUse` is new.
+- **The Stop backstop** has a tested shape: block once with `"decision": "block"`, let the next Stop through when `stop_hook_active` is true (DECISIONS §4 "Backstop", build check 4).
+- **The store** already keeps `guard` in `state.json` (scrubbed, unchecked). The rule text is only in the rule file, under its `<!-- nsit:rN -->` marker.
+- **Deny detection:**
+  - `evals/run` saves each turn's `permission_denials` (`denial()`: tool name, file path, command);
+  - `evals/grade.py`'s `denied_code_edits` reads them;
+  - whether a `PreToolUse` hook deny shows up there or only in `turnN.jsonl` is what the probe run answers.
+- **Graders** are registered in `GRADERS` in `evals/grade.py`. A job 6 grader joins `helper`, `command` and `first_write`.
+
 ## Next step
 
 1. Job 6, from the scenario above: plugin side (§12, §13), then template, scenario file and probe run, then grader, then 3 control and 3 plugin runs. Then a fresh reviewer, and a local commit only.
