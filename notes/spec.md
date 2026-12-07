@@ -214,10 +214,10 @@ Variants:
 
 **Checklist:**
 - [ ] probe;
-- [ ] reminder change with tests;
+- [ ] reminder change with tests. It also fixes a correction getting no tag on Haiku: job 1 c, "…Use gateway.dispatch for that one instead.", had no tag in 2 of 5 Haiku runs (7 Dec). The reminder leans to keeping when unsure. Job 1 c reruns on Haiku 3 times after the change;
 - [ ] task cues and moments with tests;
 - [ ] grader;
-- [ ] 5 + 5 runs (a to e);
+- [ ] 5 + 5 runs (a to e), plus one Haiku plugin run per variant, reported apart;
 - [ ] reviewer, commit, push;
 - [ ] job 3's part of the README updated (task and moment rules, where they live, and the three new interruptions).
 
@@ -395,6 +395,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The widened word list's edges** (its review, 7 Dec):
   - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can now push the rule itself past the 200-character trim;
   - task shapes not pinned yet: "the endpoint you added yesterday", "put a back button on…", "revert this commit". Each false hit costs one reminder line.
+- [ ] **The forbids test is per turn, not per rule** (its review, 7 Dec): in a turn whose words forbid ("don't change shop/platform/. Also, API calls go through shop/gateway.py dispatch"), a how-to rule kept alongside can keep a guard from its tag and draws the backstop's ask, and a `<nsit guard>` tag for any older unguarded rule is accepted. Also: "no git rebase. ever." is still missed.
 - [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.

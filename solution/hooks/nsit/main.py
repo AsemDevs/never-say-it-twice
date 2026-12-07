@@ -6,8 +6,9 @@
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
   own files (§13), with JSON on stdout.
 - Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
-  excerpt as their source, in one store call, so each rule file is written once per turn (§8). A `guard` tag fills
-  a missing guard. A rule kept this turn that names a command or a path without a guard blocks the stop once.
+  excerpt as their source, in one store call, so each rule file is written once per turn (§8). A guard, in an add
+  tag or a `guard` tag (which fills a missing one), is kept only when this turn's prompt forbids changing files or
+  running a command; then a rule kept without one that names a command or a path blocks the stop once.
 
 It never blocks by accident: everything is caught, logged as one scrubbed line to stderr and
 `$CLAUDE_PLUGIN_DATA/nsit.log`, and it exits 0. stdout carries only what Claude should see: the context lines, a
@@ -112,6 +113,7 @@ def on_prompt(payload):
         "prompt_id": _prompt_id(payload),
         "excerpt": nominate.excerpt(prompt),
         "date": datetime.date.today().isoformat(),
+        "forbids": nominate.forbids(prompt),
     }
     path = _note_path(payload.get("session_id"))
     try:
@@ -119,7 +121,7 @@ def on_prompt(payload):
     except OSError as e:
         raise Skip(f"could not save the prompt note: {e}")
     # Only with a saved note: without one, a tag Claude adds couldn't be kept.
-    return nominate.REMINDER if nominate.hits(prompt) else None
+    return nominate.reminder(prompt) if nominate.hits(prompt) else None
 
 
 def _load_note(payload):
@@ -227,16 +229,23 @@ def on_stop(payload, event):
     adds, guard_tags, rejects = tags.parse_all(reply)
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
-    # A guard tag only adds a block to a rule without one, so it needs no prompt note: it can't widen anything.
-    for g in guard_tags:
-        log(event, store.set_guard(_project_root(payload), g["id"], g["guard"])[1])
-    if not adds:
+    if not adds and not guard_tags:
         return None
     note = _load_note(payload)
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")
     root = _project_root(payload)
-    items = [dict(a, said=note["excerpt"]) for a in adds]
+    # A guard only when this turn's words forbid changing files or running a command (the person's call, 7 Dec):
+    # when unsure, the rule is kept with no guard.
+    forbids = note.get("forbids") is True
+    for g in guard_tags:
+        if forbids:
+            log(event, store.set_guard(root, g["id"], g["guard"])[1])
+        else:
+            log(event, f"guard tag for {g['id']} refused: this turn's words forbid no file change or command")
+    if not adds:
+        return None
+    items = [dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None) for a in adds]
     try:
         results = store.add(root, items, note["date"])
     except OSError as e:
@@ -246,20 +255,22 @@ def on_stop(payload, event):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
-        if r["ok"] and a.get("guard") and not r["guard"]:
+        if r["ok"] and a.get("guard") and not forbids:
+            log(event, f"guard for {r['id']} left off: this turn's words forbid no file change or command")
+        elif r["ok"] and a.get("guard") and not r["guard"]:
             log(event, f"guard for {r['id']} dropped: not a usable guard")
-        if r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
+        if forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
     if not unguarded or payload.get("stop_hook_active") is True:
         return None
     ids = ", ".join(unguarded)
     example = unguarded[0]
     return (
-        f"never-say-it-twice: the rule you just kept ({ids}) names a command or a path but has no guard. If it "
-        "forbids running that command or changing those files, end your reply with "
+        f"never-say-it-twice: the rule you just kept ({ids}) has no guard. Only if the person's own words forbid "
+        "running a command or changing certain files, end your reply with "
         f'<nsit guard="{example}">Bash(the command *)</nsit> or <nsit guard="{example}">Edit(glob of the files)'
-        "</nsit> (one per rule), so a break can be blocked. If it forbids nothing like that, just say in one line "
-        "that it needs no guard."
+        "</nsit> (one per rule), so a break can be blocked. A rule about how to write code needs none; when unsure, "
+        "add no guard and just say in one line that it needs none."
     )
 
 

@@ -21,7 +21,7 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 - **`--dry-run`** prints each turn's command, folder and environment changes, and starts nothing.
 - **Model.**
   - `claude-sonnet-5-5` for every scenario run, from baseline to the final round, or the numbers don't compare.
-  - `--smoke` switches to `claude-haiku-5-5`. It's for harness checks, and for the separate Haiku pass before hand-in, which never counts toward the scores. Smoke results are tagged `"kind": "smoke"`, so they stay out of every comparison.
+  - `--smoke` switches to `claude-haiku-5-5`. It's for harness checks, the separate Haiku pass before hand-in, and the one Haiku plugin run per variant that goes with every scenario's runs (DECISIONS, "Evals"). None of it counts toward the scores. Smoke results are tagged `"kind": "smoke"`, so they stay out of every comparison.
   - `--model opus` switches to `claude-opus-5-5`, for side runs the person asks for. Its run id says `opus`, and its rows are reported apart from the scores.
   - The models are constants in `evals/run`, and unit tests pin them.
 - **Limits.** `--max-turns` (at least 1), `--max-budget-usd` (finite, at least 0.01) and `--permission-mode` are required, from the command line or the scenario file; the runner refuses to start without them. They apply **per turn**, so 3 prompts can spend 3 × the budget. The timeout (`--timeout` or the scenario's `timeout_s`, default 600 s per turn) is a wall-clock cap: a child with a bad key hangs instead of failing. On a timeout the whole process group is killed.

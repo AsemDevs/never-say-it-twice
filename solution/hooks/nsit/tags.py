@@ -80,6 +80,24 @@ def _closing_tags(reply):
     return found, closing
 
 
+def _malformed(reply, start):
+    """Why the tag at `start` doesn't parse."""
+    opening = _START.match(reply, start)
+    form = (
+        '<nsit guard="rN">Edit(glob)</nsit>'
+        if opening and opening.group(0).endswith("=")
+        else '<nsit add scope="…">the rule | why: the reason</nsit>'
+    )
+    close = _CLOSE.search(reply, start)
+    if close is None:
+        problem = "no closing </nsit>"
+    elif ">" not in reply[start : close.start()]:
+        problem = "the opening tag has no >"
+    else:
+        problem = 'the opening tag holds something other than name="value" attributes'
+    return f"malformed tag: {problem}; the form is {form}"
+
+
 def parse(reply):
     """(adds, rejects): parse_all without the guard tags."""
     adds, _, rejects = parse_all(reply)
@@ -94,11 +112,11 @@ def parse_all(reply):
     adds, guards, rejects = [], [], []
     for start, m in found:
         raw = m.group(0) if m else reply[start : start + 200]
+        if m is None:  # its shape is wrong wherever it is: say what's wrong, not where it is
+            rejects.append({"tag": raw, "reason": _malformed(reply, start)})
+            continue
         if start not in closing:
             rejects.append({"tag": raw, "reason": "not at the end of the reply"})
-            continue
-        if m is None:
-            rejects.append({"tag": raw, "reason": "malformed tag"})
             continue
         if m.re is _GUARD_TAG:
             rid = (m.group(1) or m.group(2) or "").strip()

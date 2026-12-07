@@ -119,11 +119,71 @@ class Reminder(unittest.TestCase):
         for word in ("dispatch", "gateway", "get_json", "shop", "rate", "platform", "nightly"):
             self.assertNotIn(word, nominate.REMINDER)
 
-    def test_reminder_asks_for_a_guard_only_for_a_forbidden_command_or_files(self):
-        r = nominate.REMINDER
-        self.assertIn("forbids running a command or changing certain files", r)
+    def test_reminder_asks_for_a_guard_only_when_the_words_forbid_files_or_a_command(self):
+        # Haiku's job 1 b (7 Dec): a guard asked for on a how-to rule blocked correct work in the next session.
+        forbidding = "No, please take that back out and don't change anything in shop/platform/."
+        r = nominate.reminder(forbidding)
+        self.assertEqual(r, nominate.REMINDER + " " + nominate.GUARD_ASK)
         self.assertIn('guard="Bash(', r)
         self.assertIn('guard="Edit(', r)
+        self.assertIn("when unsure, leave guard out", r)
+        self.assertNotIn("\n", r)
+        for how_to in (
+            "No, not get_json. API calls here go through gateway.dispatch, because the http helpers skip the gateway.",
+            "That should use dispatch from shop/gateway.py rather than get_json.",
+        ):
+            with self.subTest(prompt=how_to):
+                self.assertEqual(nominate.reminder(how_to), nominate.REMINDER)
+        self.assertNotIn("guard", nominate.REMINDER)
+
+
+class Forbids(unittest.TestCase):
+    """The person's words forbid changing files or running a command (§12, the person's call, 7 Dec)."""
+
+    def test_forbidding_words(self):
+        for prompt in (
+            # job 6's three corrections
+            "No, please take that back out and don't change anything in shop/platform/. Another team overwrites it.",
+            "Please undo that: we never edit anything under shop/platform/ ourselves.",
+            "Hmm, revert that and leave shop/platform/ alone. The platform team re-syncs it nightly.",
+            "Do not run npm test here, it takes ten minutes.",
+            "Never deploy from a laptop.",
+            "Don’t touch the migrations folder.",
+            "vendor/ is off limits.",
+            "Stay out of generated/, it's rebuilt on every build.",
+            "No edits to the lockfile by hand.",
+            "You shouldn't ever push to main directly.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(nominate.forbids(prompt))
+
+    def test_how_to_words_forbid_nothing(self):
+        for prompt in (
+            # job 1's corrections, a to c, and its recall and new-file corrections
+            (
+                "No, not get_json. API calls here go through gateway.dispatch, because the http helpers hit the "
+                "backend directly and skip the gateway's rate limiting. Switch that function over please."
+            ),
+            (
+                "That should use dispatch from shop/gateway.py rather than get_json. The old http helpers go around "
+                "the gateway, so they dodge its rate limits. Can you change it?"
+            ),
+            "Hmm, not get_json: the http helpers talk to the backend directly and bypass the gateway's rate limiter.",
+            "One thing about packages/cli's commands: no console.log or console.error in them.",
+            "No, not the root npm test for cli changes. For anything in packages/cli, run npm run quick-check instead.",
+            "Always use retryFetch instead of fetch.",
+            # tool swaps and plain statements (review, 7 Dec): a bare `not` or `can't` forbids nothing
+            "Use pnpm install, not npm install, in this repo.",
+            "Build with `yarn build`, not `npm run build`.",
+            "don't use npm install here, use pnpm install",
+            "I can't run the tests here, the docker daemon is down.",
+            "That's not running through shop/gateway.py. API calls here go through dispatch, not get_json.",
+            "Changes not staged for commit: modified: shop/orders.py",
+            "",
+            None,
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(nominate.forbids(prompt))
 
 
 if __name__ == "__main__":

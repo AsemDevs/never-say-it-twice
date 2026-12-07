@@ -25,20 +25,56 @@ _WORDS = re.compile(
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
+# The person's own words forbid changing files or running a command (§12, the person's call, 7 Dec): only then is a
+# guard asked for or kept. A negation a few words before a verb of changing or running ("don't change anything in",
+# "we never edit", "do not ever run"), or a phrase that rules a place out ("leave X alone", "off limits").
+# No bare `not` or `can't`: they forbid nothing in "use pnpm install, not npm install" (a tool swap, which gets no
+# guard), "I can't run the tests here" or "not staged for commit" (review, 7 Dec).
+_NEG = (
+    r"(?:don['’]?t|do not|never|stop|nobody|no one|shouldn['’]?t|should not|mustn['’]?t|must not|avoid"
+    r"|rather you (?:didn['’]?t|did not|not|never)|(?:we|you) (?:can['’]?t|cannot|can not|couldn['’]?t|could not))"
+)
+_VERB = (
+    r"(?:chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|delet(?:e|es|ed|ing)"
+    r"|run(?:s|ning)?|execut(?:e|es|ed|ing)|commit(?:s|ted|ting)?|push(?:es|ed|ing)?|install(?:s|ed|ing)?"
+    r"|deploy(?:s|ed|ing)?|overwrit(?:e|es|ing))"
+)
+_FORBIDS = re.compile(
+    rf"\b{_NEG}\s+(?:(?!use\b)\S+\s+){{0,2}}{_VERB}\b"  # "don't use npm install" is a swap, not a keep-out
+    r"|\bleave (?:\S+ ){1,4}alone\b|\boff[- ]limits\b|\bhands off\b|\b(?:stay|keep) (?:out of|away from)\b"
+    r"|\bno (?:edits?|changes?) (?:to|in|under)\b",
+    re.IGNORECASE,
+)
+
 REMINDER = (
     "never-say-it-twice: if this message corrects how work is done in this project or states a lasting "
     "preference (not a one-off for this task only), end your final reply with one line per rule: "
     '<nsit add scope="GLOB">the rule, in one sentence | why: the reason given</nsit> where GLOB is the '
     "project-relative path glob of the files the rule applies to (for example src/api/**), or * if it applies "
-    'everywhere. If the rule forbids running a command or changing certain files, add guard="Bash(the command *)" '
-    'or guard="Edit(glob of those files)" to the tag, so a break can be blocked. The tag only records the rule; it '
-    "doesn't change the task. If nothing here is worth keeping, add no tag."
+    "everywhere. The tag only records the rule; it doesn't change the task. If nothing here is worth keeping, add "
+    "no tag."
+)
+# Added to the reminder only when the person's words forbid changing files or running a command.
+GUARD_ASK = (
+    "Only if the person's own words forbid running a command or changing certain files, add guard=\"Bash(the "
+    'command *)" or guard="Edit(glob of those files)" inside the opening tag, so a break can be blocked. A rule '
+    "about how to write code gets no guard; when unsure, leave guard out."
 )
 
 
 def hits(prompt):
     """True when the prompt may hold a correction or a lasting preference."""
     return bool(prompt) and bool(_WORDS.search(prompt))
+
+
+def forbids(prompt):
+    """True when the prompt's own words forbid changing files or running a command."""
+    return bool(prompt) and bool(_FORBIDS.search(prompt))
+
+
+def reminder(prompt):
+    """The reminder for this prompt: with the guard ask only when its words forbid something."""
+    return REMINDER + " " + GUARD_ASK if forbids(prompt) else REMINDER
 
 
 def _trim(text):

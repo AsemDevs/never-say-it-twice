@@ -14,7 +14,7 @@ from unittest import mock
 
 import plugin_support as ps
 from nsit import main as hook_main
-from nsit import nominate
+from nsit import nominate, tags
 
 RUN = os.path.join(ps.HOOKS, "run.sh")
 SH = "/bin/sh"
@@ -292,6 +292,22 @@ class Stop(Base):
         self.assertQuiet(self.keep("Done.\n" + TAG + "\nLet me know if you need more."))
         self.assertEqual(self.rules(), {})
         self.assertIn("not at the end of the reply", self.log())
+
+    def test_a_malformed_tag_is_refused_with_its_real_reason(self):
+        # Haiku's job 1 a (7 Dec): the tag closed the reply, but was logged as "not at the end of the reply".
+        haiku = '<nsit add scope="src/**" guard="Edit(src/http.py)" | why: the http helpers skip the gateway>'
+        self.assertQuiet(self.keep("Done: switched it over.\n\n" + haiku))
+        self.assertEqual(self.rules(), {})
+        self.assertIn("tag refused: malformed tag: no closing </nsit>; the form is <nsit add scope=", self.log())
+        self.assertNotIn("not at the end", self.log())
+        for tag, problem in (
+            ('<nsit add scope="*" Use x | why: y</nsit>', "the opening tag has no >"),
+            ('<nsit add scope="*" use x>Use x | why: y</nsit>', 'something other than name="value" attributes'),
+            ('<nsit guard="r1" x>Edit(src/**)</nsit>', 'the form is <nsit guard="rN">'),
+        ):
+            with self.subTest(tag=tag):
+                _, _, rejects = tags.parse_all("Done.\n" + tag)
+                self.assertIn(problem, rejects[0]["reason"])
 
     def test_a_duplicate_changes_nothing_and_is_logged(self):
         self.keep()

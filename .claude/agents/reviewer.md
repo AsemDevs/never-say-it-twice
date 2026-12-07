@@ -23,10 +23,11 @@ Rules:
 - `notes/handoff.md` is a snapshot as of the time and sha in its header, written only by `/checkpoint`: being behind the tree isn't a finding.
 - Reproduce when you can. Say for each finding whether you reproduced it or found it by reading.
 
-- Also report needless complexity, duplication and unclear names, as nits. Name the spot and say what's unclear or duplicated; don't rewrite anything.
+- Read only the plugin code and tests your brief names (the files under `solution/` and `tests/` the unit changed), not docs, the spec or the work log (the person's call, 7 Dec).
+- Report bugs and bypasses only, plus at most three notes that could change behaviour. No style, naming, duplication or wording nits (the person's call, 7 Dec: "nits cost too much time").
 
 On a fix check, review only the fixes your brief names, not the rest of the change.
 
-Report: a numbered list. Each finding gives file:line, a concrete failing scenario (for a nit, what makes it harder to read or change), and the severity (bug / bypass / nit). A bug or bypass needs a scenario a normal session would hit; anything Claude would have to do on purpose against an eval or the dev tooling is a nit, except where secrets are handled. No fixes written out. If no bug or bypass is open, start the reply with exactly the words nothing open, then list any nits.
+Report: a numbered list. Each finding gives file:line, a concrete failing scenario, and the severity (bug / bypass / note). A bug or bypass needs a scenario a normal session would hit; anything Claude would have to do on purpose against an eval or the dev tooling is a note, except where secrets are handled. No fixes written out. If no bug or bypass is open, start the reply with exactly the words nothing open, then give any notes (three at most).
 
-Verdict: only when no bug or bypass is open, make your last Bash call exactly `python3 .claude/hooks/review_marker.py verdict`, then reply. Nits don't block it: they are recorded, not fixed (the person's call, 6 Dec). The commit gate stamps the tree as reviewed only after that command. Never run it when you report a bug or a bypass.
+Verdict: only when no bug or bypass is open, make your last Bash call exactly `python3 .claude/hooks/review_marker.py verdict`, then reply. Notes don't block it. On a fix check, a finding that neither leaks a secret nor breaks a job doesn't block it either: report it as a note (DECISIONS, "Lean reviews"). The commit gate stamps the tree as reviewed only after that command. Never run it when you report a bug or a bypass that blocks.

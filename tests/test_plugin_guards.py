@@ -509,7 +509,7 @@ class Hooks(Base):
         block = json.loads(out)
         self.assertEqual(block["decision"], "block")
         self.assertIn('<nsit guard="r1">', block["reason"])
-        self.assertIn("needs no guard", block["reason"])
+        self.assertIn("when unsure, add no guard", block["reason"])
         self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
         # the extra turn: its Stop comes with stop_hook_active, carrying the guard
         reply = 'It forbids changes there.\n<nsit guard="r1">Edit(shop/platform/**)</nsit>'
@@ -532,8 +532,24 @@ class Hooks(Base):
         self.assertEqual(json.loads(out)["decision"], "block")
         self.assertIn("guard for r1 dropped", self.log())
 
+    def test_a_path_rule_whose_words_forbid_nothing_is_kept_with_no_guard_and_no_block(self):
+        # Haiku's job 1 b (7 Dec): a how-to rule naming a path drew the backstop's ask, Haiku answered with
+        # Edit(shop/**), and the guard blocked correct work in the next session. Job 1 a's tag carried a guard itself.
+        prompt = "That should use dispatch from shop/gateway.py rather than get_json. Can you change it?"
+        how_to = "Route API calls through shop/gateway.py dispatch, not get_json | why: get_json skips the gateway"
+        self.assertQuiet(self.keep(f'<nsit add scope="shop/**">{how_to}</nsit>', prompt=prompt))
+        other = "Build request URLs with shop/urls.py join | why: it escapes the ids"
+        self.assertQuiet(self.keep(f'<nsit add scope="shop/**" guard="Edit(shop/**)">{other}</nsit>', prompt=prompt))
+        self.assertEqual([r["guard"] for r in self.state()["rules"].values()], [None, None])
+        self.assertIn("guard for r2 left off: this turn's words forbid no file change or command", self.log())
+        self.assertQuiet(self.stop('Fine.\n<nsit guard="r1">Edit(shop/**)</nsit>'))
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
+        self.assertIn("guard tag for r1 refused", self.log())
+        self.assertQuiet(self.pretool("Write", file_path=os.path.join(self.project, "shop", "invoices.py")))
+
     def test_a_guard_tag_never_replaces_a_guard(self):
         self.keep()
+        self.prompt(CORRECTION, prompt_id="p9")
         self.assertQuiet(self.stop('Fine.\n<nsit guard="r1">Edit(shop/other/**)</nsit>', prompt_id="p9"))
         self.assertEqual(self.state()["rules"]["r1"]["guard"], "Edit(shop/platform/**)")
         self.assertIn("has one already", self.log())
