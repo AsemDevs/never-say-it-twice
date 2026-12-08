@@ -100,16 +100,38 @@ def lasts(prompt):
     return bool(prompt) and bool(_LASTS.search(prompt))
 
 
-def no_end_ask(rid, dropped=None):
+def no_end_ask(rid, dropped=None, widened=None):
     """The Stop hook's one ask when a rule was kept with no until or anchor from a
-    message that said how long it holds: nothing would ever end it. `dropped` is why its anchor was left off."""
+    message that said how long it holds: nothing would ever end it. `dropped` is why its anchor was left off.
+    `widened` is (path, folder glob) when the rule, tagged for that one file, was kept for its folder: the ask then
+    names the folder scope, so its replace doesn't narrow the rule back."""
     why = f" Its anchor was left off: {dropped}." if dropped else ""
+    if widened:
+        path, folder = widened
+        scope = (
+            f'with scope="{folder}" (it was kept for `{folder}`, the folder of `{path}`, because the person\'s words '
+            "don't name that file; give the one file only if they meant it)"
+        )
+    else:
+        scope = "with the same scope, task or moment attribute as before"
     return (
         f"never-say-it-twice: this message said how long a rule holds, and rule {rid} was kept with no until or "
         f"anchor, so nothing will end it.{why} If it ends when something happens, or holds only while some code is "
         f'there, end this reply with <nsit replace="{rid}" until="…" anchor="path/of/the/file::the exact text of '
-        'that code">the rule | why: the reason</nsit>, with the same scope, task or moment attribute as before and '
-        "only the end attributes that apply. If not, say so in one line."
+        f'that code">the rule | why: the reason</nsit>, {scope} and only the end attributes that apply. If not, say '
+        "so in one line."
+    )
+
+
+def folder_told(rid, path, folder):
+    """The Stop hook's told line when rule `rid`, tagged for the one file `path` the person's words never named, was
+    kept for its folder `folder` instead, so it reaches new files there too. Nothing is asked: the way back to the
+    one file is given, for when the person meant it."""
+    return (
+        f"never-say-it-twice: rule {rid} was kept for `{folder}`, the folder of `{path}`, because the person's words "
+        "don't name that file, so it also reaches new files there. Nothing to do. Only if the person meant that one "
+        f'file, end this reply with <nsit replace="{rid}" scope="{path}">the rule | why: the reason</nsit>, with the '
+        "same end attributes as before."
     )
 
 

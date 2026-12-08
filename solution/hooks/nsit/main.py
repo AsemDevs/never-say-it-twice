@@ -482,6 +482,22 @@ def _touched(path):
     return [p for p in touched if isinstance(p, str)] if isinstance(touched, list) else []
 
 
+def _one_file_folder(root, globs, marks):
+    """(path, folder glob) when the rule's one glob is a single file on disk inside a folder, with no wildcard, that
+    the prompt never names (lessons.marked: only digests of its words are kept); else None. A file at the top is
+    left as it is: its folder is the whole project. Never when the scrubber would change the path, so nothing is
+    told that the rule files wouldn't keep."""
+    if len(globs) != 1 or not isinstance(marks, dict):
+        return None
+    path = globs[0]
+    bad = any(c in path for c in "*?[]{}\"'` \\") or path.startswith(("/", "./")) or path.endswith("/")
+    if not path or bad or "/" not in path or scrub.scrub(path) != path:
+        return None
+    if not os.path.isfile(os.path.join(root, *path.split("/"))) or lessons.marked(marks, path):
+        return None
+    return path, path.rsplit("/", 1)[0] + "/**"
+
+
 def _wider(root, globs, touched):
     """(glob, base, touched subfolders, untouched subfolders) when the rule's one glob is a whole folder, `base/**`,
     that holds every path in `touched` only inside its subfolders and has other subfolders on disk; else None. Only
@@ -1061,6 +1077,7 @@ def on_stop(payload, event, kept=None):
     files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
     carry = {}  # a guard a replace of this turn's own rule keeps
+    marks, widened, one_file_rules = note.get("prompt_marks"), [], None
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
         item["said_mentions_secret"] = note.get("mentions_secret") is not False  # an older note: hide, to be safe
@@ -1087,6 +1104,19 @@ def on_stop(payload, event, kept=None):
             # it can't block the command that worked, which paired only because lessons.same didn't match it
             item["lesson"] = {"failed": pair[0], "worked": pair[1]}
             item["guard"] = lessons.guard_for(pair[0])
+        # a plain rule kept for one file the words never named is kept for that file's folder, so it reaches new
+        # files there too; Claude is told, with the way back to the one file
+        # never for a file a live rule is already kept for alone: that file was chosen (a replace back to it), and
+        # a re-tag of that rule must stay a plain repeat
+        kind = any(a.get(k) for k in ("task", "moment", "guard", "replace")) or item.get("guard")
+        folder = None if kind or "lesson" in item else _one_file_folder(root, a.get("scope") or [], marks)
+        if folder and one_file_rules is None:
+            one_file_rules = {r["scope"][0] for r in store.live_rules(root) if len(r.get("scope") or []) == 1}
+        if folder and folder[0] in one_file_rules:
+            folder = None
+        if folder:
+            item["scope"] = [folder[1]]
+        widened.append(folder)
         items.append(item)
     try:
         results = store.add(root, items, note["date"], who=expiry.user_name(root), files=files)
@@ -1097,7 +1127,8 @@ def on_stop(payload, event, kept=None):
     # only before a block: its answer, in the stop after it, is never asked about again
     touched = [] if after_block else _touched(_note_path(payload.get("session_id"), TOUCHED))
     kept.extend(r["id"] for r in results if r["ok"])
-    for a, item, r, why in zip(adds, items, results, dropped):
+    folder_told = list(note.get("folder_told") or [])
+    for a, item, r, why, folder in zip(adds, items, results, dropped, widened):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
@@ -1125,15 +1156,28 @@ def on_stop(payload, event, kept=None):
         # judged on what was kept, so an anchor left off as the rule is kept still gets the ask
         no_end = not item.get("until") and item.get("anchor") is None and "lesson" not in item
         end_ask = r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True
+        # a rule kept for its file's folder is told once per rule and, after a block, only while this reply chain has
+        # had no such line, so its answer is never told about again. With the end ask it goes inside that ask, which
+        # then names the folder scope, so the one replace it asks for keeps the folder (one block never asks for two
+        # replaces of one rule)
+        tell = r["ok"] and folder and r["id"] not in folder_told and not (after_block and folder_told)
+        if tell:
+            log(event, f"one file the words never named; kept for its folder ({r['id']})")
+            folder_told.append(r["id"])
         if end_ask:
             log(event, f"rule kept with no end; asked once ({r['id']})")
-            asks.append(nominate.no_end_ask(r["id"], next((d for w, d in why if w == "anchor"), None)))
+            dropped_anchor = next((d for w, d in why if w == "anchor"), None)
+            asks.append(nominate.no_end_ask(r["id"], dropped_anchor, folder if r["ok"] and folder else None))
+        elif tell:
+            (raised if after_block else asks).append(nominate.folder_told(r["id"], *folder))
         # only a plain folder rule: its answer, a replace, takes every other attribute from the new tag alone and
-        # keeps the old guard as it was, and one block never asks for two replaces of one rule
-        # an end or anchor left off as the rule was kept counts as not there, as for the end ask
+        # keeps the old guard as it was, and one block never asks for two replaces of one rule (a rule just kept for
+        # its file's folder has had its line). An end or anchor left off as the rule was kept counts as not there, as
+        # for the end ask
         extras = [item.get(k) for k in ("until", "anchor")] + [a.get(k) for k in ("task", "moment", "guard", "replace")]
         plain = not any(extras) and not item.get("guard") and not r.get("guard") and "lesson" not in item
-        wider = _wider(root, a.get("scope") or [], touched) if r["ok"] and plain and not end_ask else None
+        ask_wider = r["ok"] and plain and not end_ask and not folder
+        wider = _wider(root, item.get("scope") or [], touched) if ask_wider else None
         if wider:
             log(event, f"scope wider than this session's work; asked once ({r['id']})")
             asks.append(nominate.wide_scope_ask(r["id"], *wider))
@@ -1170,13 +1214,15 @@ def on_stop(payload, event, kept=None):
                 asks.append(f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}")
     asks.extend(_twice_ask(root, rid) for rid in _unguarded(root, restated))
     turn_kept = this_turn + [r["id"] for r in results if r["ok"] and r["id"] not in this_turn]
-    if restated != list(note.get("restated") or []) or turn_kept != this_turn:
+    told_before = list(note.get("folder_told") or [])
+    if restated != list(note.get("restated") or []) or turn_kept != this_turn or folder_told != told_before:
         note["restated"] = restated  # so the guard tag that answers the ask, in the stop after the block, counts
         note["kept"] = turn_kept  # so the end ask's replace, in the stop after the block, may re-tag its own rule
+        note["folder_told"] = folder_told  # so a rule kept for its file's folder is told once per reply chain
         store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
     if payload.get("stop_hook_active") is True:
-        # after a block, only a proposal raised in this very stop is still asked about: it must be shown this turn
-        # for the user's yes to apply, and it is raised once only, so this blocks one more time at most (job 5)
+        # after a block, only a proposal raised in this very stop, or the told line for a rule kept for its file's
+        # folder on the retry, still goes out: each goes out once only, so this blocks one more time at most
         return "\n\n".join(raised) or None
     asks = told_guards + asks
     if unguarded:

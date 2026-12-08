@@ -9,7 +9,7 @@ import time
 import unittest
 
 import plugin_support as ps
-from nsit import guards, scrub
+from nsit import guards, scrub, store
 
 
 class MentionsSecret(unittest.TestCase):
@@ -60,9 +60,43 @@ class MentionsSecret(unittest.TestCase):
             "--pass hunter2",
             "passFile",
             "pass1=hunter2",
+            # credentials and creds, anywhere (DECISIONS, Source: who said it, when)
+            "prod db credentials are admin / Hunter-22",
+            "the credential is admin / Hunter-22",
+            "CREDENTIALS_FILE=x",
+            "creds are admin / Hunter-22",
+            "the cred is x",
+            "DB_CREDS=x",
+            "dbCreds",
+            # a part after it in a camelCase name starts with a capital: still a name form of creds
+            "credsFile: admin / Hunter-22",
+            "dbCredsFile has admin / Hunter-22",
+            "CredsProvider=admin/Hunter-22",
+            "the CredStore holds admin / Hunter-22",
+            # creds runs on in lower case too (the person, 9 Dec: "count credsfile and cookies")
+            "credsfile: admin / Hunter-22",
+            "dbcredsfile=admin / Hunter-22",
+            # auth and cookie only as a name a value follows
+            "auth: admin / Hunter-22",
+            "AUTH=admin:Hunter-22",
+            "basic_auth: admin / x",
+            "redisAuth = x",
+            "Cookie: sid=x",
+            "Set-Cookie: sid=x",
+            "session_cookie=x",
+            "authorization: admin / Hunter-22",
+            "Proxy-Authorization: admin / Hunter-22",
+            "OAUTH=admin:Hunter-22",
+            "Cookies: sid=abc",
+            "cookies=sid=abc",
+            "SESSION_COOKIES=abc",
         ]:
             with self.subTest(text=text):
                 self.assertTrue(scrub.mentions_secret(text))
+
+    def test_the_example_is_not_quoted(self):
+        said = "prod db credentials are admin / Hunter-22"
+        self.assertEqual(store.quoted(said), store.NOT_QUOTED)
 
     def test_no_mention(self):
         for text in [
@@ -75,6 +109,18 @@ class MentionsSecret(unittest.TestCase):
             "run pwd before the build",
             "PWD",
             "",
+            # cred inside other words, and auth or cookie with no value after them
+            "the credit card form",
+            "an incredible speedup",
+            "credits roll at the end",
+            "accredited builds only",
+            "the auth middleware retries once",
+            "auth goes through the gateway",
+            "author: Jane",
+            "OAuth flow first",
+            "authentication lives in auth/reset.py",
+            "the cookie banner shows once",
+            "cookies expire nightly",
         ]:
             with self.subTest(text=text):
                 self.assertFalse(scrub.mentions_secret(text))

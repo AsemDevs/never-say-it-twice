@@ -528,21 +528,32 @@ def _bare(m):
 # `keyboard` too), and pass, pw or pwd anywhere in a word (`--db-pass`, `smtp.pass`, `DBPASS`, `userPW`, `pw`; also
 # `bypass`, `compass`, `upward`), except the plain English words "pass", "passes", "passed", "passing" and the command
 # "pwd" when no `=` or `:` follows ("tests pass", "run pwd"; `PASS=…`, `pass: …` count). Listing name forms one by
-# one kept missing some, so every form counts but those words.
-_MENTIONS_SECRET = re.compile(r"pass(?:word|phrase|wd)|token|secret|key", re.IGNORECASE)
+# one kept missing some, so every form counts but those words. `credential` and `creds` count anywhere (`credsfile`),
+# and `cred` where no lower-case letter follows (`dbCred`, `CredStore`; not `credit`, `incredible`). `auth` and
+# `cookie` are common words in rules about code ("the auth middleware", "the cookie banner"), so they count only as a
+# part of a name that a `=` or `:` follows (`auth: …`, `REDIS_AUTH=…`, `Set-Cookie: …`, `Cookies: …`,
+# `Authorization: …`, `OAUTH=…`; not `author:`).
+_MENTIONS_SECRET = re.compile(
+    r"pass(?:word|phrase|wd)|token|secret|key|credential|creds|cred(?-i:(?![a-z]))", re.IGNORECASE
+)
 _NAME_RUN = re.compile(r"[A-Za-z0-9_.-]+")
 _PLAIN_WORDS = frozenset(["pass", "passes", "passed", "passing", "pwd"])
 _ASSIGNED = re.compile(r"[ \t]*[=:]")
+_ASSIGNED_PARTS = frozenset(["auth", "oauth", "authorization", "cookie", "cookies"])
 
 
 def mentions_secret(text):
-    """True when `text` mentions a password, passphrase, token, key or secret (_MENTIONS_SECRET, _PLAIN_WORDS)."""
+    """True when `text` mentions a password, passphrase, token, key, secret or credentials (_MENTIONS_SECRET,
+    _PLAIN_WORDS, _ASSIGNED_PARTS)."""
     if not text:
         return False
     if _MENTIONS_SECRET.search(text):
         return True
     for m in _NAME_RUN.finditer(text):
         word = m.group(0).lower()
+        named = ("auth" in word or "cookie" in word) and _ASSIGNED.match(text, m.end())
+        if named and any(p.lower() in _ASSIGNED_PARTS for p in _NAME_PART.findall(m.group(0))):
+            return True
         if "pass" not in word and "pw" not in word:
             continue
         core = word.rstrip(".-")

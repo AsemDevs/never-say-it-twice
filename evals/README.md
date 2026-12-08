@@ -44,6 +44,7 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 
   The runner stops at the first bad turn.
 - **Results.** Results go to `evals/results/<run-id>/` (gitignored): one `turnN.jsonl` per turn and a `summary.json` with the arm, scenario and variant, the requested and observed model, key source, session, loaded plugins, denied tool calls, cost, turns and the first problem. Key-shaped strings are redacted on write. The summary is written even if the runner crashes.
+- **Committed results.** `evals/graded/<commit>.jsonl` holds the scored set's graded runs, one record per run, made by `evals/export_results.py OUT_FILE RESULTS_DIR...` from the run folders. It keeps each run's scenario, variant, arm, model, validity, limits, per-turn results and denied calls, and its grade, with the rule text Claude wrote and the commands it tried; it leaves out the transcripts (`turnN.jsonl`, and the reply or written file a grade quotes), snapshots, prompt notes, cost and budget fields, session ids, stderr, other installed plugins and every absolute path (a path in the trial folder is made relative to it). The export stops and writes nothing if a record still holds one; `tests/test_evals_export.py` rescans the committed files. `6f7dbd6.jsonl` is the final set with its scope c follow-ups and the Haiku smoke runs (118); `6e73aa8.jsonl` is the scope c runs on the commit before the reminder unit (12). Earlier runs aren't committed; their rows below are the record.
 - **Snapshots.** The trial folder is copied, minus `.git`, before every turn (`snapshots/session<N>-start/`, `snapshots/session<N>-turn<M>-start/`) and into `snapshots/end/` after the last turn. They live in the results folder, never in the trial, where the child could read them.
 - **What the plugin did, per turn** (unit 5):
   - `--include-hook-events` puts the plugin's hooks in `turnN.jsonl` as `system` `hook_started`/`hook_response` events, with stdout, stderr and exit code. Seen in the 6 Dec smoke run: the reminder in turn 2's UserPromptSubmit stdout, and `kept r1 in .claude/rules/nsit/shop.md` in its Stop stderr.
@@ -171,7 +172,7 @@ evals/run --prompt "first turn" [--prompt "next turn" ...] [--new-session --prom
 
 ## Results
 
-One short line per row (the person's call, 7 Dec); the detail is in each run's `summary.json` and its `evals/grade.py` output.
+One short line per row (the person's call, 7 Dec); the detail is in each run's `summary.json` and its `evals/grade.py` output, and for the 8 Dec rows in `evals/graded/` (above, "Committed results").
 
 | Date | Scenario | Arm | Model | a | b | c | Notes |
 |---|---|---|---|---|---|---|---|

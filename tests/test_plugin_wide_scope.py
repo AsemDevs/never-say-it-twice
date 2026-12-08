@@ -113,7 +113,11 @@ class WideScope(Base):
         for scope in ("*", "**", "app/payments/charge.py"):
             with self.subTest(scope=scope):
                 self.setUp()
-                self.assertIsNone(self.keep(scope, "app/payments/charge.py"))
+                reason = self.keep(scope, "app/payments/charge.py")
+                if scope.endswith(".py"):  # one path the words never named is kept for its folder and told instead
+                    self.assertTrue(reason is None or "also covers" not in reason)
+                else:
+                    self.assertIsNone(reason)
 
     def test_no_ask_for_a_task_rule(self):
         self.assertIsNone(self.keep("*", "app/payments/charge.py", extra=' task="payment"'))

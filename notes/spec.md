@@ -433,7 +433,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [x] **The forbids verb list**: landed narrowed, `cbaae93`, on the person's go (8 Dec). Write, create and add count only after a negation, with files, a folder, "by hand", a path or a file name close after them; the blind sets' how-tos caught by mistake are unchanged. The wider patch (`forbids-write.patch`, 5/20 blind and 2/29 fresh) and its two notes were not landed.
 - [x] **Skipped** (the person, 8 Dec: "skip the source name item"). **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
-- [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
+- [x] **Eval results in the repo** without transcripts, cost fields or trial paths: `evals/graded/`, made by `evals/export_results.py` (evals/README.md, "Committed results").
 - [ ] **The `plugin-validator` agent**, then a `/security-review`.
 - [ ] **Standing calls:**
   - `/simplify` on `solution/`;

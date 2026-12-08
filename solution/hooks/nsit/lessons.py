@@ -419,6 +419,27 @@ def _mark(words):
     return hashlib.sha256(" ".join(words).encode("utf-8", "replace")).hexdigest()[:12]
 
 
+def _path_forms(word):
+    """A prompt word as the file path it may name, and that path's file name: without an `@` before it, a `./`, a
+    `:12` or `:12:4` line number after it, and with `\\` read as `/` (the one-file ask's review, 8 Dec)."""
+    w = word.lower().strip(_EDGE).lstrip("@").replace("\\", "/")
+    w = re.sub(r"(?::\d+)+$", "", w)
+    while w.startswith("./"):
+        w = w[2:]
+    return {w, w.rsplit("/", 1)[-1]} - {""}
+
+
+def marked(marks, path):
+    """Whether the prompt behind `marks` (prompt_marks) names the file `path`, by its path or its file name, in any
+    of the forms _path_forms reads. A prompt too long to mark whole counts as naming it: its middle is unread."""
+    if not isinstance(marks, dict) or marks.get("cut") is True:
+        return True
+    names = marks.get("paths")
+    if not isinstance(names, list):
+        return True  # a note from before the one-file ask: nothing to tell by
+    return any(_mark([f]) in names for f in _path_forms(path))
+
+
 def prompt_marks(prompt):
     """What the prompt note keeps so Stop can tell whether the person named a command, with none of the prompt's
     text: digests of every run of 1 to _MARK_WORDS words, and of each backticked span's leading runs of 2 words or
@@ -431,7 +452,10 @@ def prompt_marks(prompt):
     spans = _TICKED.findall(prompt)
     spans = spans if len(spans) <= _MARK_TICKED else spans[: _MARK_TICKED // 2] + spans[-_MARK_TICKED // 2 :]
     ticked = {_mark(_words(span)) for span in spans if len(_words(span)) >= 2}
-    return {"runs": sorted(runs), "ticked": sorted(ticked)}
+    cut = len(words) > 2 * _MARK_END
+    # digests of each word read as a file path and as its file name, for the one-file ask (marked)
+    paths = set() if cut else {_mark([f]) for w in prompt.split() for f in _path_forms(w)}
+    return {"runs": sorted(runs), "ticked": sorted(ticked), "paths": sorted(paths), "cut": cut}
 
 
 def prompt_names(marks, command):
