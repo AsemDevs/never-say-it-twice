@@ -50,8 +50,8 @@ def listing(root, globs, budget):
     deadline = time.monotonic() + budget
     found, complete = {}, True
     # braces are expanded first, so `{.github/workflows,.claude}/**` walks both folders, and a folder the project walk
-    # skips is walked when a glob names it (`**/node_modules/**`)
-    alternatives = [a for g in globs for a in guards._expand_braces(g)]
+    # skips is walked when a glob names it (`**/node_modules/**`); a glob over the brace cap walks the project
+    alternatives = [a for g in globs for a in (guards._expand_braces(g) or ["**"])]
     named = {part for a in alternatives for part in a.split("/")}
     for base in sorted({_base(a) for a in alternatives}):
         full = os.path.join(root, base) if base else root

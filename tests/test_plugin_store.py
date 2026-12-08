@@ -212,9 +212,8 @@ class State(Base):
                 with open(kept, "rb") as f:
                     self.assertEqual(f.read(), broken)
                 self.assertIn(r["id"], self.state()["rules"])
-        ids = [k for k in self.state()["rules"]]
-        self.assertEqual(len(ids), 1)  # rebuilt from scratch, but ids carry on from the rule files
-        self.assertEqual(ids[0], "r6")
+        # rebuilt from the rule files each time (the person's call, 9 Dec), and ids carry on from them
+        self.assertEqual(sorted(self.state()["rules"]), ["r1", "r2", "r3", "r4", "r5", "r6"])
 
     def test_no_items_touches_nothing(self):
         path = os.path.join(self.root, store.STATE_FILE)

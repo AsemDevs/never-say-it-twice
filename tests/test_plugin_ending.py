@@ -5,9 +5,10 @@ job 4's retire path, so its guard stops blocking."""
 
 import json
 import os
+import unittest
 
 import plugin_support as ps  # noqa: F401  (puts the plugin on the import path)
-from nsit import expiry, nominate, store, tags
+from nsit import expiry, lessons, nominate, store, tags
 from test_plugin_hooks import Base
 
 CORRECTION = (
@@ -220,7 +221,7 @@ class EndTag(Base2):
 
     def test_a_prompt_naming_the_id_ends_the_guarded_rule(self):
         self.keep_guarded()
-        self.prompt("The release freeze is over, so R1 can go.", prompt_id="p2")
+        self.prompt("The release freeze is over, so r1 can go.", prompt_id="p2")
         self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2")
         self.assertNotIn("r1", self.state()["rules"])
         self.assertNotIn(RULE, self.live())
@@ -231,6 +232,57 @@ class EndTag(Base2):
         self.prompt("The release freeze is over, r12 can go.", prompt_id="p2")
         self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2")
         self.assertIn("r1", self.state()["rules"])
+
+    def test_a_product_name_ending_in_an_id_ends_nothing_guarded(self):
+        # the person, 9 Dec: "a word like "Cloudflare R2" in my prompt counts as naming rule r2, so a guard can end by
+        # accident; only count an id that stands as an id"
+        self.keep_guarded()
+        self.prompt("Upload the build to Cloudflare R1.", prompt_id="p2")
+        self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2")
+        self.assertIn("r1", self.state()["rules"])
+        self.assertIn("deny", self.bash("make deploy")[1])
+
+
+class IdStandsAsAnId(unittest.TestCase):
+    """Only an id written as one names a rule: `r2` as a word of its own (the form the plugin shows), in backticks, or
+    after "rule", in any case there. A name that ends in one (Cloudflare R2) or a word that holds one doesn't."""
+
+    def names(self, prompt, rid="r2"):
+        return lessons.prompt_names(lessons.prompt_marks(prompt), rid)
+
+    def test_forms_that_name_the_rule(self):
+        for prompt in (
+            "end r2",
+            "r2",
+            "`r2` can go",
+            "`R2` can go",
+            "rule r2 is done",
+            "Rule R2 is done",
+            "rules r1 and r2 are done",
+            "drop it (r2)",
+            "r2, then r3",
+            "The freeze is over, so r2 can go.",
+            "Drop r2.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(self.names(prompt))
+
+    def test_forms_that_dont(self):
+        for prompt in (
+            "Upload the build to Cloudflare R2.",
+            "R2 is the bucket we use",
+            "move the files from s3/r2 to disk",
+            "the r2-bucket is full",
+            "see r2.dev for the docs",
+            "r2d2 is a droid",
+            "r22 can go",
+            "rr2",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(self.names(prompt))
+
+    def test_a_command_is_still_named_as_before(self):
+        self.assertTrue(lessons.prompt_names(lessons.prompt_marks("always run Make Lint first"), "make lint"))
 
 
 class Reminder(Base2):

@@ -358,6 +358,14 @@ def on_endings(payload):
     today = datetime.date.today().isoformat()
     files = _files(root)
     lines = []
+    try:  # first: a broken state.json is rebuilt here, so its rules' ends are checked below
+        rebuilt = store.take_rebuilt(root)
+    except OSError as e:
+        log("SessionStart", f"state.json couldn't be checked for a rebuild ({type(e).__name__})")
+        rebuilt = None
+    if rebuilt:
+        log("SessionStart", "state.json was rebuilt; told once")
+        lines.append(rebuilt)
     try:
         rules = store.read_state(root).get("rules", {})
     except (OSError, ValueError) as e:
@@ -1080,7 +1088,8 @@ def on_stop(payload, event, kept=None):
     # block, not only logged (job 5)
     refused, retry = [], []
     for g in guard_tags:
-        plain_file = (guards.parse(g["guard"]) or ("", ""))[0] == "file" and not g.get("check")
+        # a guard being kept: read with the brace cap, so one over it is told that reason by set_guard
+        plain_file = (guards._parse(g["guard"], new=True)[0] or ("", ""))[0] == "file" and not g.get("check")
         if not forbids and g["id"] in restated and plain_file:
             # a how-to said twice: Edit(scope) alone would block correct work too
             why = f"guard for {g['id']} refused: a rule said twice gets a file guard only with check="

@@ -198,19 +198,64 @@ def _split_globs(scope):
     return [g.strip() for g in globs + [current]]
 
 
+# At most this many brace alternatives in one glob (the person's call, 9 Dec: "cap it"): `{a,b}` twenty times is a
+# million, each a regex on every file call a guard checks, and the hook ran past its time limit
+BRACE_CAP = 64
+# deeper nesting, or a longer glob with braces, counts as over the cap before any expanding: each level is one more
+# pass over the whole glob, so depth alone made a glob of one alternative slow
+_BRACE_DEPTH = 8
+_BRACE_LENGTH = 1000
+_BRACE = re.compile(r"\{([^{}]*)\}")
+
+
+def _brace_depth(pattern):
+    depth = deepest = 0
+    for c in pattern:
+        if c == "{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif c == "}":
+            depth -= 1
+    return deepest
+
+
+def expand_braces(pattern, cap=BRACE_CAP):
+    """`pattern` with its `{a,b}` alternatives expanded, innermost first, or None when there would be more than `cap`,
+    or when its braces nest deeper than _BRACE_DEPTH or it is longer than _BRACE_LENGTH with braces in it. Every
+    pattern still to expand gives at least one result, so the count never passes `cap` unseen."""
+    if "{" in pattern and (len(pattern) > _BRACE_LENGTH or _brace_depth(pattern) > _BRACE_DEPTH):
+        return None
+    done, work = [], [pattern]
+    while work:
+        p = work.pop()
+        m = _BRACE.search(p)
+        if not m:
+            done.append(p)
+            continue
+        alternatives = m.group(1).split(",")
+        if len(done) + len(work) + len(alternatives) > cap:
+            return None
+        work.extend(p[: m.start()] + alt + p[m.end() :] for alt in reversed(alternatives))
+    return done
+
+
 def valid_scope(scope):
     """The globs in a comma-separated `scope` attribute, checked by valid_globs."""
     return valid_globs(_split_globs(scope) if scope is not None else None)
 
 
-def valid_globs(globs):
+def valid_globs(globs, cap=True):
     """`globs`, or ["*"] when any of them means everywhere, or None when the list is empty or any glob is unsafe:
     empty, absolute, `..` or `~` anywhere, quotes, a space at the start or end of a name or two in a row, tabs,
-    newlines, unbalanced braces. One space inside a name is fine."""
+    newlines, unbalanced braces, and with `cap`, braces over the cap (expand_braces). One space inside a name is
+    fine. A stored guard is read back with `cap` off, so one kept before the cap still blocks."""
     if (
         not isinstance(globs, (list, tuple))
         or not globs
-        or any(not isinstance(g, str) or not g or _split_globs(g) is None for g in globs)
+        or any(
+            not isinstance(g, str) or not g or _split_globs(g) is None or (cap and expand_braces(g) is None)
+            for g in globs
+        )
     ):
         return None
     for g in globs:

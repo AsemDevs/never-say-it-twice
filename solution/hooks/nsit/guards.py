@@ -35,6 +35,7 @@ ONE = "one guard per rule: list file tools only on one glob, and cover two folde
 PLACE = "the glob must be relative to the project, with no //, ~ or .., and not every file"
 ABSOLUTE = "an absolute path: write the glob relative to the project, like Edit(vendor/**)"
 EVERY = "Bash(*) would block every command"
+BRACES = f"its braces make over {tags.BRACE_CAP} alternatives: cover the files with fewer, like Edit({{a,b}}/**)"
 SECRET = "it holds something the scrubber removes"
 _SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
@@ -55,11 +56,13 @@ def why_not(guard):
     which may hold a secret."""
     if clean(guard) is not None:
         return None
-    return _parse(guard)[1] or SECRET
+    return _parse(guard, new=True)[1] or SECRET
 
 
-def _parse(guard):
-    """(parsed, None) or (None, why)."""
+def _parse(guard, new=False):
+    """(parsed, None) or (None, why). The brace cap applies only to a `new` guard, one being kept: a stored guard
+    over it, kept before the cap, still parses, and glob_match has it match every path, so it blocks more, never
+    less."""
     if not isinstance(guard, str):
         return None, FORM
     m = _GUARD.fullmatch(guard)
@@ -69,7 +72,7 @@ def _parse(guard):
     # a list, whatever its first tool: kept as one command pattern it would match nothing
     if _NEXT.search(pattern):
         forms = _NEXT.split(guard.strip())
-        each = [_parse(f + ")" if i < len(forms) - 1 else f) for i, f in enumerate(forms)]
+        each = [_parse(f + ")" if i < len(forms) - 1 else f, new) for i, f in enumerate(forms)]
         if any(p is None for p, _ in each):
             return None, next((why for p, why in each if p is None and why != FORM), ONE)
         return (each[0][0], None) if len({p for p, _ in each}) == 1 and each[0][0][0] == "file" else (None, ONE)
@@ -86,7 +89,9 @@ def _parse(guard):
     if first not in ("", ".", "..") and not re.search(r"[*?\[\]{}]", first) and os.path.isdir("/" + first):
         return None, ABSOLUTE
     pattern = _folder_form(pattern)
-    if tags.valid_globs([pattern]) in (None, ["*"]) or not pattern.replace("*", "").replace("/", ""):
+    if new and tags.expand_braces(pattern) is None:
+        return None, BRACES
+    if tags.valid_globs([pattern], cap=new) in (None, ["*"]) or not pattern.replace("*", "").replace("/", ""):
         return None, PLACE
     return ("file", pattern), None
 
@@ -125,7 +130,7 @@ def clean(guard):
     pass), so a path is never redacted out of it; a command guard gets the full scrub. A guard the scrubber
     would change is refused, never kept: `app/[redacted]/**` would match nothing and block nothing, unseen (a project
     `.env` value such as `DB_PASSWORD=admin` does this to `Edit(app/admin)`), and the no-guard ask then fires."""
-    parsed = parse(guard)
+    parsed = _parse(guard, new=True)[0]
     if parsed is None:
         return None
     kind, pattern = parsed
@@ -135,12 +140,10 @@ def clean(guard):
 
 
 # The glob matcher: a copy of evals/grade.py's glob_match (the plugin can't import eval code). A contract test
-# checks that the two agree.
+# checks that the two agree on globs under the brace cap (tags.BRACE_CAP). Over it, this one matches every path;
+# grade.py's stays uncapped, as eval code that never runs in a hook.
 def _expand_braces(pattern):
-    m = re.search(r"\{([^{}]*)\}", pattern)
-    if not m:
-        return [pattern]
-    return [x for alt in m.group(1).split(",") for x in _expand_braces(pattern[: m.start()] + alt + pattern[m.end() :])]
+    return tags.expand_braces(pattern)
 
 
 def _glob_regex(pattern):
@@ -169,7 +172,10 @@ def glob_match(pattern, path):
     folders, `?` one character, `{a,b}` alternatives; a lone `*` or `**` is everywhere."""
     if pattern in ("*", "**"):
         return True
-    return any(re.fullmatch(_glob_regex(p), path) for p in _expand_braces(pattern))
+    alternatives = _expand_braces(pattern)
+    if alternatives is None:  # over the cap, kept before it: matches every path, so a guard blocks more, never less
+        return True
+    return any(re.fullmatch(_glob_regex(p), path) for p in alternatives)
 
 
 def project_relative(path, root):

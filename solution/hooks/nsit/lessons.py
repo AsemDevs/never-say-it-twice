@@ -401,6 +401,8 @@ _MARK_WORDS = 8
 _MARK_END = 500
 _MARK_TICKED = 200
 _EDGE = "`'\"()[]{}<>,;:.!?"
+# a rule id as the store gives it (tags._RULE_ID)
+_RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 
 
 def _words(text):
@@ -440,10 +442,25 @@ def marked(marks, path):
     return any(_mark([f]) in names for f in _path_forms(path))
 
 
+def _ids(prompt):
+    """The rule ids the prompt writes as ids: `r2` as a word of its own, in lower case as the plugin shows it; or in
+    backticks, or right after "rule"/"rules", in any case. A name that ends in one ("Cloudflare R2") or a word that
+    holds one (`r2.dev`, `s3/r2`) is not an id (the person, 9 Dec: "only count an id that stands as an id")."""
+    found = {s.strip().lower() for s in _TICKED.findall(prompt) if _RULE_ID.fullmatch(s.strip().lower())}
+    before = ""
+    for token in prompt.replace("`", " ").split():
+        word = token.strip(_EDGE)
+        if _RULE_ID.fullmatch(word) or (before in ("rule", "rules") and _RULE_ID.fullmatch(word.lower())):
+            found.add(word.lower())
+        before = word.lower()
+    return sorted(found)[:_MARK_TICKED]
+
+
 def prompt_marks(prompt):
     """What the prompt note keeps so Stop can tell whether the person named a command, with none of the prompt's
     text: digests of every run of 1 to _MARK_WORDS words, and of each backticked span's leading runs of 2 words or
-    more (`npm test` names `npm test -- --watch`, as in rule text)."""
+    more (`npm test` names `npm test -- --watch`, as in rule text). The digests of the rule ids it writes as ids
+    (_ids) are kept apart, under `ids`, and only when there are any."""
     if not isinstance(prompt, str):
         return {"runs": [], "ticked": []}
     words = _words(prompt)
@@ -455,14 +472,21 @@ def prompt_marks(prompt):
     cut = len(words) > 2 * _MARK_END
     # digests of each word read as a file path and as its file name, for the one-file ask (marked)
     paths = set() if cut else {_mark([f]) for w in prompt.split() for f in _path_forms(w)}
-    return {"runs": sorted(runs), "ticked": sorted(ticked), "paths": sorted(paths), "cut": cut}
+    marks = {"runs": sorted(runs), "ticked": sorted(ticked), "paths": sorted(paths), "cut": cut}
+    ids = _ids(prompt)
+    if ids:
+        marks["ids"] = sorted(_mark([i]) for i in ids)
+    return marks
 
 
 def prompt_names(marks, command):
     """Whether the prompt the marks came from names `command`, in any case: its words written out whole (a command
-    longer than _MARK_WORDS by its first _MARK_WORDS), or its first two words or more in backticks."""
+    longer than _MARK_WORDS by its first _MARK_WORDS), or its first two words or more in backticks. A rule id is
+    named only when the prompt writes it as an id (_ids)."""
     if not isinstance(marks, dict) or not isinstance(command, str):
         return False
+    if _RULE_ID.fullmatch(command.lower()):
+        return _mark([command.lower()]) in set(marks.get("ids") or [])
     want, runs, ticked = _words(command), set(marks.get("runs") or []), set(marks.get("ticked") or [])
     if want and _mark(want[:_MARK_WORDS]) in runs:
         return True

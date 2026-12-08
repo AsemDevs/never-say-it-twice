@@ -77,7 +77,7 @@ The brief asks for features of your own and lists four ideas. The check row cove
 | `.claude/rules/nsit/<area>.md` | Rules for some files only, with `paths:` frontmatter, named after the scope's folders (`shop/**` → `shop.md`). Loads when Claude reads or edits a matching file. |
 | `.claude/never-say-it-twice/tasks.md` | Rules for a kind of work, with their cue words, and rules for a moment. Not loaded at launch: a prompt naming the work, or the moment itself, brings a rule in. |
 | `.claude/never-say-it-twice/retired.md` | Rules that ended, and lessons proven wrong, each with when, the file it was in, and why. Nothing here is loaded or enforced. |
-| `.claude/never-say-it-twice/state.json` | Machine fields for each rule id: file, scope, date, `until`, `anchor`, `guard`, cue words, moment, a lesson's commands, and a `branch-merged` rule's proof commits. Also one-use grants, the allowed run that can show a lesson was wrong, the stale lines last found in your `CLAUDE.md`, and the proposals for it. The `.md` files win any conflict. If it can't be read, it is moved to `state.json.broken` (then `.broken-2`, …) and rebuilt. |
+| `.claude/never-say-it-twice/state.json` | Machine fields for each rule id: file, scope, date, `until`, `anchor`, `guard`, cue words, moment, a lesson's commands, and a `branch-merged` rule's proof commits. Also one-use grants, the allowed run that can show a lesson was wrong, the stale lines last found in your `CLAUDE.md`, and the proposals for it. The `.md` files win any conflict. If it can't be read, it is moved to `state.json.broken` (then `.broken-2`, …) and rebuilt from the rule files: each rule's file and scope, the end its line shows, and a task rule's cue words and moment. Everything else was only in it and is lost: guards and their checks, anchors, a lesson's commands, dates, one-use grants, the allowed run, stale lines, pending proposals and branch records. That is written in `log.md` and told once at the next session start. |
 | `.claude/never-say-it-twice/log.md` | Each `nsit allow` grant and its use, with the date. |
 | `.claude/never-say-it-twice/.lock` | An empty lock file that stays. |
 
@@ -114,6 +114,8 @@ None. The hook scripts only read and write files in your project, in the plugin'
 - **The tag shows in the reply** as a raw `<nsit add …>` line, and it has to close the reply: a tag followed by more text is refused, so a tag quoted from a file can't plant a rule. A tag that can't be kept is mostly told back once, with its reason; the exceptions are in DECISIONS.
 - **Claude decides what to keep.** The reminder goes out on every message, so a correction in any words can be kept, but only if Claude reads it as one: in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests. A tag Claude tried that couldn't be read or kept is mostly told back once (the exceptions are in DECISIONS); a reply with no tag tried gets no second ask, except to guard a rule you said again.
 - **Guards catch slips, not intent.** A shell write into a guarded folder is told after it runs, and Claude does the undo; a command sent to the background is compared when it starts, so its later writes aren't seen, and `sh -c` or a subshell gets past a command guard.
+- **A command guard matches the command as written.** `Bash(git push *)` blocks `git push origin main`, but not the same program reached another way, such as `/usr/bin/git push origin main`.
+- **Text read back from the plugin's own files reaches Claude as written.** Some of the places the plugin quotes a rule to Claude, such as a task rule brought in when a prompt names its work or at its moment, or a guarded rule when it blocks something, read the rule's text and why from the rule files at that moment and pass them on with no second scrub. So whatever those files hold, a hand edit or rules from someone else's commit included, reaches Claude in the plugin's message.
 - **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut; the rule file and the session note in the plugin's data folder don't keep your words then, though the note keeps short digests of them (12 hex characters each, unsalted), so a guessed secret can be checked against those; a rule's text can still hold it if Claude writes the value into it. The other way, code after a name holding auth or session is cut from rules and notes (`session: AsyncSession`, `auth: middleware.require_login`, `auth::verify_token`). The full list is in DECISIONS §15.
 - **The duplicate check reads words, not meaning,** so two different rules that share their words can read as the same, and the second isn't kept: Claude is told it kept nothing new, or asked to guard the kept rule when you said it again.
 - **On a smaller model, rules are often kept too narrow or applied too wide.** These are Haiku plugin runs, not scored:
@@ -181,7 +183,7 @@ The `<!-- nsit:r1 -->` id is hidden when the file loads, so it costs no context.
   - The proof is a commit only the branch reached. The plugin records it in `state.json` whenever it sees the branch outside main: at each session start and each time the `Stop` hook runs. A branch with no commits of its own never counts as merged.
   - It is asked about instead when the plugin can't tell: no main to check, a branch gone with no proof in main, a tip that moved into main unseen, or no record.
 - **After an edit** of a file a rule is anchored on, the anchor is checked again. Text that moved is followed at once. Text that is gone brings one line of context, and the rule ends at the next session start, since the code may only be on its way somewhere else.
-- **When you say a rule no longer applies,** Claude ends it with `<nsit end="r3"></nsit>`, and it moves to `retired.md` with your words as why. A guarded rule ends this way only when your message names its id, so Claude can't lift a guard on its own word. If it tries without the id, it is told to say the rule is still in force and to ask you to confirm with the id ("end r3").
+- **When you say a rule no longer applies,** Claude ends it with `<nsit end="r3"></nsit>`, and it moves to `retired.md` with your words as why. A guarded rule ends this way only when your message names its id, so Claude can't lift a guard on its own word. The id counts written as one: `r3` on its own in lower case, as the plugin shows it, in backticks, or after "rule"; "Cloudflare R3" or "R3 can go" names no rule. If Claude tries without the id, it is told to say the rule is still in force and to ask you to confirm with the id ("end r3").
 - **Stale lines in your own `CLAUDE.md`** (or `.claude/CLAUDE.md`) are checked at session start. Only paths and commands in backticks are read: a file path, `./script`, `python3 tools/x.py`, `npm run X` against `package.json`, and `make X` against the Makefile.
   - Each one that is certainly stale is named to Claude, up to 10 per session, with what's wrong and where the file is now when it moved. Claude is told not to rely on that part of the line.
   - Anything the plugin isn't sure about stays silent.
@@ -240,6 +242,7 @@ tests/              unit tests (./test)
 evals/              the eval runner, graders, scenarios and template projects
 DECISIONS.md        every design decision, with who made it and why
 .worklog/           the build's work log, one entry per reply
+memory/             the build's own notes: short pointers for a fresh session, not part of the plugin
 try-plugin          runs Claude in another project with only this plugin loaded
 check               the hackathon's pre-hand-in check
 ```
@@ -248,4 +251,4 @@ check               the hackathon's pre-hand-in check
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The scrubber adapts key shapes from gitleaks (MIT); see [solution/THIRD_PARTY_NOTICES](solution/THIRD_PARTY_NOTICES).
+MIT, see [LICENSE](LICENSE); `solution/LICENSE` is the same file, so an installed copy of the plugin carries it. The scrubber adapts key shapes from gitleaks (MIT); see [solution/THIRD_PARTY_NOTICES](solution/THIRD_PARTY_NOTICES).

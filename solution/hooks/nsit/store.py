@@ -13,6 +13,7 @@ when, and its state goes in the same write, so nothing it blocked stays blocked.
 """
 
 import contextlib
+import datetime
 import json
 import os
 import re
@@ -530,9 +531,53 @@ def _file_for(rules_dir, globs, globs_by_file):
         n += 1
 
 
+# the end a rule line shows: last on its why line, or before a "· replaces:" pointer
+_UNTIL = re.compile(r" · until: (.*?)(?: · replaces: [^·]*)?$")
+
+
+def _rebuilt(root):
+    """{rid: entry} rebuilt from the rule files, as far as they show it: the file, the scope (`paths:`, ["*"] for
+    project.md and tasks.md), the end the why line shows (`· until: …`), and a task rule's cue words and moment.
+    An anchor or a guard is in state.json only, so it is None."""
+    tasks = {r["id"]: r for r in task_rules(root)}
+    rules = {}
+    for rel, path in rule_files(root):
+        text = _read(path) or ""
+        scope = ["*"] if rel == TASKS_FILE else _paths_of(text)
+        until = None
+        for line in text.splitlines():
+            if line.startswith("- "):
+                until = None
+            elif line.strip().startswith("why:"):
+                m = _UNTIL.search(line.rstrip())
+                until = m.group(1).strip() or None if m else None
+            m = _ID.search(line)
+            if m:
+                task = tasks.get(m.group(1)) or {}
+                rules[m.group(1)] = {
+                    "file": rel,
+                    "scope": scope,
+                    "until": until,
+                    "anchor": None,
+                    "guard": None,
+                    "task": task.get("cues"),
+                    "moment": task.get("moment"),
+                }
+                until = None
+    return rules
+
+
+REBUILT_LOST = (
+    "every guard (a block on a file or a command) and its check, anchor, lesson's commands, date, one-use grant, "
+    "allowed run, pending CLAUDE.md proposal, stale line and branch record it held"
+)
+
+
 def _load_state(root):
-    """(state, note). A state.json that can't be read is set aside (`_set_aside`) and rebuilt empty: the rule
-    files win, and ids carry on from them. The note says so, for the caller to log."""
+    """(state, note). A state.json that can't be read is set aside (`_set_aside`) and rebuilt from the rule files
+    (`_rebuilt`): the rule files win, and ids carry on from them. The rebuild is written at once, logged in log.md,
+    and marked `rebuilt` for the next session start to tell (`take_rebuilt`). The note says so too, for the caller
+    to log."""
     path = os.path.join(root, STATE_FILE)
     note = None
     try:
@@ -544,11 +589,39 @@ def _load_state(root):
     # bad JSON and bad UTF-8 are ValueErrors; a null next_id is a TypeError, an infinite one an OverflowError
     except (ValueError, TypeError, OverflowError) as e:
         kept = _set_aside(path)
-        state, note = {}, f"state.json was unreadable ({type(e).__name__}); moved to {kept} and rebuilt"
+        rules = _rebuilt(root)
+        ids = [int(rid[1:]) for rid in rules]
+        state = {"rules": rules, "next_id": max(ids, default=0) + 1, "rebuilt": {"from": kept}}
+        note = (
+            f"state.json was unreadable ({type(e).__name__}); moved to {kept} and rebuilt from the rule files "
+            f"({len(rules)} rules: scope, until, cue words and moment); lost: {REBUILT_LOST}"
+        )
+        today = datetime.date.today().isoformat()
+        _log_md(root, note, today)
+        state.setdefault("version", 1)
+        _write_state(root, state)
     state.setdefault("version", 1)
     state.setdefault("next_id", 1)
     state.setdefault("rules", {})
     return state, note
+
+
+def take_rebuilt(root):
+    """The session start's one notice that state.json was rebuilt, or None. A broken one is set aside and rebuilt
+    here first, so its rules' ends are checked in this same start. The mark is taken off, so it is told once."""
+    with _locked(root):
+        state, _ = _load_state(root)
+        info = state.pop("rebuilt", None)
+        if not isinstance(info, dict):
+            return None
+        _write_state(root, state)
+    kept = _one_line(str(info.get("from") or "state.json.broken"))
+    return (
+        f"never-say-it-twice: the plugin's state.json could not be read and was moved to {kept}. The kept rules "
+        "are still in their rule files, and their scope, the ends their lines show, cue words and moments were "
+        f"rebuilt from them; {REBUILT_LOST} is lost. Tell the person once, so they can say again any rule that "
+        "should block or end with some code."
+    )
 
 
 def add(root, items, today, who=None, files=None):
