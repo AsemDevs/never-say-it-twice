@@ -182,6 +182,14 @@ class EveryTagIsSeen(unittest.TestCase):
             with self.subTest(reply=reply):
                 self.assertEqual(self.every(reply), ([], [], ["r3"], []))
 
+    def test_a_guard_tags_id_in_capitals_is_the_rule_id(self):
+        # as for end, replace and apart: `R3` is r3, not a refused tag
+        for reply in ('<nsit guard="R3">Edit(shop/**)</nsit>', "<nsit guard=' R3 '>Edit(shop/**)</nsit>"):
+            with self.subTest(reply=reply):
+                adds, guards, ends, rejects = self.every(reply)
+                self.assertEqual((adds, ends, rejects), ([], [], []))
+                self.assertEqual([g["id"] for g in guards], ["r3"])
+
     def test_unclear_shapes_are_told_back_with_the_right_form(self):
         for reply, form in (
             ("<nsit>Use x | why: y</nsit>", ADD_FORM),

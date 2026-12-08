@@ -634,6 +634,14 @@ def add(root, items, today, who=None, files=None):
         return []
     if not isinstance(today, str) or not _DATE.fullmatch(today):
         return [{"ok": False, "id": None, "file": None, "reason": "unusable date", "note": None} for _ in items]
+    # one lock for the whole read-change-write: a grant used, a guard set or a rule retired by another hook meanwhile
+    # would otherwise be written back over. Taken once: a second flock in this process would wait on itself
+    with _locked(root):
+        return _add(root, items, today, who, files)
+
+
+def _add(root, items, today, who, files):
+    """add, under the caller's lock."""
     rules_dir = os.path.join(root, RULES_DIR)
     seen, top = _existing(root)
     top = max([top] + [int(m.group(2)) for m in _ID.finditer(_read(os.path.join(root, RETIRED_MD)) or "")])
@@ -759,8 +767,7 @@ def add(root, items, today, who=None, files=None):
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
     for r in results:  # a replaced rule ends through the one retire path, so its guard and moment end with it
         if r.get("replaced"):
-            with _locked(root):
-                r["retired"] = _retire(root, r["replaced"], f"replaced by {r['id']}", today)[1]
+            r["retired"] = _retire(root, r["replaced"], f"replaced by {r['id']}", today)[1]
     return results
 
 

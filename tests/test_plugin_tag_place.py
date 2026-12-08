@@ -89,7 +89,7 @@ class TagPlace(Base):
         reason = json.loads(out)["reason"]
         self.assertIn("never-say-it-twice: your tag was refused: too long", reason)
         self.assertIn("end this reply with it again", reason)
-        self.assertEqual(self.rules(), {})
+        self.assertEqual(self.rules(), {".claude/never-say-it-twice/.lock": ""})  # nothing kept; the store's lock
         self.assertQuiet(self.stop("Done.\n\n" + long_rule, stop_hook_active=True))
 
     def test_a_tag_at_the_end_refused_when_parsed_is_told_its_reason_not_that_it_was_misplaced(self):

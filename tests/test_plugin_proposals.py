@@ -8,9 +8,10 @@ import os
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 import plugin_support as ps
-from nsit import proposals, scrub, store
+from nsit import guards, proposals, scrub, store
 
 TODAY = "2026-12-07"
 CLAUDE_MD = "# shop\n\n- Python 3.8+.\n- Log with print() so messages show up in the container output.\n"
@@ -215,6 +216,15 @@ class Deny(Project):
         self.assertIn("Proposal 1", reason)
         self.assertIn("reply yes", reason)
         self.assertIsNone(proposals.deny_reason(self.root, "Edit", self.edit("Log with print()"), "p1"))
+
+    def test_a_pending_line_in_other_capitals_is_denied_where_the_disk_ignores_case(self):
+        # security review #7: `claude.md` is CLAUDE.md on a Mac's disk
+        self.raise_one("p1")
+        edit = dict(self.edit("Log with print()"), file_path=os.path.join(self.root, "claude.md"))
+        with mock.patch.object(guards, "ignores_case", return_value=True):
+            self.assertIn("Proposal 1", proposals.deny_reason(self.root, "Edit", edit, "p2"))
+        with mock.patch.object(guards, "ignores_case", return_value=False):
+            self.assertIsNone(proposals.deny_reason(self.root, "Edit", edit, "p2"))
 
     def test_other_edits_go_through(self):
         self.raise_one("p1")

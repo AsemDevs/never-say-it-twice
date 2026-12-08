@@ -428,7 +428,7 @@ def deny_reason(root, tool, tool_input, prompt_id):
         return None
     rel = guards.project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
     for pid, p in pending(root):
-        if p.get("file") != rel or (prompt_id is not None and p.get("raised") == prompt_id):
+        if not guards.same_path(p.get("file"), rel, root) or (prompt_id is not None and p.get("raised") == prompt_id):
             continue
         found = _locate(root, p)
         if found is None:

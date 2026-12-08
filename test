@@ -49,6 +49,11 @@ plugin_valid() {
   command -v claude >/dev/null || { echo "claude is not installed, so the plugin was not validated"; return 1; }
   claude plugin validate solution
 }
+# the marketplace the README installs from: `solution` alone doesn't check it
+marketplace_valid() {
+  command -v claude >/dev/null || { echo "claude is not installed, so the marketplace was not validated"; return 1; }
+  claude plugin validate .claude-plugin/marketplace.json
+}
 
 echo "./test"
 step "git hooks are on (core.hooksPath)" hooks_path
@@ -58,6 +63,7 @@ step "ruff format (pinned version, ruff.toml)" ruff_format
 step "ruff check" ruff_lint
 step "unit tests" python3 -m unittest discover -s tests -q
 step "plugin is valid (claude plugin validate)" plugin_valid
+step "marketplace is valid (claude plugin validate)" marketplace_valid
 
 if [ "$fails" -gt 0 ]; then
   echo "$fails check(s) failed"

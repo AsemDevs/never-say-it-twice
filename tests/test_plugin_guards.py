@@ -202,6 +202,63 @@ class Parse(unittest.TestCase):
         self.assertEqual(guards.clean(f"Edit(data/{folder}/**)"), f"Edit(data/{folder}/**)")
 
 
+def _disk_ignores_case():
+    with tempfile.TemporaryDirectory(prefix="nsit-case-") as d:
+        open(os.path.join(d, "a"), "w").close()
+        return os.path.exists(os.path.join(d, "A"))
+
+
+DISK_IGNORES_CASE = _disk_ignores_case()
+
+
+class LetterCase(Project):
+    """On a disk that ignores letter case (a Mac's, as a rule), `Shop/Platform/x.py` is the file `shop/platform/x.py`:
+    a path guard, the plugin's own files and a pending CLAUDE.md line are matched without case there (validator
+    major 3, security review #7). On a disk that keeps case, they stay exact."""
+
+    def disk(self, ignores):
+        patcher = mock.patch.object(guards, "ignores_case", return_value=ignores)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def check(self, guard, rel):
+        return guards.matches(guards.parse(guard), "Edit", {"file_path": self.path(rel)}, self.root)
+
+    def test_a_path_guard_matches_other_capitals_where_the_disk_ignores_case(self):
+        self.disk(True)
+        for guard, rel in (
+            ("Edit(shop/platform/**)", "Shop/Platform/http.py"),
+            ("Edit(Shop/**)", "shop/x.py"),
+            ("Edit(**/*.env)", "config/PROD.ENV"),
+        ):
+            with self.subTest(guard=guard, rel=rel):
+                self.assertTrue(self.check(guard, rel))
+        self.assertFalse(self.check("Edit(shop/platform/**)", "shop/orders.py"))
+
+    def test_a_path_guard_keeps_case_where_the_disk_keeps_it(self):
+        self.disk(False)
+        self.assertFalse(self.check("Edit(shop/platform/**)", "Shop/Platform/http.py"))
+        self.assertTrue(self.check("Edit(shop/platform/**)", "shop/platform/http.py"))
+
+    def test_the_plugins_own_files_in_other_capitals_are_refused_where_the_disk_ignores_case(self):
+        self.disk(True)
+        for rel in (".Claude/rules/nsit/project.md", ".claude/Never-Say-It-Twice/state.json"):
+            with self.subTest(rel=rel):
+                self.assertEqual(
+                    hook_main._own_files("Edit", {"file_path": self.path(rel)}, self.root), hook_main.OWN_REASON
+                )
+
+    def test_ignores_case_reads_the_disk(self):
+        guards.ignores_case.cache_clear()
+        self.assertEqual(guards.ignores_case(self.root), DISK_IGNORES_CASE)
+
+    @unittest.skipUnless(DISK_IGNORES_CASE, "needs a disk that ignores letter case, as a Mac's does")
+    def test_on_this_disk_an_edit_in_other_capitals_is_caught(self):
+        self.touch("shop/platform/http.py")
+        guards.ignores_case.cache_clear()
+        self.assertTrue(self.check("Edit(shop/platform/**)", "SHOP/platform/http.py"))
+
+
 class Match(Project):
     def check(self, guard, tool, tool_input):
         return guards.matches(guards.parse(guard), tool, tool_input, self.root)
@@ -585,7 +642,7 @@ class Hooks(Base):
                 self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
 
     def test_each_part_of_a_joined_command_is_judged_by_itself(self):
-        # the README says a plain look and a git add or commit of the rules work; joined, each part still is one
+        # docs/how-it-works.md says a plain look and a git add or commit of the rules work; joined, each part is one
         for command in (
             "git add .claude/rules/nsit && git commit -m 'keep the rules'",
             "cat .claude/rules/nsit/project.md | head -5",
@@ -829,6 +886,7 @@ class Hooks(Base):
         self.keep()
         with open(os.path.join(self.project, store.STATE_FILE), "w", encoding="utf-8") as f:
             f.write('{"rules": {"r1": {"guard": "Edit(shop/platform/**)"}}, "grants": {"r1": {"session": "s1"}}}')
+        os.remove(os.path.join(self.project, store.LOCK_FILE))  # keeping the rule took the lock
         os.mkdir(os.path.join(self.project, store.LOCK_FILE))  # the lock can't be opened, so the grant check fails
         self.assertQuiet(self.pretool())
         self.assertIn("crashed: IsADirectoryError", self.log())

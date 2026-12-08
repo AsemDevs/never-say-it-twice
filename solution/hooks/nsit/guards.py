@@ -7,10 +7,11 @@ whether a tool call breaks it.
   A path guard doesn't look at Bash: a Bash call that changes a guarded file gets through.
 
 The script matches guards itself: hook `if` filters are fixed in hooks.json and can't change as rules are learned.
-Best-effort against a call built to dodge them (`sh -c`, a subshell, other capitals): those take intent, and blocks
-are for slips.
+Best-effort against a call built to dodge them (`sh -c`, a subshell): those take intent, and blocks are for slips.
+A path guard ignores letter case where the project's disk does (ignores_case), so other capitals name the same files.
 """
 
+import functools
 import os
 import re
 import shutil
@@ -167,15 +168,39 @@ def _glob_regex(pattern):
     return out
 
 
-def glob_match(pattern, path):
+def glob_match(pattern, path, fold=False):
     """Whether a project-relative `path` matches a glob: `*` inside one folder, `**` as a whole segment across
-    folders, `?` one character, `{a,b}` alternatives; a lone `*` or `**` is everywhere."""
+    folders, `?` one character, `{a,b}` alternatives; a lone `*` or `**` is everywhere. `fold`: letter case is
+    ignored, for a disk that ignores it (ignores_case)."""
     if pattern in ("*", "**"):
         return True
     alternatives = _expand_braces(pattern)
     if alternatives is None:  # over the cap, kept before it: matches every path, so a guard blocks more, never less
         return True
-    return any(re.fullmatch(_glob_regex(p), path) for p in alternatives)
+    flags = re.IGNORECASE if fold else 0
+    return any(re.fullmatch(_glob_regex(p), path, flags) for p in alternatives)
+
+
+@functools.lru_cache(maxsize=8)
+def ignores_case(root):
+    """Whether the disk the project is on ignores letter case (a Mac's, as a rule), so `Shop/x.py` is the file
+    `shop/x.py`: the project's real path in other capitals is the same folder. os.path.realpath keeps the case
+    it was given there, so a path compared as text needs this. False when that can't be told."""
+    real = os.path.realpath(root)
+    other = real.swapcase()
+    if other == real:  # no letters to swap
+        return False
+    try:
+        return os.path.samefile(real, other)
+    except OSError:  # no such path: the disk keeps case
+        return False
+
+
+def same_path(a, b, root):
+    """Whether two project-relative paths name the same file, letter case aside where the disk ignores it."""
+    if isinstance(a, str) and isinstance(b, str) and ignores_case(root):
+        return a.casefold() == b.casefold()
+    return a == b
 
 
 def project_relative(path, root):
@@ -221,7 +246,7 @@ def matches(parsed, tool_name, tool_input, root):
         if tool_name not in FILE_TOOLS:
             return False
         rel = project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
-        return rel is not None and glob_match(pattern, rel)
+        return rel is not None and glob_match(pattern, rel, fold=ignores_case(root))
     command = tool_input.get("command")
     return tool_name == "Bash" and isinstance(command, str) and any(_wild(pattern, c) for c in simple_commands(command))
 

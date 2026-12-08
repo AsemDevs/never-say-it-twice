@@ -625,6 +625,8 @@ def _own_files(tool, tool_input, root):
     path. `nsit allow` never lifts it."""
     if tool in guards.FILE_TOOLS:
         rel = guards.project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
+        # other capitals name the same folder where the disk ignores case (`.Claude/rules/nsit/project.md`)
+        rel = rel.casefold() if rel and guards.ignores_case(root) else rel
         if rel and any(rel == d or rel.startswith(d + "/") for d in OWN_DIRS):
             return OWN_REASON
     command = tool_input.get("command")

@@ -381,7 +381,7 @@ def parse_every(reply):
                 ends.append(rid)
             continue
         if m.re is _GUARD_TAG:
-            rid = (m.group(1) or m.group(2) or "").strip()
+            rid = (m.group(1) or m.group(2) or "").strip().lower()  # `R3` is r3, as in an end tag
             if not _RULE_ID.fullmatch(rid) or not m.group(5).strip():
                 rejects.append({"tag": raw, "reason": "a guard tag needs a rule id and a guard"})
             else:
