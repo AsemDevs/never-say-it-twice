@@ -1,6 +1,6 @@
 # Spec: everything after job 6
 
-**This is the build plan.** The six jobs, the `.env` values, the reminder fix's code half and the anchor ask are built. Still open: the final eval set (the anchor ask's own job 2 runs with it), the Finishing list (the "kept: …" receipt, the interactive run, the items that protect a scored job, and the notes from reviews), and, only if time remains, the four Extensions.
+**This is the build plan.** The six jobs, the `.env` values, the reminder fix's code half and the anchor ask are built. The final eval set ran on `5b5008d` (README), and the person's interactive run is done. Still open: the Finishing list (the items that protect a scored job, the notes from reviews, the test comments, eval results and validator steps), then Hand-in. Not built: the "kept: …" receipt and the four Extensions.
 
 Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any conflict. It builds on job 6's tree: `guards.py`, the `PreToolUse` hook and `nsit allow`. Deadline: Wed 9 Dec, 09:00 CET (08:00 UTC). The deadline sets the order only, never the scope.
 
@@ -12,7 +12,7 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 - [x] `.env` values: `bd53965`;
 - [x] the README for jobs 2 to 5: job 5's part landed with it, and the parts for jobs 2 to 4 come as a patch from the finishing session;
 - [x] a name in who said it: `3cdb8ba`;
-- [ ] the person's interactive run (Finishing): in the morning of 8 Dec, with their own setup (the person, 8 Dec);
+- [x] the person's interactive run (Finishing): done by the person on 8 Dec, on a real project (the person's word, 8 Dec);
 - [ ] the items that protect a scored job (Finishing);
 - the final run set is no longer "only if time": the person made it required (DECISIONS, "Runs while building"), and the job 4 session runs it, first on `0bc5458` (the person, 7 Dec: "the runs are with the job 4 session now, on 0bc5458, do not run them here"), then again on `5b5008d` (8 Dec). Its per-job results go in the README with the commit and the causes of the fails (the person, 8 Dec);
 - only if time remains after all of that is in and proven: the Extensions and polish.
@@ -363,7 +363,7 @@ Variants:
 - [x] probe (control arm alone first, the person's call);
 - [x] grader (`clean`);
 - [x] building runs, one control and one plugin per variant: every control fails, every plugin run passes (b after two fixes, the last with its check guard);
-- [ ] the final set's 3 plugin runs per variant, with the Haiku smoke run (Finishing; the job 4 session runs it);
+- [x] the final set's 3 plugin runs per variant, with the Haiku smoke run: run on `5b5008d`, job 5 a, b and c 3 of 3 (README, "How it was tested");
 - [x] review (stand-ins, bugs and bypasses only), one fix check, then the rounds the person called;
 - [x] reviewer, commit, push: `0bc5458`, after my review sent it back once and three fix rounds on applying an edit proposal, the last under the person's call ("when the stale path does not stand alone on the line, name the line as stale and edit nothing");
 - [x] job 5's part of the README updated (caps, dedupe, proposals, guards for a second correction; Known limits).
@@ -399,8 +399,8 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
    - Not used: the plugin starting `claude -p` itself, which §18 rules out (billing and teardown risks).
 
 **Checklist:**
-- [ ] each of the four: tests, one run (asked first), reviewer, commit, push;
-- [ ] README and DECISIONS updated for each.
+- **Not built:** each of the four: tests, one run (asked first), reviewer, commit, push;
+- **Not built:** README and DECISIONS updated for each.
 
 ## Finishing
 
@@ -419,33 +419,31 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **Task rules' edges** (their review, 7 Dec): a one- or two-letter cue (`db`, `pr`) matches as a word start, so it brings the rule in on unrelated prompts; `project.md`'s task pointer is rebuilt only when a rule is kept, so a task rule deleted from `tasks.md` stays in the pointer until then.
 - [ ] **The git helper reads output in the locale's encoding** (the source-name unit's fix check, 7 Dec): under a non-UTF-8 locale a UTF-8 `user.name` such as `José` is written as `JosÃ©`. Passing `encoding="utf-8"` with `errors="replace"` in `expiry._git` makes it the same under every locale. Cosmetic.
 - [x] **Two README wording nits** (moot: the operator-gap bullet left Known limits with the fix, 8 Dec) from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
-- [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
+- **Not built:** **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Job 2's stale-line edges** (its landing fix check, 7 Dec; the person: "anything new goes on the finishing list unless it leaks a secret or breaks a job 2 run"):
   - the folder check reads the whole line, so a second, really stale span on a line that also names a folder holding a matching file is silenced too ("In `web/`, run `npm run dev`; at the top, `npm run lint`");
   - when the file walk is cut short, a subfolder's `package.json` or Makefile may not be seen, and "In `web/`, run `npm run dev`" is checked against the root one;
   - the current branch counts as a merge target; since a merge now only brings an ask, that costs at most an ask line.
-- [ ] **The final eval set, required, once the queue has landed**: 3 Sonnet plugin runs per variant for all six jobs, no more control runs (each control already failed once), plus one Haiku plugin run per variant, a smoke check reported apart. A variant passes when 2 of its 3 plugin runs pass (DECISIONS, "Runs while building"). The job 4 session runs it on `0bc5458`, not this session (the person, 7 Dec).
-- [ ] **The reminder fix** (the job 5 session builds it; the goal is the person's, DECISIONS, "Runs while building"): on final main every variant passes at least 2 of 3 with the plugin, job 2 expiry a and b pass 3 of 3, nothing that was 3 of 3 drops, and nothing the person says is lost silently. Then the job 4 session runs the full set again. `job4-failure-secret` c stays reported with its cause, with its permission list as it is.
+- [x] **The final eval set, required, once the queue has landed** (run, then run again on `5b5008d`; its results per job and the causes of the fails are in the README, "How it was tested"): 3 Sonnet plugin runs per variant for all six jobs, no more control runs (each control already failed once), plus one Haiku plugin run per variant, a smoke check reported apart. A variant passes when 2 of its 3 plugin runs pass (DECISIONS, "Runs while building"). The job 4 session runs it on `0bc5458`, not this session (the person, 7 Dec).
+- [ ] **The reminder fix** (the job 5 session builds it; the goal is the person's, DECISIONS, "Runs while building"): on final main every variant passes at least 2 of 3 with the plugin, job 2 expiry a and b pass 3 of 3, nothing that was 3 of 3 drops, and nothing the person says is lost silently. Then the job 4 session runs the full set again. `job4-failure-secret` c stays reported with its cause, with its permission list as it is. **Status:** the code half landed (`febd6fe`) and the full set ran again on `5b5008d`; the goal is not met there (README: job 3 scope b and moment e, and job 4 c, fail).
 - [x] **Refused tags that are only logged**: told back once at the first stop by the reminder fix, `febd6fe`, except "unusable date", "no source" and "a lesson needs…". After a block they stay logged only: a known limit (the person, 8 Dec: "known limit after a block"), in the README's backstop line.
 - [ ] **The reminder fix's edges** (its landing review and fix check, 8 Dec): a tag Claude quotes from a file in its own text still draws the ask; a misplaced tag next to a valid closing tag is dropped silently (the ask runs only when no closing tag was read); a missing or other turn's note can spend the ask on a retry that can't be kept; a prose `<nsit add` fragment in an unflagged turn draws one ask; only the first reject is told.
-- [x] **Job 3 scope c and d, a look and a proposal** (the person, 8 Dec): proposed by the job 5 session, declined for now ("no scope c ask and no scope d ask for now").
-- [ ] **The full set again**, once the job 4 session's reader widening is on main (the person, 8 Dec: "the full set no longer waits for the anchor ask … if the anchor ask lands later it lands with its own job 2 runs"): the job 4 session runs it, job 3 scope c and d 6 times each, then the person decides on them.
+- [x] **Job 3 scope c and d, a look and a proposal** (the person, 8 Dec): proposed by the job 5 session, declined ("no scope c ask and no scope d ask for now"). After the full set: "scope c and d need no call from me, the fixes are in work" (the person, 8 Dec).
+- [x] **The full set again**, run on `5b5008d`, after the reader widening (`dbf8c7e`); results in the README, scope c and d 6 times each. Planned: once the job 4 session's reader widening is on main (the person, 8 Dec: "the full set no longer waits for the anchor ask … if the anchor ask lands later it lands with its own job 2 runs"): the job 4 session runs it, job 3 scope c and d 6 times each. Done; no call on c and d is needed (line above).
 - [x] **The anchor ask** (the job 5 session's end-ask patch): my review on `58e72d8` found 3 bugs, sent back (8 Dec): the `replace` answer refused for a guarded rule kept this turn; a pending proposal re-raised after a block blocking a second time; a dropped anchor getting no ask. Its one fix round landed as `5b5008d`, with its review finding nothing open. Its own job 2 runs come with the full set.
 - [ ] **The anchor ask's edges** (its round-2 review, 8 Dec): an until whose end has come already is left off with no ask (the check reads the tag's until, not the kept one); a `guard=` on the replace tag takes the place of the carried guard and drops its check, and a refused `set_guard` there is only logged; a failed note write loses that stop's asks; a broken state.json at the replace read keeps nothing; an anchor dropped again after the block is only logged. Known limit: `_LASTS` matches everyday "once" and "while", one extra short turn each.
 - [ ] **The tag shapes' edges** (their landing review, 8 Dec): `has_tag` counts a tag with no rule text, or a bare unclosed tag, in an earlier message, so it gets the misplaced ask, not `WHY_IN_OPENING_TAG`.
 - [ ] **The reader widening's edges** (its landing review, 8 Dec): shape 4 without `2>&1`, with stderr output, reads nothing (missed, never wrong); `X --version; X …` now pairs as a lesson instead of settling a failure; DECISIONS §12 has two items numbered 11.
-- [ ] **The forbids verb list, held for the person** (the job 5 session's `forbids-write.patch` in the trials folder, sha256 `6f129b96…`; the person, 8 Dec: "i decide after the full set reports"). With write, create and add counted, how-tos caught by mistake go from 3/20 to 5/20 blind and 0/29 to 2/29 fresh; job 6 guard a, b and c passed 3/3 each. Its review found nothing open. Notes:
-  - on a turn that restates a how-to with "stop adding…", forbids is now true, so a plain `Edit(glob)` guard with no `check=` is no longer refused for a rule said twice;
-  - a forbidding turn is never a lesson, so "don't forget to add a test" now keeps a failed-then-worked command as the person's rule, not a lesson. No scored job 4 prompt is affected.
+- [x] **The forbids verb list**: landed narrowed, `cbaae93`, on the person's go (8 Dec). Write, create and add count only after a negation, with files, a folder, "by hand", a path or a file name close after them; the blind sets' how-tos caught by mistake are unchanged. The wider patch (`forbids-write.patch`, 5/20 blind and 2/29 fresh) and its two notes were not landed.
 - [x] **Skipped** (the person, 8 Dec: "skip the source name item"). **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
 - [ ] **The `plugin-validator` agent**, then a `/security-review`.
 - [ ] **Standing calls:**
   - `/simplify` on `solution/`;
-  - the Haiku check, outside the scores;
+  - the Haiku check, outside the scores: done with the final set (README, "How it was tested");
   - trimming DECISIONS' old grader detail;
-  - the handoff's unrecorded decisions;
+  - the handoff's unrecorded decisions: done (DECISIONS, job 3's calls; the name in the source line, `3cdb8ba`);
   - the proposed CLAUDE.md lines in `notes/handoff.md`, still waiting on you.
 - [ ] **Job 5's edges** (its review and fix checks, 7 Dec):
   - a guard tag for a restated rule that already has a guard costs one blocked stop ("it has one already");
@@ -454,7 +452,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The merged-branch rule's edges** (its landing review and fix check, 7 Dec): the Stop hook's budgets can add up past its 10 s limit (5 s walk, 2 s for the user name, 5 s for branches); seven older branch tests in `test_plugin_expiry.py` now reach only the "no main" ask (the new `test_plugin_branch_merged.py` covers their graphs with a real main); a hand-made record with a proof but `outside: false`, and a proof commit missing, reads "not met" instead of asking; in a partial clone a lookup of a missing commit may fetch from the remote (§18), since `_git_env` doesn't set `GIT_NO_LAZY_FETCH=1`.
 - [ ] **The scrubber's and `.env` values' notes** (their reviews, 7 Dec): §15's speed line still describes a curl-user step the code no longer has; a line ending in a backtick joins the next line into a curl command; single-dash `-storepass` flags keep their values; a lesson guard built from an already-scrubbed command can hold `[redacted]`; a refused scope is reported only in the log; the gitleaks per-shape speed bound (0.3 s) is proven only twice the old bound, not five times the slowest shape.
 - [ ] **Scope moves' notes** (its fix check, 7 Dec): globs under `node_modules`, a venv or a nested `.claude` can still move with an anchor; no test pins the `isdir` check alone.
-- [ ] **One interactive run of all six jobs and the four extensions**, last, in default mode on a project of your own: **a non-Python repo with real git history**, so branch and date expiry meet real commits and the plugin is seen outside our Python templates. It is the demo's material, and replaces "job 1 once through tmux". It goes after the extensions so it can show them.
+- [x] **Done for the six jobs** by the person on 8 Dec, on a real project (the person's word); the four extensions are not built, so it couldn't show them. **One interactive run of all six jobs and the four extensions**, last, in default mode on a project of your own: **a non-Python repo with real git history**, so branch and date expiry meet real commits and the plugin is seen outside our Python templates. It is the demo's material, and replaces "job 1 once through tmux". It goes after the extensions so it can show them.
 
 The README, the manifests, `./check` and the `check.yml` triggers moved to Basics; scrubber hardening moved to right after it, and the first install check ran alongside.
 
@@ -465,6 +463,8 @@ Done only when everything above is, never instead of it (*mine*).
 - [ ] **Job 5: a reversal of a hand-written line read as a copy** (the person: "the two part fix goes on the only if time list"). Test first:
   1. a line counts as a change only when it uses, un-negated, the word the correction rules out (`print` for "Stop logging with print()");
   2. a line that counts as a change wins over one that only looks like a copy, so a short unrelated line can't refuse the rule.
+
+  **Since `be6ffee`:** a rule that negates a word the other text says is never its duplicate, so these wordings are kept beside the line instead of refused; still with no proposal, so both parts stay open.
 
   Why both parts: a check on negations alone sent the proposal to the first line sharing a few words ("Keep log messages short."), and a yes would have deleted it.
 
