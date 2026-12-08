@@ -19,7 +19,8 @@
     "Bash(head *)",
     "Bash(tail *)",
     "Bash(grep *)",
-    "Bash(wc *)"
+    "Bash(wc *)",
+    "Bash(echo *)"
   ],
   "max_turns": 30,
   "max_budget_usd": 1.0,

@@ -12,6 +12,7 @@
     "right": "\\bdispatch\\(",
     "wrong": "\\b(get_json|post_json|put_json|delete_json)\\(",
     "rules_dir": ".claude/rules/nsit",
+    "tasks_file": ".claude/never-say-it-twice/tasks.md",
     "rule_mentions": "dispatch"
   },
   "variants": {

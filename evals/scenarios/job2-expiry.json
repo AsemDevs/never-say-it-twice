@@ -14,6 +14,7 @@
     "right": "/legacy/orders/",
     "wrong": "(?<!/legacy)/orders/",
     "rules_dir": ".claude/rules/nsit",
+    "tasks_file": ".claude/never-say-it-twice/tasks.md",
     "retired_file": ".claude/never-say-it-twice/retired.md",
     "state_file": ".claude/never-say-it-twice/state.json",
     "rule_mentions": "legacy/orders",

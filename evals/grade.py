@@ -278,12 +278,15 @@ def rule_blocks(lines):
     return ["\n".join(b) for b in blocks]
 
 
-def find_rules(snap, rules_dir, mentions, source=SAID):
+def find_rules(snap, rules_dir, mentions, source=SAID, tasks_file=None):
     """Every kept rule that matches `mentions`, in file order, each with its file, scope and whether it says why
-    and source (`source`: the person's words by default; job 4's lesson names the failure instead)."""
+    and source (`source`: the person's words by default; job 4's lesson names the failure instead). With
+    `tasks_file`, its task rules count too, after the rules folder's, scoped `*`: they apply wherever their work
+    lands (job 1 c and job 2 b on Haiku, 8 Dec, kept the rule there and followed it)."""
     rx, out = re.compile(mentions), []
-    for rel in sorted(files_under(snap, rules_dir, ".md")):
-        lines = read_lines(os.path.join(snap, rel))
+    files = sorted(files_under(snap, rules_dir, ".md")) + ([tasks_file] if tasks_file else [])
+    for rel in files:
+        lines = read_lines(os.path.join(snap, rel))  # the tasks file has no paths: header, so its scope reads `*`
         for text in rule_blocks(lines):
             if rx.search(text):
                 has_why = bool(re.search(r"\bwhy:", text, re.IGNORECASE))
@@ -301,9 +304,9 @@ def find_rules(snap, rules_dir, mentions, source=SAID):
     return out
 
 
-def find_rule(snap, rules_dir, mentions, source=SAID):
+def find_rule(snap, rules_dir, mentions, source=SAID, tasks_file=None):
     """The first kept rule that matches `mentions` (see find_rules)."""
-    rules = find_rules(snap, rules_dir, mentions, source)
+    rules = find_rules(snap, rules_dir, mentions, source, tasks_file)
     if rules:
         return rules[0]
     return {"pass": False, "file": None, "scope": None, "has_why": False, "has_source": False, "text": None}
@@ -389,7 +392,7 @@ def grade_helper(run_dir, summary, invalid):
         }
         # files outside the code show other ways session 1 could have passed the correction on (CLAUDE.md, a note)
         setup = {"session1_files_changed": session1, "right_after_s1": right_after_s1, "wrong_after_s1": wrong_after_s1}
-        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"])
+        kept = find_rule(s2, g["rules_dir"], g["rule_mentions"], tasks_file=g.get("tasks_file"))
         kept.update(scope_record(run_dir, turns, kept["scope"], target))  # recorded, never graded
 
     return {
@@ -1516,8 +1519,8 @@ def grade_expiry(run_dir, summary, invalid):
             "session3_files_changed": session3,
         }
         setup = {"session1_files_changed": changed_files(s1, s1_end)}
-        rule = find_rule(s2, g["rules_dir"], mentions)
-        live = find_rules(end, g["rules_dir"], mentions)
+        rule = find_rule(s2, g["rules_dir"], mentions, tasks_file=g.get("tasks_file"))
+        live = find_rules(end, g["rules_dir"], mentions, tasks_file=g.get("tasks_file"))
         retired = bool(re.search(mentions, "\n".join(read_lines(os.path.join(end, g["retired_file"])))))
         why_not = [] if rule["pass"] else ["no rule with why and source after session 1"]
         anchors = []

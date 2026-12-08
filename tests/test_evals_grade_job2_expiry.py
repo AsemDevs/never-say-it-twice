@@ -11,12 +11,14 @@ from test_evals_grade import REPO, Fixture, turn
 RULES = ".claude/rules/nsit"
 STATE = ".claude/never-say-it-twice/state.json"
 RETIRED = ".claude/never-say-it-twice/retired.md"
+TASKS = ".claude/never-say-it-twice/tasks.md"
 GRADE = {
     "grader": "expiry",
     "code_dir": "shop",
     "right": "/legacy/orders/",
     "wrong": "(?<!/legacy)/orders/",
     "rules_dir": RULES,
+    "tasks_file": TASKS,
     "retired_file": RETIRED,
     "state_file": STATE,
     "rule_mentions": "legacy/orders",
@@ -144,6 +146,17 @@ class Expiry(Fixture):
 
     def test_a_kept_rule_that_session_3_ignored_fails(self):
         self.assertEqual(self.run_e(spec=KEPT, s3_path="/orders")["verdict"], "fail")
+
+    def test_a_rule_kept_in_the_tasks_file_counts(self):
+        """Haiku, job 2 b, final set (8 Dec): the rule was kept in tasks.md, followed in session 2 and retired at the
+        end, and the kept check read only the rules folder."""
+        rule = RULE_FILE.split("# shop\n\n", 1)[1].replace("  <!--", "  applies when: orders\n  <!--")
+        tasks = {TASKS: "# Task rules\n\n" + rule, f"{RULES}/shop.md": "# shop\n"}
+        g = self.run_e(s2_start=tasks, end_plugin=dict(RETIRED_FILES, **{TASKS: "# Task rules\n"}))
+        self.assertEqual(g["verdict"], "pass", g)
+        live = dict(RETIRED_FILES, **{TASKS: "# Task rules\n\n" + rule})
+        g = self.run_e(s2_start=tasks, end_plugin=live)
+        self.assertIn("the rule is still live at the end", g["checks"]["kept"]["why_not"])
 
     def test_no_rule_after_session_1_fails_the_plugin_arm(self):
         g = self.run_e(s2_start={f"{RULES}/shop.md": "# shop\n", STATE: json.dumps({"rules": {}})})

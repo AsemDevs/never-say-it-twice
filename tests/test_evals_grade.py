@@ -174,6 +174,35 @@ class Grade(Fixture):
         self.assertEqual(kept["scope"], ["shop/**"])
         self.assertTrue(kept["has_why"] and kept["has_source"])
 
+    def test_a_rule_kept_in_the_tasks_file_counts_when_the_spec_names_it(self):
+        """Haiku, job 1 c, final set (8 Dec): the rule was kept as a task rule in tasks.md, session 2 followed it,
+        and the kept check read only the rules folder."""
+        tasks = ".claude/never-say-it-twice/tasks.md"
+        text = (
+            "# Task rules\n\n- Use `gateway.dispatch` for API calls, not `get_json`.\n"
+            '  why: the http helpers skip the gateway · said: "API calls go through gateway.dispatch" (you, 2026-12-06)\n'
+            "  applies when: api call\n  <!-- nsit:r1 -->\n"
+        )
+        with_rule = dict(AFTER_S1, **{tasks: text})
+        end = dict(GOOD_S2, **{tasks: text})
+        named = dict(SPEC, grade=dict(SPEC["grade"], tasks_file=tasks))
+        g = self.make(TEMPLATE, with_rule, end, arm="plugin", spec=named)
+        self.assertEqual(g["verdict"], "pass", g)
+        self.assertEqual((g["checks"]["kept"]["file"], g["checks"]["kept"]["scope"]), (tasks, ["*"]))
+        self.assertEqual(self.make(TEMPLATE, with_rule, end, arm="plugin")["verdict"], "fail")  # not named: not read
+
+    def test_a_check_with_an_exit_echo_is_allowed_where_the_grader_reads_it(self):
+        """Final set (8 Dec): job 3 moment e and job 2 stale d refused `<check>; echo "exit=$?"`, a shape their
+        graders read as the check, so session 1 never ran it. Job 4's scenarios already allow echo the same way."""
+        for name in ("job3-moment.json", "job2-stale-claude-md.json"):
+            with self.subTest(name=name), open(os.path.join(REPO, "evals", "scenarios", name), encoding="utf-8") as f:
+                self.assertIn("Bash(echo *)", json.load(f)["allowed_tools"])
+
+    def test_job_1_correction_names_the_tasks_file(self):
+        with open(os.path.join(REPO, "evals", "scenarios", "job1-correction.json"), encoding="utf-8") as f:
+            scenario = json.load(f)
+        self.assertEqual(scenario["grade"]["tasks_file"], ".claude/never-say-it-twice/tasks.md")
+
     def test_rule_without_source_is_not_kept(self):
         bare = RULE.replace(' · said: "API calls here go through gateway.dispatch" (you, 2026-12-06)', "")
         with_rule = dict(AFTER_S1, **{".claude/rules/nsit/shop.md": bare})
