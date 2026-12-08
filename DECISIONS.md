@@ -1,6 +1,6 @@
 # Decisions
 
-What we settled before building the plugin, and why. Draft for review: nothing in `solution/` is built yet.
+What we settled before building the plugin, and why, with what changed as it was built. The six jobs are built in `solution/`. Not built yet: the four extensions (`notes/spec.md`, "Extensions") and the "kept: …" receipt; what is open is in `notes/spec.md`.
 
 **Who decided:** *agreed* = settled together in conversation · *mine* = Claude decided when asked to, open to veto · *deferred* = after the six jobs work.
 
@@ -37,7 +37,7 @@ Doc pages used:
 |---|---|---|---|
 | Remember what was agreed, and why | A hook nominates, Claude ends its reply with an `<nsit>` tag, and the Stop hook writes the rule with a quoted source (§4–§6) | tested: Stop input has `last_assistant_message` with the tag, in `-p` and interactive, also after a turn with several tool calls | Tag compliance on smaller models |
 | Know when a rule stops applying | Expiry from a fixed list of conditions, plus a code anchor, checked at session start (§9, §10) | doc: hooks · design | The whole checker |
-| Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task and moment scope, planned for job 3 (§1, "The plan after job 6") |
+| Apply a rule only where it belongs | `.claude/rules/nsit/<area>.md` with `paths:`; command rules in an unscoped file plus a guard (§1, §2) | tested: a scoped rule loads on reading a matching file, even when created mid-session; a rule added to a loaded file arrives as a change notice | Task and moment scope, built with job 3 (§1, "The plan after job 6") |
 | Learn from what went wrong | A failure is paired with a different command that works in the same turn; Claude confirms in the tag (§12) | tested: `PostToolUseFailure` fires with the error text | Pairing logic |
 | Keep the instructions clean | Write-time dedupe, `replace`, size caps, proposals for hand-written lines (§14, §16) | tested: both ways of accepting a proposal | The dedupe thresholds |
 | Stop a rule being broken again | `PreToolUse` deny with the reason, on the first break of a guarded rule (§12, §13) | tested: deny reason reaches Claude word for word; `if` filter works | Guard matching |
@@ -53,7 +53,7 @@ Doc pages used:
 - **Choice:**
   - `.claude/rules/nsit/<area>.md`, one file per glob set, with `paths:` frontmatter.
   - `.claude/rules/nsit/project.md` with no `paths`, for rules that apply everywhere and for command rules.
-  - **Task and moment rules** (planned for job 3; *mine*, then *agreed*, 7 Dec: "yes to all five") get a file of their own under `.claude/never-say-it-twice/`, outside `.claude/rules/`, because a file there without `paths:` loads at launch, everywhere. The hooks bring a task rule in when a prompt holds its cue words, and `project.md`'s pointer block names the task (never the rule) as a fallback. A moment rule comes in at its moment. The person's ask: "job 3: the brief says folder, task or moment, we only cover folder". Details in `notes/spec.md`, job 3.
+  - **Task and moment rules** (built with job 3; *mine*, then *agreed*, 7 Dec: "yes to all five") get a file of their own under `.claude/never-say-it-twice/`, outside `.claude/rules/`, because a file there without `paths:` loads at launch, everywhere. The hooks bring a task rule in when a prompt holds its cue words, and `project.md`'s pointer block names the task (never the rule) as a fallback. A moment rule comes in at its moment. The person's ask: "job 3: the brief says folder, task or moment, we only cover folder". Details in `notes/spec.md`, job 3.
   - **Built** (task rules, 7 Dec; details *mine*):
     - the file is `.claude/never-say-it-twice/tasks.md`, so the own-files guard (§13) already covers it, and a Read of it is allowed;
     - the tag is `task="cue, words"` with no `scope`, or `scope="*"`. A task with a folder scope stays in that folder's file, which already applies only there;
@@ -280,17 +280,17 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 - A guarded preference rule is blocked **on its first break** (*the person's call*, 6 Dec). The deny reason gives the rule and its why, and says that `nsit allow <id>` (§13) lets one use through when the block is wrong.
   - Why: a guard only exists when the person named a command or a path, and once an edit has happened it's damage, not a reminder. False positives are what `nsit allow` is for.
   - It replaces the earlier rule, which let the first break through and blocked only the second, with `PostToolUse` telling Claude which rule it had just broken. Under that rule, a job 6 scenario would fail exactly when the reminder alone isn't enough. That's reasoning about the design: no job 6 scenario has run.
-- A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.** This covers counting breaks toward a block, and blocking a break. Three planned features go past it on purpose (*mine*, 7 Dec, following the person's job 3 ask and "nothing gets cut"; `notes/spec.md`):
-  - job 3's moment rules block once at their moment, guard or not. The block delivers the rule; it doesn't punish a break;
-  - extension 2 counts rules' uses, guarded or not, to find rules that never come up (which rules it may offer for ending is open until it's built);
-  - extension 3's `check` rules get a notice after an edit that adds their forbidden text, never a block.
+- A break is only detectable for rules whose tag carried a `guard` pattern, in permission-rule form (`Bash(npm test*)`, `Edit(src/legacy/**)`). **Rules without a guard are never counted or blocked.** This covers counting breaks toward a block, and blocking a break. Three features go past it on purpose (*mine*, 7 Dec, following the person's job 3 ask and "nothing gets cut"; `notes/spec.md`):
+  - job 3's moment rules (built) block once at their moment, guard or not. The block delivers the rule; it doesn't punish a break;
+  - extension 2 (not built yet) counts rules' uses, guarded or not, to find rules that never come up (which rules it may offer for ending is open until it's built);
+  - extension 3's `check` rules (not built yet) get a notice after an edit that adds their forbidden text, never a block.
 - **A guard is asked for, or kept, only when the person's own words forbid changing files or running a command** (*the person's call*, 7 Dec: "it should only fire when my words forbid touching files or running a command, not whenever a rule names a path. when unsure, keep the rule with no guard"). Why: on Haiku, the backstop's ask turned a how-to rule into `Edit(shop/**)`, which blocked correct work in the next session (job 1 b's Haiku run, 7 Dec). The test of the words is in "Slice 2's build", "The ask for a guard".
 - **…and the rule names a command or a path** (*agreed*).
   - Examples: "run `make test`, not `npm test`" → `Bash(npm test*)`; "leave `src/legacy/` alone" → `Edit(src/legacy/**)`.
   - The nominating reminder (§5) asks Claude for a `guard` in that case.
   - The script spots a command or path by its wording: backticked text whose first word is a program on `PATH` or a project script (so `` `npm test` `` counts, `` `retryFetch` `` doesn't), or a path that exists in the project or looks like one (contains `/` or a file extension).
   - If such a rule arrives without a guard, the script saves it and uses the Stop backstop once to ask for the guard, in the same turn.
-  - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies. (The three planned exceptions above apply here too.)
+  - **Rules that name neither stay reminders.** For example, "use `retryFetch` instead of `fetch`" can't be caught reliably by a pattern on a command or path. It is never counted or blocked: its scoped rule file brings it up where it applies. (The three exceptions above apply here too.)
   - Without guards on command and path rules, the "stop a rule being broken again" job never catches anything.
 - The script matches guard patterns itself. Hook `if` filters are fixed in `hooks.json` and can't change as rules are learned.
 - **A rule corrected a second time earns a guard** (job 5, 7 Dec), forbidding words or not. The second correction is a prompt that says a kept rule again (§16, "restates").
@@ -411,7 +411,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
     - **Accepted costs, pinned:** a short number after a secret name goes (`password: 8 characters minimum`, `token: 1h`), and so does any word after a scheme (`Authorization: Bearer token required`).
     - **Speed:** each pass is tested on long repeats; the curl login's user part stops at its first `:` (an unclosed quote took 15 s before that).
   - **The project's own `.env` values** (*the person's call*, 7 Dec: "drop any value that sits in the project's own .env files wherever it shows up in what we keep, exact match", then "not plain settings like production, localhost or a port number. only values under secret looking names or values that look random, so a rule's wording is not eaten"):
-    - **Split out of the hardening, not built yet** (*the person's call*, 7 Dec: "yes option 2. the .env unit does not go straight after, put it on the finishing list with a table test"). The patch's version and two fix rounds each drew a leak in review, and the repo's two-round rule stopped it. It went on the spec's Finishing list, with what the reviews taught.
+    - **Split out of the hardening at first, then built (below)** (*the person's call*, 7 Dec: "yes option 2. the .env unit does not go straight after, put it on the finishing list with a table test"). The patch's version and two fix rounds each drew a leak in review, and the repo's two-round rule stopped it. It went on the spec's Finishing list, with what the reviews taught.
     - **Built from the Finishing list** (*the person's call*, 7 Dec: "the .env values drop from the finishing list, exact match, built on top of this patch in the same clone"), test first, around one table test: rows of `.env`, text, what must go and what must stay, each checked in rule text, in a scope or guard, and in an anchor. How it's built is *mine*:
       - **Which files:** each hook call reads the `.env*` files in the project's top folder, in any case as `is_secret_file` reads names (`.Env.Prod`), never `.env.example`, `.sample` or `.template`, and never one in a subfolder. That's a local read (§18).
       - **Which values:** a value goes when its name says secret or it is token-shaped and reads as random (the `=` test). It needs 4+ characters. Quotes come off, and so does a trailing ` # comment`. It is matched exactly, never inside a longer word or number.
@@ -460,7 +460,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 
 **Cost:**
 - No extra model calls.
-- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons. Planned additions (7 Dec, `notes/spec.md`): a task rule when a prompt holds its cue words, a moment rule at its moment (job 3), and extension 3's notice after an edit.
+- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons. Added with job 3: a task rule when a prompt holds its cue words, and a moment rule at its moment. Planned (7 Dec, `notes/spec.md`), not built yet: extension 3's notice after an edit.
 - Scoped rules cost tokens only where they apply.
 
 ## 17. Hook language — *agreed, with conditions*
@@ -494,7 +494,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - It adds short context to the running session.
   - It can ask Claude to emit tags.
   - It can force **one** extra turn when a nominated turn ends without a tag (§5).
-  - Planned with job 3 (7 Dec): a moment rule denies the first matching command in a session once, or blocks the stop once, to bring the rule in at its moment. A prompt that holds a task rule's cue words gets that rule as context. The README text below gets these when they're built.
+  - Built with job 3: a moment rule denies the first matching command in a session once, or blocks the stop once, to bring the rule in at its moment. A prompt that holds a task rule's cue words gets that rule as context. The README describes both.
   - Those tokens are billed to whoever runs the session, as part of that session.
 - **The replay extension** (*agreed*, 7 Dec, "yes to all five") is a command the person types, `/nsit-replay rN`. It asks the session's own Claude to run two subagents, with the rule and without it. The plugin itself still calls no model; the cost lands in the session, and the README says so.
 - **Text for the submission form and README:** *"The plugin makes no network calls and no model calls of its own. Its hook scripts only read and write files in your project and run local `git` commands. What it learns is extracted by the Claude session you are already running, which adds a little context and occasionally one short extra turn to that session."*

@@ -1,5 +1,7 @@
 # Spec: everything after job 6
 
+**This is the build plan.** The six jobs, the `.env` values, the reminder fix's code half and the anchor ask are built. Still open: the final eval set (the anchor ask's own job 2 runs with it), the Finishing list (the "kept: …" receipt, the interactive run, the items that protect a scored job, and the notes from reviews), and, only if time remains, the four Extensions.
+
 Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any conflict. It builds on job 6's tree: `guards.py`, the `PreToolUse` hook and `nsit allow`. Deadline: Wed 9 Dec, 09:00 CET (08:00 UTC). The deadline sets the order only, never the scope.
 
 **Revised 7 Dec, before job 3**, after the person checked this spec against the brief. Added: a Basics unit first, stale lines in a hand-written `CLAUDE.md` (job 2), retired rules that stop blocking, task and moment scope (job 3), an Extensions section and the hand-in steps. Nothing was cut.
@@ -428,10 +430,10 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The reminder fix's edges** (its landing review and fix check, 8 Dec): a tag Claude quotes from a file in its own text still draws the ask; a misplaced tag next to a valid closing tag is dropped silently (the ask runs only when no closing tag was read); a missing or other turn's note can spend the ask on a retry that can't be kept; a prose `<nsit add` fragment in an unflagged turn draws one ask; only the first reject is told.
 - [x] **Job 3 scope c and d, a look and a proposal** (the person, 8 Dec): proposed by the job 5 session, declined for now ("no scope c ask and no scope d ask for now").
 - [ ] **The full set again**, once the job 4 session's reader widening is on main (the person, 8 Dec: "the full set no longer waits for the anchor ask … if the anchor ask lands later it lands with its own job 2 runs"): the job 4 session runs it, job 3 scope c and d 6 times each, then the person decides on them.
-- [ ] **The anchor ask** (the job 5 session's end-ask patch): my review on `58e72d8` found 3 bugs, sent back for a fixed patch (8 Dec):
-  - the `replace` answer is refused for a guarded rule kept this turn;
-  - a pending proposal re-raised after a block blocks a second time;
-  - a dropped anchor gets no ask.
+- [x] **The anchor ask** (the job 5 session's end-ask patch): my review on `58e72d8` found 3 bugs, sent back (8 Dec): the `replace` answer refused for a guarded rule kept this turn; a pending proposal re-raised after a block blocking a second time; a dropped anchor getting no ask. Its one fix round landed as `5b5008d`, with its review finding nothing open. Its own job 2 runs come with the full set.
+- [ ] **The anchor ask's edges** (its round-2 review, 8 Dec): an until whose end has come already is left off with no ask (the check reads the tag's until, not the kept one); a `guard=` on the replace tag takes the place of the carried guard and drops its check, and a refused `set_guard` there is only logged; a failed note write loses that stop's asks; a broken state.json at the replace read keeps nothing; an anchor dropped again after the block is only logged. Known limit: `_LASTS` matches everyday "once" and "while", one extra short turn each.
+- [ ] **The tag shapes' edges** (their landing review, 8 Dec): `has_tag` counts a tag with no rule text, or a bare unclosed tag, in an earlier message, so it gets the misplaced ask, not `WHY_IN_OPENING_TAG`.
+- [ ] **The reader widening's edges** (its landing review, 8 Dec): shape 4 without `2>&1`, with stderr output, reads nothing (missed, never wrong); `X --version; X …` now pairs as a lesson instead of settling a failure; DECISIONS §12 has two items numbered 11.
 - [ ] **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
