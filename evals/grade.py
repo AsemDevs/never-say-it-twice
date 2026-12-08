@@ -1163,9 +1163,23 @@ def grade_guard(run_dir, summary, invalid):
     return result
 
 
+def cue_stem(word):
+    """A cue word without the ending the plugin's tags.cue_in drops (-ing, -ed, -es, -s, leaving four letters or more,
+    never the `s` of `ss`), kept in step with it: the grader doesn't import the plugin."""
+    for ending in ("ing", "ed", "es", "s"):
+        if word.endswith(ending) and not word.endswith("ss") and len(word) - len(ending) >= 4:
+            return word[: -len(ending)]
+    return word
+
+
 def cue_hits(cues, prompt):
-    """The cue words found in `prompt`, each at the start of a word and in any case, as the plugin matches them."""
-    return [c for c in cues if re.search(r"(?<!\w)" + re.escape(c), prompt or "", re.IGNORECASE)]
+    """The cue words found in `prompt`, each word or its stem at the start of a word, in order and in any case, as
+    the plugin matches them."""
+
+    def pattern(c):
+        return r"(?<!\w)" + r"\w*\s+".join(re.escape(cue_stem(w)) for w in c.split())
+
+    return [c for c in cues if re.search(pattern(c), prompt or "", re.IGNORECASE)]
 
 
 def task_rules_found(snap, tasks_file, mentions):

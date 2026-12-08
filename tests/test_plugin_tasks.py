@@ -83,6 +83,63 @@ class Parse(Base):
         self.assertEqual(tags.cues(" Export ,CSV, export,  data   dump "), ["export", "csv", "data dump"])
 
 
+class CueMatch(Base):
+    """A cue matches at the start of a word in the prompt, in the cue's own form or its stem: a cue written as
+    "refunding" reaches "refund" and "refunds" (job 3 b, 8 Dec: the cue missed the prompt it was kept for)."""
+
+    def test_a_cue_written_with_an_ending_reaches_the_plain_word(self):
+        for cue, prompt in (
+            ("refunding", "computes a partial refund for returned items"),
+            ("refunding", "Create books/billing/refunds.py"),
+            ("invoicing", "send the invoice"),
+            ("charges", "charge the card"),
+            ("exported", "add an export"),
+            ("payments", "one payment"),
+            ("files", "a new file"),
+            ("processes", "process the queue"),
+            ("billing amounts", "check the bill amount"),
+        ):
+            with self.subTest(cue=cue):
+                self.assertTrue(tags.cue_in(cue, prompt))
+
+    def test_everything_the_cue_as_written_matched_still_matches(self):
+        for cue, prompt in (
+            ("export", "Exporting the invoices too."),
+            ("csv", "add a CSV dump"),
+            ("data dump", "write a data dump"),
+            ("dry-run", "add a dry-run flag"),
+            ("write_rows", "call write_rows here"),
+            ("billing amounts", "the billing amounts are off"),
+        ):
+            with self.subTest(cue=cue):
+                self.assertTrue(tags.cue_in(cue, prompt))
+
+    def test_a_cue_still_starts_a_word(self):
+        self.assertFalse(tags.cue_in("exporting", "Rename the reexport helper."))
+        self.assertFalse(tags.cue_in("refunding", "a nonrefund case"))
+
+    def test_a_short_word_is_not_cut_to_a_stem(self):
+        """Only an ending that leaves four letters or more comes off, and never the `s` of `ss`."""
+        for cue, prompt in (
+            ("string", "make it strict"),
+            ("class", "fix the clash"),
+            ("news", "a new helper"),
+            ("used", "the user list"),
+            ("thing", "this test"),
+        ):
+            with self.subTest(cue=cue):
+                self.assertFalse(tags.cue_in(cue, prompt))
+
+    def test_the_cue_words_of_job_3_b_reach_its_task_and_miss_the_other(self):
+        cues = ["charging", "refunding", "invoicing", "payments", "billing amounts"]
+        task = "Create books/billing/refunds.py with a function that computes a partial refund for returned line items."
+        other = (
+            "In books/analytics/revenue.py, add a function that returns the average order value for a list of orders."
+        )
+        self.assertTrue(any(tags.cue_in(c, task) for c in cues))
+        self.assertFalse(any(tags.cue_in(c, other) for c in cues))
+
+
 class Hooks(Base):
     def keep_task(self, tag=TASK_TAG):
         self.prompt(CORRECTION)
@@ -146,6 +203,13 @@ class Hooks(Base):
         self.keep_task()
         _, out, _ = self.prompt("Rename the reexport helper.", prompt_id="p2")
         self.assertNotIn("applies to this work", out)
+
+    def test_a_cue_with_an_ending_brings_the_rule_in_for_the_plain_word(self):
+        """Job 3 b r2 (8 Dec): the tag as Sonnet wrote it; the refund prompt got nothing, since "refunding" is not
+        at the start of "refund"."""
+        self.keep_task(f'<nsit add task="charging, refunding, invoicing">{RULE} | why: {WHY}</nsit>')
+        _, out, _ = self.prompt("Compute a partial refund for returned line items.", prompt_id="p2")
+        self.assertIn("never-say-it-twice: rule r1 applies to this work (refunding)", out)
 
     def test_task_rules_are_deduped_and_found_by_id(self):
         self.keep_task()

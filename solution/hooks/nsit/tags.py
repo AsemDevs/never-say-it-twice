@@ -81,6 +81,26 @@ def cues(task):
     return words
 
 
+# A cue word's ending that comes off for matching, when four letters or more are left: "refunding" also reaches
+# "refund". Longest first, so "processes" loses "es". Not doubled consonants ("shipping" stays "shipp") nor -ies/-y.
+_ENDINGS = ("ing", "ed", "es", "s")
+_MIN_STEM = 4
+
+
+def _stem(word):
+    for ending in _ENDINGS:
+        if word.endswith(ending) and not word.endswith("ss") and len(word) - len(ending) >= _MIN_STEM:
+            return word[: -len(ending)]
+    return word
+
+
+def cue_in(cue, text):
+    """Whether `text` holds the cue: each of its words, or that word's stem, at the start of a word in `text`, in
+    order, in any case. A stem match takes in everything the cue as written matched, since the stem is its start."""
+    words = [re.escape(_stem(w)) for w in cue.split()]
+    return re.search(r"(?<!\w)" + r"\w*\s+".join(words), text, re.IGNORECASE) is not None
+
+
 def moment(value):
     """A `moment` attribute (job 3) in its one form: "start", "stop", or a command pattern `Bash(git commit*)`; None
     when it's none of those, or when the scrubber would change it as written, in upper or in lower case (§15)."""

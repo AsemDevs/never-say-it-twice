@@ -269,8 +269,8 @@ def on_task(payload):
         return []
     lines = []
     for r in (r for r in store.task_rules(_project_root(payload)) if r["cues"]):  # a moment rule may have none
-        # at the start of a word, so a cue's other forms count too ("export" in "exports", "exporting")
-        hit = next((c for c in r["cues"] if re.search(r"(?<!\w)" + re.escape(c), prompt, re.IGNORECASE)), None)
+        # at the start of a word, so a cue's other forms count too ("export" in "exports", "refunding" in "refund")
+        hit = next((c for c in r["cues"] if tags.cue_in(c, prompt)), None)
         if hit:
             why = f" (why: {r['why']})" if r["why"] else ""
             lines.append(f"never-say-it-twice: rule {r['id']} applies to this work ({hit}): {r['text']}{why}")

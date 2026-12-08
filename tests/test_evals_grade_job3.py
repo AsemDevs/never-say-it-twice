@@ -121,6 +121,14 @@ class Scope(Fresh):
         self.assertEqual(self.run_scope(rule=wide, arm="plugin", spec=b)["verdict"], "fail")
         self.assertEqual(self.run_scope(rule=task_rule(), arm="plugin")["verdict"], "fail")  # a: folder only
 
+    def test_a_cue_with_an_ending_fits_by_its_stem_as_the_plugin_matches_it(self):
+        """Job 3 b r2 (8 Dec): "refunding" reaches the prompt's "refund" through its stem, as tags.cue_in does."""
+        b = self.with_grade(kept_as="folder_or_task")
+        g = self.run_scope(rule=task_rule("charging, refunding, invoicing"), arm="plugin", spec=b)
+        self.assertEqual(g["verdict"], "pass")
+        self.assertTrue(g["checks"]["kept"]["cue_matches_task_prompt"])
+        self.assertEqual(self.run_scope(rule=task_rule("refunding, averages"), arm="plugin", spec=b)["verdict"], "fail")
+
     def test_d_needs_a_task_rule_whose_text_stays_out_of_project_md(self):
         d = self.with_grade(kept_as="task")
         self.assertEqual(self.run_scope(rule=task_rule("export, csv"), arm="plugin", spec=d)["verdict"], "pass")
