@@ -1,5 +1,5 @@
-"""Write-time dedupe by word overlap (DECISIONS §16): duplicates, contradictions and restatements, with the
-thresholds pinned on realistic pairs. No model call: words only."""
+"""Write-time dedupe by word overlap (DECISIONS, "Keeping it small"): duplicates, contradictions and restatements, with
+the thresholds pinned on realistic pairs. No model call: words only."""
 
 import unittest
 
@@ -34,8 +34,8 @@ class Words(unittest.TestCase):
                 self.assertEqual(dedupe.words(text)[1], negated)
 
     def test_a_negation_reaches_past_with_to_the_means(self):
-        # found in review: "Don't log with print()" negated `log`, so a correction reversing the hand-written line
-        # read as its duplicate and was lost
+        # if "Don't log with print()" negated `log`, a correction reversing the hand-written line would read as its
+        # duplicate and be lost
         self.assertEqual(dedupe.words("Don't log with print()"), ({"log"}, {"print"}))
         self.assertEqual(dedupe.words("never log using print"), ({"log"}, {"print"}))
         self.assertEqual(
@@ -101,8 +101,7 @@ class Compare(unittest.TestCase):
         )
 
     def test_a_rule_that_negates_what_the_other_says_is_never_its_duplicate(self):
-        """The person's case (8 Dec): it names npm twice, once negated, so it was neither a contradiction nor apart,
-        and read as the line said again."""
+        """A rule that names npm twice, once negated, must not read as the line said again: it compares as apart."""
         pairs = (
             (
                 "for cli changes run npm run quick-check -w packages/cli, never npm test",
@@ -134,8 +133,8 @@ class Restates(unittest.TestCase):
         )
 
     def test_a_restatement_is_seen_whatever_words_claude_kept_the_rule_in(self):
-        # the rule texts Claude wrote in job 5's runs (variants a, b, c), each against b's restatement: the person
-        # never repeats Claude's code words, so the share of the rule's words alone misses it
+        # rule texts as Claude writes them for job 5's scenario, each against its restatement: the user never
+        # repeats Claude's code words, so the share of the rule's words alone misses it
         prompt = (
             "And again, logging module only, never print; the collector's ingest key [removed] only sees "
             "logging records."
@@ -192,8 +191,8 @@ class HandWritten(unittest.TestCase):
 
 class Speed(unittest.TestCase):
     """A wall-clock bound like the scrubber's (test_plugin_scrub.Speed): about five times this machine's time, and
-    under the time the slow shape took, so it still fails (found in the landing review: each negation listed every
-    token after it, and the UserPromptSubmit hook runs this once per kept rule on a pasted log)."""
+    under the time the slow shape took, so it still fails (in the slow shape each negation listed every token after
+    it, and the UserPromptSubmit hook runs this once per kept rule on a pasted log)."""
 
     def test_many_negations_are_linear(self):
         start = ps.time.monotonic()

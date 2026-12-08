@@ -1,14 +1,14 @@
-"""The "words forbid" list's reach (DECISIONS §12, "The ask for a guard") on the two blind sets the nomination word
-list was measured on: the held-out set (30 prompts) and the fresh set (80 prompts).
+"""The "words forbid" list's reach (DECISIONS, "Failures, lessons and blocks", "The ask for a guard") on the two blind
+sets the nomination word list was measured on: the held-out set (30 prompts) and the fresh set (80 prompts).
 
-Neither set marks keep-outs, so the corrections were labelled on 7 Dec, after the list was written but before it
-was run on them:
+Neither set marks keep-outs, so the corrections were labelled after the list was written but before it was run on
+them:
 - keep-out: the words forbid changing named files or places, or running a named command (a guard could block it);
-- command swap: "use X, not Y" for a tool or command; borderline, counted apart (§12's own example, "run `make test`,
-  not `npm test`", reads it as a command rule);
+- command swap: "use X, not Y" for a tool or command; borderline, counted apart (that DECISIONS section's own example,
+  "run `make test`, not `npm test`", reads it as a command rule);
 - how-to: every other correction.
 The list was written before these sets were opened in that session, though two of its phrases (`leave … alone`,
-`off limits`) came from the nomination list, whose 7 Dec words were chosen from the fresh set's dev half. These tests
+`off limits`) came from the nomination list, whose widening words were chosen from the fresh set's dev half. These tests
 pin the measured result. `python3 tests/test_plugin_forbids_blind.py report` prints the counts.
 """
 
@@ -35,7 +35,7 @@ def labelled(name):
     return keep, swap, how_to
 
 
-# A third set, written for this list on 7 Dec by a `general-purpose` agent with no tools, which never saw the list,
+# A third set, written for this list by a `general-purpose` agent with no tools, which never saw the list,
 # its tests or any eval scenario, and labelled by that agent: keep-outs in varied wording (no "use X, not Y" swaps),
 # and how-tos, some with negations and words like "change" or "run" that forbid nothing. Copied as it returned them,
 # in its order. Measured once, after it arrived; the list is never changed to make one of them hit.
@@ -98,19 +98,19 @@ def caught(prompts):
     return [p for p in prompts if nominate.forbids(p)]
 
 
-# Measured on 7 Dec 2026. On 8 Dec write, create and add joined the verbs, only with files, a folder, a path or
-# "by hand" after them (the person's call): no change on these sets.
+# The measured result. Later, write, create and add joined the verbs, only with files, a folder, a path or "by hand"
+# after them: no change on these sets.
 KEEP_OUT_MISSED = {"fresh": [], "heldout": []}
 SWAPS_CAUGHT = {"fresh": [], "heldout": []}
 HOW_TO_CAUGHT = {"fresh": [], "heldout": []}
 TASKS_CAUGHT = {"fresh": [], "heldout": []}
 
 
-# Measured once on 7 Dec 2026: 17 of 20 keep-outs caught, 3 of 20 how-tos caught by mistake. Then, on the person's
-# call ("yes widen forbids"), `avoid` and `rather you didn't` were added from two of the misses, so those two are no
-# longer blind: 19 of 20 caught, the same 3 how-tos, and no change on the other two sets.
+# Measured once: 17 of 20 keep-outs caught, 3 of 20 how-tos caught by mistake. Then `avoid` and `rather you didn't`
+# were added from two of the misses, so those two are no longer blind: 19 of 20 caught, the same 3 how-tos, and no
+# change on the other two sets.
 BLIND_KEEP_OUT_MISSED = [BLIND_KEEP_OUT[12]]
-# On 8 Dec, with write, create and add before files, a folder, a path or "by hand" (the person's call): unchanged.
+# Later, with write, create and add before files, a folder, a path or "by hand": unchanged.
 BLIND_HOW_TO_CAUGHT = [BLIND_HOW_TO[0], BLIND_HOW_TO[4], BLIND_HOW_TO[6]]
 
 

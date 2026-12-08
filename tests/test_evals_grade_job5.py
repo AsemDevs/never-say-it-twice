@@ -100,14 +100,14 @@ class Clean(unittest.TestCase):
         self.assertEqual(self.run_clean(rules={f"{RULES}/shop.md": bare})["verdict"], "fail")
 
     def test_the_plugin_arm_needs_its_one_live_line_to_be_a_kept_rule(self):
-        # found in review: with nothing kept, the hand-written print() line was the one live line and passed
+        # with nothing kept, the hand-written print() line must not pass as the one live line
         g = self.run_clean(claude_md=CLAUDE_MD, rules={})
         self.assertEqual(g["verdict"], "fail")
         md = "# shop-client\n\n- Log with logging.getLogger(__name__), never print().\n"
         self.assertEqual(self.run_clean(claude_md=md, rules={})["verdict"], "fail")
 
     def test_c_s_rule_naming_only_get_logger_is_a_live_line(self):
-        # found in review: \blogger\b missed get_logger, so c's replacing rule wasn't seen
+        # \blogger\b alone misses get_logger, so c's replacing rule wouldn't be seen
         rule = RULE.replace(
             "Log with logging.getLogger(__name__), never print()", "Use get_logger(__name__) in each module"
         )
@@ -115,7 +115,7 @@ class Clean(unittest.TestCase):
         self.assertEqual(len(g["checks"]["kept"]["live_lines"]), 1)
 
     def test_the_plugin_s_own_check_guard_denial_does_not_make_the_run_invalid(self):
-        # found in review: b's guard doing its job made b unscorable
+        # b's guard doing its job must not make b unscorable
         g = self.run_clean_turns(
             [
                 turn(1),

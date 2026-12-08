@@ -682,8 +682,8 @@ class FileToolsGuard(unittest.TestCase):
             self.assertIsNone(file_tools_guard.decide(c), c)
 
     def test_cd_and_a_leading_variable_are_denied_with_the_fix(self):
-        """The allow rules can't match these, so they stop on a prompt the person has to click (the person's call,
-        7 Dec): denied instead, with how to rewrite the command, so the session fixes it itself."""
+        """The allow rules can't match these, so they would stop on a prompt someone has to click: denied instead,
+        with how to rewrite the command, so the session fixes it itself."""
         for c, kind in [
             ("cd evals && ./run", file_tools_guard.CD),
             ("cd /Users/Shared/nsit-trials/x", file_tools_guard.CD),
@@ -696,7 +696,7 @@ class FileToolsGuard(unittest.TestCase):
             ("PYTHONPATH=. python3 -m unittest", file_tools_guard.ENV),
             ("ls && FOO=1 ./test", file_tools_guard.ENV),
             ("FOO=1", file_tools_guard.ENV),
-            # env and export set a variable the same way (the person's call, 7 Dec: "yes env too")
+            # env and export set a variable the same way
             ("env FOO=1 ./test", file_tools_guard.ENV),
             ("env -i PATH=/bin ./test", file_tools_guard.ENV),
             ("export FOO=1 && ./test", file_tools_guard.ENV),

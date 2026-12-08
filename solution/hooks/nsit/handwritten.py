@@ -1,6 +1,7 @@
-"""Stale lines in a hand-written `CLAUDE.md` (DECISIONS §10, §14; spec, job 2). At session start the plugin checks
-the paths and commands written in backticks there, and names each stale one in context; job 5 turns each into a
-proposal. Nothing here writes: `stale_lines` returns the items for state.json and `context_line` the text for Claude.
+"""Stale lines in a hand-written `CLAUDE.md` (DECISIONS, Proof from the code; Hand-written `CLAUDE.md` and rules).
+At session start the plugin checks the paths and commands written in backticks there, and names each stale one in
+context; proposals.py turns each into a proposal. Nothing here writes: `stale_lines` returns the items for
+state.json and `context_line` the text for Claude.
 
 Only backticked text is read, never prose, and never fenced code blocks. A false "stale" tells Claude to distrust a
 correct line, so a shape counts only when the check is certain; anything else stays silent:
@@ -12,10 +13,10 @@ correct line, so a shape counts only when the check is certain; anything else st
   Makefile (it may be generated), one that can't be read, a Makefile with includes, pattern or variable targets, or
   an option anywhere (`-w web`, `-C sub`: another file is meant): silent.
 A path inside an installed or built folder (`node_modules`, `dist`, …) or ignored by git can't be stale: a fresh
-clone lacks it. A missing file found elsewhere under one same name counts as moved, as for an anchor (§10), unless
+clone lacks it. A missing file found elsewhere under one same name counts as moved, as for an anchor, unless
 the same line names the folder it is in ("In `backend/`, run `python manage.py test`").
 Placeholders, globs, URLs, home and absolute paths, slash commands, quotes, pipes and anything the scrubber would
-change (§15) are skipped.
+change are skipped.
 """
 
 import json
@@ -106,7 +107,7 @@ def _spans(text):
 
 
 def _names_folder(line, folder):
-    """True when `line` names `folder` written as a path (the person's call, 7 Dec, "only a path-like name"): in
+    """True when `line` names `folder` written as a path, only a path-like name counts: in
     backticks (`` `backend` ``, `` `backend/` ``), with a slash (`backend/`, `./backend`), or a folder that holds one
     (`packages/web`). A plain word ("the backend tests") doesn't count, nor does a longer path or name that starts or
     ends with it (`backend/notes.txt`, `frontend/backend`, `backend.py`)."""
@@ -132,7 +133,7 @@ def _folder_has_own(line, files, names):
 
 def _moved_with_its_folder(clean, elsewhere):
     """The one same-named file whose path ends with the most of `clean`'s folders, at least one: `docs/README.md`
-    is now `site/docs/README.md` though other README.md files exist (a real project, 8 Dec: the folder had moved).
+    is now `site/docs/README.md` though other README.md files exist (the folder had moved).
     None when no such path, or when two share the longest end. A path that is the whole end (moved up to the root)
     counts too."""
     parts = clean.split("/")
@@ -155,12 +156,13 @@ def _file_state(root, rel, files, line):
     if ignored is not None and ignored[0] == 0:  # not a repo, or git missing: there is nothing to ignore it
         return None
     elsewhere = files.named(clean.rsplit("/", 1)[-1], claude_dir=True)
-    # the person's call, 7 Dec: a path meant inside a folder the same line names is not stale
+    # a path meant inside a folder the same line names is not stale
     if any(_names_folder(line, p[: -len(clean) - 1]) for p in elsewhere if p.endswith("/" + clean)):
         return None
     if elsewhere or files.complete:
         now = elsewhere[0] if len(elsewhere) == 1 else _moved_with_its_folder(clean, elsewhere)
-        # `now` is written to state.json and context as it is, so it gets the anchor's check (§15)
+        # `now` is written to state.json and context as it is, so it must already be flat: one line, scrubbed, no
+        # HTML comment marker
         return clean, (now if now is not None and expiry._flat(now) == now else None)
     return None
 
@@ -279,5 +281,5 @@ def context_line(item):
         what = ", which is gone"
     if item.get("now"):
         what += f"; `{expiry._flat(item['now'])}` exists"
-    # that part only: the rest of the line can still be right (a real project, 8 Dec), and the line is kept
+    # that part only: the rest of the line can still be right, and the line is kept
     return where + what + ". Don't rely on that part of the line, and tell the person."

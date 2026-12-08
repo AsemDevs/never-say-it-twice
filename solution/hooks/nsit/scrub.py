@@ -1,4 +1,4 @@
-"""The one scrubber every kept value passes through (DECISIONS §15).
+"""The one scrubber every kept value passes through (DECISIONS, Secrets).
 
 Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, the
 credential in an `Authorization:` header, curl's `-u user:password`, the value after a secret flag (`--token …`) or
@@ -37,7 +37,7 @@ _SHAPES = re.compile(
 # Key shapes adapted from gitleaks' default rules: https://github.com/gitleaks/gitleaks, config/gitleaks.toml at
 # commit 09242ce9c8a60d9b051fc2d166f9e849b88c7ac0 (20 Nov 2025). MIT License, Copyright (c) 2019 Zachary Rice; the
 # licence text is in solution/THIRD_PARTY_NOTICES. Only rules that start with a fixed vendor prefix are taken, each
-# under its gitleaks id. They are rewritten for Python's `re` (the plugin's floor is 3.8, DECISIONS §17):
+# under its gitleaks id. They are rewritten for Python's `re` (the plugin's floor is 3.8, DECISIONS, Hook language):
 # - a value is taken whole: a detector needs only a hit, but a scrubber that matched exactly 20 characters of a
 #   longer token would keep its tail. So the last count is open-ended, as in _SHAPES;
 # - the trailing boundary groups are dropped: after an open-ended count they would backtrack from every start;
@@ -181,11 +181,11 @@ _BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={
 # `db: password=…`). The key is matched once as a whole word and then searched, which keeps a long word full of
 # keywords linear. The key may be quoted (`"password": …`, JSON and YAML), and a quoted value goes whole, spaces and
 # all, up to its closing quote on the same line (at most 200 characters, which keeps the scan linear).
-# The separator may be a two-character operator (`:=`, `==`, `=>`, `!=`, `+=`, `?=`) or `===` (the person's call,
-# 8 Dec: a secret after one was kept).
+# The separator may be a two-character operator (`:=`, `==`, `=>`, `!=`, `+=`, `?=`) or `===`, so a secret after
+# one is not kept.
 _KEY = re.compile(r"\b([A-Za-z0-9_]+)([\"']?\s*(?:===|[:=!+?]=|=>|[=:])\s*[\"']?)")
 # An arrow or a comparison spaced on both sides drops only a quoted value, so code such as `token => token.trim()`
-# keeps its text (the person's call, 8 Dec). Written tight (`api_key==value`, HTTPie's query form) its value goes.
+# keeps its text. Written tight (`api_key==value`, HTTPie's query form) its value goes.
 _QUOTED_ONLY = frozenset(["=>", "==", "===", "!="])
 
 
@@ -336,8 +336,8 @@ def _drop_named_values(text):
         )
         op = sep.strip()
         if not value and len(op) > 1 and sep.endswith(op):
-            # main read a tight operator's rest as part of the value (`password==letmein`: `=letmein`, 8 characters);
-            # a value it dropped is still dropped (slice 3's landing review, 8 Dec)
+            # a tight operator's rest may be read as part of the value (`password==letmein`: `=letmein`, 8
+            # characters), so such a value is still dropped
             value = _NAMED_VALUE.match(text, m.end() - len(op) + 1)
             value = value if value and value.end() > m.end() else None
         if value:
@@ -377,9 +377,9 @@ def _only_references(word):
 # unquoted one goes when it is 8+ characters or _short_secret says so, unless it is another flag, a reference or a
 # placeholder.
 _FLAG = re.compile(r"(?<![\w-])(--?)([A-Za-z0-9][A-Za-z0-9_-]*)" + _SEP + "+")
-# Single-dash flags are read only for keytool's own password flags (the person's call, 8 Dec: "A narrow storepass",
-# after a wider try cut `Xvfb -auth`, `tmux -session` and the like), in any case, as keytool reads them, and its `-new`
-# in a command that runs keytool. `-storepass:env NAME` names a variable and isn't matched.
+# Single-dash flags are read only for keytool's own password flags (a wider reading cut `Xvfb -auth`, `tmux -session`
+# and the like), in any case, as keytool reads them, and its `-new` in a command that runs keytool.
+# `-storepass:env NAME` names a variable and isn't matched.
 _KEYTOOL_PASS = frozenset(["storepass", "srcstorepass", "deststorepass", "keypass", "srckeypass", "destkeypass"])
 
 
@@ -522,14 +522,13 @@ def _bare(m):
     return REDACTED if _looks_random(value) or (has_letter and len(_DIGIT_RUN.findall(value)) >= 3) else m.group(0)
 
 
-# Words that mention a password, token, key or secret: the person's words are then not quoted in the rule file at all
-# (the person's call, 8 Dec: "when my words mention a password, token, key or secret, don't quote them in the said
-# line at all, keep who and when"). Hiding a quote costs little, so where a word can't be told it counts: password,
+# Words that mention a password, token, key or secret: the user's words are then not quoted in the rule file at all;
+# the said line keeps only who and when. Hiding a quote costs little, so where a word can't be told it counts: password,
 # passphrase, passwd, token, secret and key anywhere (`PGPASSWORD`, `privateKeyPem`; `tokenizer`, `monkey` and
 # `keyboard` too), and pass, pw or pwd anywhere in a word (`--db-pass`, `smtp.pass`, `DBPASS`, `userPW`, `pw`; also
 # `bypass`, `compass`, `upward`), except the plain English words "pass", "passes", "passed", "passing" and the command
-# "pwd" when no `=` or `:` follows ("tests pass", "run pwd"; `PASS=…`, `pass: …` count). Two review rounds found name
-# forms missed one by one, so the last round counts every form but those words (the person's call, 8 Dec).
+# "pwd" when no `=` or `:` follows ("tests pass", "run pwd"; `PASS=…`, `pass: …` count). Listing name forms one by
+# one kept missing some, so every form counts but those words.
 _MENTIONS_SECRET = re.compile(r"pass(?:word|phrase|wd)|token|secret|key", re.IGNORECASE)
 _NAME_RUN = re.compile(r"[A-Za-z0-9_.-]+")
 _PLAIN_WORDS = frozenset(["pass", "passes", "passed", "passing", "pwd"])
@@ -586,13 +585,13 @@ def _bare_pass(text):
 
 
 def is_secret_file(path):
-    """True for files whose values are never kept: `.env*`, keys, credentials (§15), in any case: on a
+    """True for files whose values are never kept: `.env*`, keys, credentials, in any case: on a
     case-insensitive file system `.ENV` is `.env`."""
     name = os.path.basename(path.replace("\\", "/")).lower()
     return bool(_SECRET_FILE.match(name)) and not _NOT_SECRET_FILE.match(name)
 
 
-# The project's own `.env` values (the person's call, 7 Dec). A value under a secret-looking name (_env_secret_name),
+# The project's own `.env` values. A value under a secret-looking name (_env_secret_name),
 # or one that reads as random (_looks_random), goes wherever it shows up, as an exact match that isn't part of a
 # longer word or number. Plain settings (`production`, `localhost`, a port, a URL) stay, so a rule's wording isn't
 # eaten. Set once per hook call by use_project; empty until then. The line pattern takes the name and `=` only, and
@@ -631,7 +630,7 @@ def _env_dropped(name, value):
     return _env_secret_name(name) and not value.isdigit() and value.lower() not in _LITERALS
 
 
-# `.env` files are read in subfolders too (`config/.env`, the person's call, 8 Dec), down to this depth, skipping
+# `.env` files are read in subfolders too (`config/.env`), down to this depth, skipping
 # dependency and tool folders, and at most this many folders, so a big tree can't slow every hook call.
 _ENV_DEPTH = 4
 _ENV_MAX_DIRS = 3000
@@ -641,10 +640,10 @@ _ENV_SKIP_DIRS = frozenset(
     + ["dist", "build", "target", ".terraform", ".gradle", ".idea"]
 )
 # the password inside a URL value (a DATABASE_URL with a user and password) is a value of its own: it is used alone
-# (`PGPASSWORD=PASS`), as written and %-decoded (the person's call, 8 Dec)
+# (`PGPASSWORD=PASS`), as written and %-decoded
 # The userinfo runs to the last `@` before the host (an unencoded `@` in a password, as urlsplit reads it), and a
 # password may sit in the query string instead (`?user=app&password=…`, JDBC). Each starts at a fixed `://`, `?` or
-# `&`, so the scan stays linear on a long value with none (review, 8 Dec).
+# `&`, so the scan stays linear on a long value with none.
 _ENV_URL_USERINFO = re.compile(r"://([^\s/?#]*)@")
 _ENV_URL_QUERY = re.compile(r"[?&;](?:password|passwd|pass|pwd)=([^&;#\s]+)", re.IGNORECASE)
 
@@ -659,7 +658,7 @@ def _url_passwords(value):
 
 def _env_files(root):
     """([relative path of each `.env*` file], [problems]). Level by level, so a shallow file is read before the folder
-    cap (review, 8 Dec); symlinked folders are never followed."""
+    cap; symlinked folders are never followed."""
     found, problems = [], []
     level, seen = [""], 0
     for depth in range(_ENV_DEPTH + 1):
@@ -759,7 +758,7 @@ _ENV_BEFORE = r"(?:(?<![A-Za-z0-9])|(?<=[^A-Za-z0-9-]-[A-Za-z])|(?<=^-[A-Za-z]))
 
 def _env_patterns(values):
     # longest first, so a value that holds a shorter one goes whole. A value glued to a one-letter flag counts as
-    # whole too (`mysql -pVALUE`, `sshpass -pVALUE`; the person's call, 8 Dec)
+    # whole too (`mysql -pVALUE`, `sshpass -pVALUE`)
     return tuple(
         (v, re.compile(_ENV_BEFORE + re.escape(v) + r"(?![A-Za-z0-9])")) for v in sorted(values, key=len, reverse=True)
     )

@@ -1,29 +1,29 @@
-"""The hooks' entry point: `python3 -I -B nsit/main.py <Event>`, with the hook's JSON on stdin (DECISIONS §17).
+"""The hooks' entry point: `python3 -I -B nsit/main.py <Event>`, with the hook's JSON on stdin.
 
 - SessionStart: the `moment="start"` rules as context (job 3).
-- UserPromptSubmit: saves the prompt's excerpt (§6), the date and the prompt_id as this session's note in the
+- UserPromptSubmit: saves the prompt's excerpt, the date and the prompt_id as this session's note in the
   plugin data folder, and prints the reminder as plain-text context on every prompt; the word list marks the note
-  `nominated`, which decides when Stop insists (§5).
-  A line `nsit allow rN` records a one-use grant for that guarded rule (§13). A task rule whose cue words the
-  prompt holds comes in as context (job 3).
-- PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
-  own files (§13), with JSON on stdout. The first call in a session matching a command moment is denied once with
-  its rule; a file tool call marks the turn as one that changed files (job 3).
+  `nominated`, which decides when Stop insists.
+  A line `nsit allow rN` records a one-use grant for that guarded rule (DECISIONS, Override). A task rule whose cue
+  words the prompt holds comes in as context (job 3).
+- PreToolUse: denies a call that breaks a guarded rule, on its first break (DECISIONS, Failures, lessons and
+  blocks), or would change the plugin's own files, with JSON on stdout. The first call in a session matching a
+  command moment is denied once with its rule; a file tool call marks the turn as one that changed files (job 3).
 - PostToolUseFailure (Bash): notes the failed command in this turn's lessons record, unless the failure was an
-  interrupt or network-like (§12). The error text is only read, never kept.
+  interrupt or network-like. The error text is only read, never kept.
 - PostToolUse (Bash): a *different* command working after a noted failure brings one reminder, as JSON context,
-  asking Claude to confirm the lesson in a tag (§5, §12).
+  asking Claude to confirm the lesson in a tag.
 - Both: a call that `nsit allow` let through is settled; a lesson's failing command that now works retires the
-  rule (§13, store.settle_run).
-- Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply (§4), with the
-  excerpt as their source, in one store call, so each rule file is written once per turn (§8). A guard, in an add
+  rule (store.settle_run).
+- Stop: if the note belongs to this turn (same prompt_id), keeps the tags that close the reply, with the
+  excerpt as their source, in one store call, so each rule file is written once per turn. A guard, in an add
   tag or a `guard` tag (which fills a missing one), is kept only when this turn's prompt forbids changing files or
   running a command; then a rule kept without one that names a command or a path blocks the stop once. A tag that
   belongs to a paired failure (lessons.pair_for) takes the failure as its source instead, and its guard is built
-  from the command that failed, never taken from the tag (§12). A turn that changed files blocks once with the
+  from the command that failed, never taken from the tag. A turn that changed files blocks once with the
   `moment="stop"` rules (job 3); every reason goes into one block.
 
-Job 5 (§14, §16):
+Job 5 (DECISIONS, Hand-written `CLAUDE.md` and rules; Keeping it small):
 - SessionStart: stale hand-written lines become proposals, and every pending proposal is listed.
 - UserPromptSubmit: a short yes right after a reply that showed proposals applies them; `accept N` / `reject N`
   settle one. A nominated prompt that says a kept rule again (its second correction) is asked for a guard; one that
@@ -66,7 +66,7 @@ LOG_FILE = "nsit.log"
 SESSIONS_DIR = "sessions"
 # The session id becomes a file name, so it must have this shape.
 _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
-# `nsit allow r3` on a line of its own, any case, with an optional full stop (§13).
+# `nsit allow r3` on a line of its own, any case, with an optional full stop.
 _ALLOW = re.compile(r"^[ \t]*nsit[ \t]+allow[ \t]+(r[1-9]\d{0,8})[ \t]*\.?[ \t]*$", re.IGNORECASE | re.MULTILINE)
 OWN_DIRS = (store.RULES_DIR, store.STATE_DIR)
 # A plain look at the plugin's files, or a git command that leaves the working files as they are (`git add` and
@@ -120,7 +120,7 @@ def _note_path(session_id, suffix=".json"):
 # this session (each denies once per session).
 CHANGED = ".changed"
 SHOWN = ".moments.json"
-# The project files this session's file tool calls went ahead on, outside .claude/ (the wide-scope ask, 8 Dec).
+# The project files this session's file tool calls went ahead on, outside .claude/ (for the wide-scope ask).
 TOUCHED = ".touched.json"
 MAX_TOUCHED = 500
 UNKNOWN = "?"  # a changed path not kept: the scrubber would change it, or the list is full
@@ -140,15 +140,14 @@ _WALKS = {}  # root -> expiry.Files: one walk of the project per hook run, share
 
 def _files(root):
     """The hook run's one walk of `root`: every check in a run shares it and its one time budget, so SessionStart
-    no longer walks twice (job 5's edges, Finishing). main() logs it when the budget ran out."""
+    doesn't walk twice. main() logs it when the budget ran out."""
     if root not in _WALKS:
         _WALKS[root] = expiry.Files(root)
     return _WALKS[root]
 
 
 def _log_skipped(event):
-    """One log line when the run's walk ran out of its time budget: the checks that needed every file were skipped
-    (the person, 8 Dec)."""
+    """One log line when the run's walk ran out of its time budget: the checks that needed every file were skipped."""
     if any(files.out_of_time for files in _WALKS.values()):
         log(
             event,
@@ -208,9 +207,9 @@ def on_prompt(payload):
         "prompt_id": _prompt_id(payload),
         "excerpt": nominate.excerpt(prompt),
         # judged on the whole prompt, not the excerpt, which may start after the sentence naming the secret or stop
-        # before it (slice 3's landing review, 8 Dec): then the excerpt is not quoted anywhere (store.quoted)
+        # before it: then the excerpt is not quoted anywhere (store.quoted)
         "mentions_secret": scrub.mentions_secret(prompt),
-        # digests of the prompt's word runs, never its text: Stop checks which commands the person named (job 4)
+        # digests of the prompt's word runs, never its text: Stop checks which commands the user named (job 4)
         "prompt_marks": lessons.prompt_marks(prompt),
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
@@ -229,9 +228,8 @@ def on_prompt(payload):
     except OSError as e:
         raise Skip(f"could not save the prompt note: {e}")
     # Only with a saved note: without one, a tag Claude adds couldn't be kept. On every message, the word list only
-    # sets `nominated`, which decides when the Stop hook insists (the person's call, 8 Dec: "send the reminder on
-    # every message, the word list only decides when to insist at stop"; in real sessions it kept 22 of 30
-    # corrections and 0 of 12 plain requests, where widening the word list kept 10 of 30).
+    # sets `nominated`, which decides when the Stop hook insists. In real sessions the reminder on every message
+    # kept 22 of 30 corrections and 0 of 12 plain requests, where widening the word list kept 10 of 30.
     root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
     return "\n".join([nominate.reminder(prompt, has_rules=_has_rules(root))] + about)
 
@@ -249,7 +247,7 @@ def _has_rules(root):
 
 
 def on_proposals(payload):
-    """A short yes right after shown proposals applies them; `accept N` / `reject N` settle one (§14). Returns the
+    """A short yes right after shown proposals applies them; `accept N` / `reject N` settle one. Returns the
     context lines."""
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
@@ -277,7 +275,7 @@ def _load_note(payload):
 
 
 def on_allow(payload):
-    """`nsit allow rN` on a line of its own (§13): a one-use grant for this session. Returns the context lines."""
+    """`nsit allow rN` on a line of its own: a one-use grant for this session. Returns the context lines."""
     prompt = payload.get("prompt")
     ids = list(dict.fromkeys(m.lower() for m in _ALLOW.findall(prompt))) if isinstance(prompt, str) else []
     if not ids:
@@ -325,7 +323,7 @@ def on_new_turn(payload):
 
 
 def on_endings(payload):
-    """SessionStart (job 2, §9, §10): rules whose end has come or whose anchor is gone everywhere retire through the
+    """SessionStart (job 2): rules whose end has come or whose anchor is gone everywhere retire through the
     retire path; anchors found elsewhere move; ends the plugin can't check are asked about; stale lines in a
     hand-written CLAUDE.md are named and kept in state.json. Returns the context lines. Every check shares one
     deadline and one walk of the project, and a check that can't tell changes nothing."""
@@ -379,13 +377,13 @@ def on_start(payload):
 
 
 def on_start_proposals(payload):
-    """SessionStart: stale hand-written lines become proposals, and every pending one is listed (§14, job 5)."""
+    """SessionStart: stale hand-written lines become proposals, and every pending one is listed (job 5)."""
     root = _project_root(payload)
     return proposals.start_lines(root, datetime.date.today().isoformat(), _files(root))
 
 
 def on_edited(payload):
-    """PostToolUse on a file tool: a pending proposal whose line that edit changed is settled (§14, 3)."""
+    """PostToolUse on a file tool: a pending proposal whose line that edit changed is settled."""
     for message in proposals.settle_gone(_project_root(payload), datetime.date.today().isoformat()):
         log("PostToolUse", message)
 
@@ -408,7 +406,7 @@ def _said(rules):
 
 def _moment_command(payload, tool, tool_input, root):
     """The deny reason for the first call in this session that matches a command moment (job 3), else None. The
-    deny is the moment: a PreToolUse context would come too late (§2). It denies once per rule per session, and
+    deny is the moment: a PreToolUse context would come too late. It denies once per rule per session, and
     only once it has recorded that: a mark that can't be written would deny every call."""
     rules = [r for r in store.task_rules(root) if r["moment"] not in (None, "start", "stop")]
     hits = [r for r in rules if guards.matches(guards.parse(r["moment"]), tool, tool_input, root)]
@@ -470,7 +468,7 @@ def _touched(path):
 def _wider(root, globs, touched):
     """(glob, base, touched subfolders, untouched subfolders) when the rule's one glob is a whole folder, `base/**`,
     that holds every path in `touched` only inside its subfolders and has other subfolders on disk; else None. Only
-    that shape, so the narrower `base/sub/**` says the same thing for less (review, 8 Dec): a glob with more after
+    that shape, so the narrower `base/sub/**` says the same thing for less: a glob with more after
     its wildcard, several globs, an incomplete list (UNKNOWN) or a folder name that isn't plain letters, digits,
     `_`, `.` and `-`, or that the scrubber would change, never brings the ask."""
     if len(globs) != 1 or not touched or UNKNOWN in touched or not globs[0].endswith("/**"):
@@ -504,7 +502,7 @@ def _what(tool, tool_input, root):
 
 
 def _own_files(tool, tool_input, root):
-    """The deny reason when a call would change the plugin's own files (§13), else None. A file tool on them is
+    """The deny reason when a call would change the plugin's own files, else None. A file tool on them is
     denied; so is a Bash call naming them, unless it is one plain look (`cat`, `head`, `tail`, `ls`, `grep`, `wc`)
     or a git command that leaves the working files alone (`git add`, `commit`, `diff`, `status`, `log`, `show`,
     `ls-files`, `blame`, `grep`), with no redirect, pipe, list or substitution. Best-effort: a command can hide a
@@ -532,7 +530,7 @@ def _turn_id(payload):
 
 
 def on_pretool(payload):
-    """The deny reason when the call breaks a guarded rule (§12) or would change the plugin's own files (§13),
+    """The deny reason when the call breaks a guarded rule or would change the plugin's own files,
     else None. A guarded break with this session's grant goes through once and uses it up."""
     tool, tool_input = payload.get("tool_name"), payload.get("tool_input")
     if not isinstance(tool, str) or not isinstance(tool_input, dict):
@@ -557,7 +555,7 @@ def on_pretool(payload):
         if check and not guards.adds_text(tool, tool_input, root, check):  # a check guard: only edits adding it
             continue
         rule = store.rule_for(root, rid)
-        if rule is None:  # its rule file no longer holds it: the .md wins (§7)
+        if rule is None:  # its rule file no longer holds it: the .md wins
             continue
         today = datetime.date.today().isoformat()
         use_id = payload.get("tool_use_id") if tool == "Bash" else None
@@ -615,7 +613,7 @@ def _shell_path(payload):
 
 def _list_guarded(payload, root, kept):
     """Before a Bash call: list the files under each path guard, for its PostToolUse to compare (shellwatch). A check
-    guard isn't watched: only an edit adding its text breaks it (review, 8 Dec). Names go to disk as digests."""
+    guard isn't watched: only an edit adding its text breaks it. Names go to disk as digests."""
     rules = {rid: p[1] for rid, p in kept if p[0] == "file" and not store.guard_check(root, rid)}
     if not rules:
         return
@@ -640,7 +638,7 @@ def on_shell_write(payload):
         raise Skip("the listing before the call can't be read")
     root = _project_root(payload)
     rules = {rid: g for rid, g in before["rules"].items() if isinstance(g, str)}
-    complete = before.get("complete") is True  # an incomplete listing before isn't listed again (landing review)
+    complete = before.get("complete") is True  # an incomplete listing before isn't listed again
     after, complete = shellwatch.listing(root, list(rules.values()), shellwatch.BUDGET) if complete else ({}, False)
     if not complete:
         log(
@@ -665,7 +663,7 @@ def on_shell_write(payload):
 
 
 def _no_tag(payload, event, rejects):
-    """The no-tag backstop (§5): the ask to block the stop once with, when this turn's prompt was nominated and
+    """The no-tag backstop: the ask to block the stop once with, when this turn's prompt was nominated and
     the reply kept no tag, else None. Only for this turn's own note, and never after a block (`stop_hook_active`),
     so it costs at most one short extra turn. A missing or older note is no reason to block: nothing is logged."""
     if payload.get("stop_hook_active") is True:
@@ -675,13 +673,13 @@ def _no_tag(payload, event, rejects):
     except Skip:
         note = None
     if note is None or note["prompt_id"] != payload.get("prompt_id") or note.get("nominated") is not True:
-        # a tag that isn't at the end is never read: one ask, so it isn't lost silently (the person's call, 8 Dec)
+        # a tag that isn't at the end is never read: one ask, so it isn't lost silently
         if any(r["reason"] == tags.NOT_AT_END for r in rejects):
             log(event, "a tag before the end of the reply; asked once")
             return nominate.MISPLACED_ASK
-        if rejects:  # a closing tag refused when parsed: its own reason, not "misplaced" (landing review)
+        if rejects:  # a closing tag refused when parsed: its own reason, not "misplaced"
             log(event, f"a closing tag refused ({rejects[0]['reason']}); asked once")
-            # each refused tag is told back, once (the person's call, 8 Dec: "each should be told back once")
+            # each refused tag is told back, once
             reasons = list(dict.fromkeys(r["reason"] for r in rejects))
             return "\n\n".join(f"never-say-it-twice: your tag was refused: {r}. {nominate.RETRY}" for r in reasons)
         if _earlier_tag(payload):
@@ -695,10 +693,9 @@ def _no_tag(payload, event, rejects):
     if unguarded:  # a second correction (job 5): the ask is for its guard, not for a new rule
         log(event, f"no guard tag for restated {unguarded[0]}; asked once")
         return _twice_ask(_project_root(payload), unguarded[0])
-    # Only a tag tried and not kept is asked about (the person's call, 8 Dec: the ask fired on plain requests and
-    # after "nothing to keep"). In the recorded runs, a block after a reply with no tag in it never kept a rule (31
-    # of 31, Sonnet and Haiku); every rule the ask saved came after a broken or refused tag. The reminder goes out on
-    # every prompt (the person's call, 8 Dec).
+    # Only a tag tried and not kept is asked about: asking on every nominated turn fired on plain requests and after
+    # "nothing to keep". In the recorded runs, a block after a reply with no tag in it never kept a rule (31 of 31);
+    # every rule the ask saved came after a broken or refused tag. The reminder goes out on every prompt.
     reply = payload.get("last_assistant_message") or ""
     if not rejects and "<nsit" not in reply.lower() and not _earlier_tag(payload):
         log(event, "no tag in a nominated turn and none tried; not asked")
@@ -715,7 +712,7 @@ _TRANSCRIPT_TAIL = 4 * 1024 * 1024  # bytes read from the end of the transcript:
 def _earlier_tag(payload):
     """True when one of Claude's messages in this turn holds a tag: only the tags closing the last one are read.
     Any `<nsit` counts, broken shapes too (an unquoted attribute, a self-closing or unclosed tag), so a tag tried
-    anywhere in the turn is never dropped silently (landing review, 8 Dec). The turn starts at the person's prompt,
+    anywhere in the turn is never dropped silently. The turn starts at the user's prompt,
     the last user entry with text; a transcript that can't be read is no reason to ask."""
     path = payload.get("transcript_path")
     if not isinstance(path, str) or not path:
@@ -739,7 +736,7 @@ def _earlier_tag(payload):
         listed = content if isinstance(content, list) else []
         blocks = [b for b in listed if isinstance(b, dict) and b.get("type") == "text"]
         if entry.get("type") == "user" and (isinstance(content, str) or blocks):
-            return False  # the person's prompt: anything before it is another turn
+            return False  # the user's prompt: anything before it is another turn
         if entry.get("type") == "assistant" and any("<nsit" in str(b.get("text") or "").lower() for b in blocks):
             return True
     return False
@@ -805,7 +802,7 @@ def _bash(payload):
 
 
 def _settle(payload, ok):
-    """A call `nsit allow` let through has ended: the store retires a lesson whose failing command worked (§13). A
+    """A call `nsit allow` let through has ended: the store retires a lesson whose failing command worked. A
     call sent to the background hasn't ended (its PostToolUse comes when it starts), and an interrupted one hasn't
     worked: neither proves anything."""
     session, command = _bash(payload)
@@ -886,9 +883,9 @@ def on_success(payload):
 
 
 def on_file_edit(payload):
-    """PostToolUse after a file tool (§10): rules anchored on the edited file are checked again. An anchor found
+    """PostToolUse after a file tool: rules anchored on the edited file are checked again. An anchor found
     elsewhere moves at once. One gone everywhere only brings a context line: mid-edit is where "gone" is least
-    sure (the line may be on its way to another file), so the rule ends at the next session start (*mine*, job 2)."""
+    sure (the line may be on its way to another file), so the rule ends at the next session start (job 2)."""
     tool_input = payload.get("tool_input")
     path = (tool_input.get("file_path") or tool_input.get("notebook_path")) if isinstance(tool_input, dict) else None
     root = _project_root(payload)
@@ -923,8 +920,8 @@ def _turn_lessons(payload, note):
 
 
 def _end(root, rid, note):
-    """An `end` tag (§9, job 2): the rule retires through the retire path, with this turn's excerpt as why. A
-    guarded rule ends by tag only when this turn's prompt names its id (the person's call, 7 Dec), so Claude's word
+    """An `end` tag (job 2): the rule retires through the retire path, with this turn's excerpt as why. A
+    guarded rule ends by tag only when this turn's prompt names its id, so Claude's word
     alone never disarms a guard. Returns the line for the log."""
     try:
         entry = store.read_state(root).get("rules", {}).get(rid)
@@ -940,8 +937,8 @@ def _end(root, rid, note):
 
 
 def _checked_end(root, add, files):
-    """(changes to the item, [(what, why) left off]) for a tag's `anchor` and `until`, checked as the rule is kept
-    (§9, §10): an anchor is kept only when it is there now, or the next session start would retire a fresh rule; an
+    """(changes to the item, [(what, why) left off]) for a tag's `anchor` and `until`, checked as the rule is kept:
+    an anchor is kept only when it is there now, or the next session start would retire a fresh rule; an
     end that has come already is left off, or the rule would retire at once."""
     changes, dropped = {}, []
     if add.get("anchor") is not None:
@@ -959,7 +956,7 @@ def _checked_end(root, add, files):
 
 
 def on_branches(payload, kept):
-    """Stop (§9): each rule lasting until a branch is merged has its branch looked at, so work committed and merged
+    """Stop: each rule lasting until a branch is merged has its branch looked at, so work committed and merged
     between two session starts is still seen while it was outside main (expiry.observe_branch). A rule kept this
     turn (`kept`) starts its record even with the branch in main. Local, read-only git, within one BUDGET; nothing
     to do in a project with no such rule."""
@@ -978,7 +975,7 @@ def on_branches(payload, kept):
 
 
 def _guard_retry(rid):
-    """The right form for a guard told back as refused (the person's guard unit, 8 Dec)."""
+    """The right form for a guard told back as refused."""
     return (
         f'If the person\'s own words forbid it, end your reply with <nsit guard="{rid}">Edit(glob of the files)'
         f'</nsit> or <nsit guard="{rid}">Bash(the command *)</nsit>, fixed; if no guard fits, say so in one line.'
@@ -987,7 +984,7 @@ def _guard_retry(rid):
 
 def on_stop(payload, event, kept=None):
     """Keeps the closing tags' rules and guards, adding the ids kept to `kept`. Returns the reason to block the stop
-    once (§5, §12) when a rule kept this turn names a command or a path and has no guard, else None."""
+    once when a rule kept this turn names a command or a path and has no guard, else None."""
     kept = [] if kept is None else kept
     reply = payload.get("last_assistant_message")
     if not isinstance(reply, str):
@@ -998,8 +995,7 @@ def on_stop(payload, event, kept=None):
     if not adds and not guard_tags and not ends:
         return _no_tag(payload, event, rejects)
     # a tag of the closing block refused when parsed is told back once even when another was kept, so none is lost
-    # silently (the person's call, 8 Dec: "a good add followed by one of those … both are lost"). One earlier in the
-    # reply is only logged, as before: it is often prose or a quote, and the rule was kept (review, 8 Dec)
+    # silently. One earlier in the reply is only logged: it is often prose or a quote, and the rule was kept
     told_back = [
         f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}"
         for r in rejects
@@ -1012,18 +1008,18 @@ def on_stop(payload, event, kept=None):
     root = _project_root(payload)
     for rid in ends:
         log(event, _end(root, rid, note))
-    # A guard only when this turn's words forbid changing files or running a command (the person's call, 7 Dec):
+    # A guard only when this turn's words forbid changing files or running a command:
     # when unsure, the rule is kept with no guard.
     forbids = note.get("forbids") is True
-    # a rule said again this turn has earned a guard, words that forbid or not (job 5, the person's call, 7 Dec)
+    # a rule said again this turn has earned a guard, words that forbid or not (job 5)
     restated = list(note.get("restated") or [])
     # why a guard for a rule said twice, or a guard that can't be used, was refused: told to Claude once, before a
-    # block, not only logged (job 5; the person's guard unit, 8 Dec)
+    # block, not only logged (job 5)
     refused, retry = [], []
     for g in guard_tags:
         plain_file = (guards.parse(g["guard"]) or ("", ""))[0] == "file" and not g.get("check")
         if not forbids and g["id"] in restated and plain_file:
-            # a how-to said twice: Edit(scope) alone would block correct work too (DECISIONS §12, Haiku's job 1 b)
+            # a how-to said twice: Edit(scope) alone would block correct work too
             why = f"guard for {g['id']} refused: a rule said twice gets a file guard only with check="
             log(event, why)
             refused.append(why)
@@ -1047,12 +1043,12 @@ def on_stop(payload, event, kept=None):
     record, items = _turn_lessons(payload, note), []
     files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
-    carry = {}  # a guard a replace of this turn's own rule keeps (review, 8 Dec)
+    carry = {}  # a guard a replace of this turn's own rule keeps
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
         item["said_mentions_secret"] = note.get("mentions_secret") is not False  # an older note: hide, to be safe
         if a.get("replace"):  # a guarded rule is replaced only when the prompt names its id, as for `end`
-            # or when it was kept this very turn: the end ask's answer re-tags it (review, 8 Dec)
+            # or when it was kept this very turn: the end ask's answer re-tags it
             own = a["replace"] in this_turn
             item["named"] = own or lessons.prompt_names(note.get("prompt_marks"), a["replace"])
             entry = store.read_state(root).get("rules", {}).get(a["replace"]) if own else None
@@ -1061,17 +1057,17 @@ def on_stop(payload, event, kept=None):
         changes, why = _checked_end(root, a, files)
         item.update(changes)
         dropped.append(why)
-        # words that forbid make it the person's rule, with their source and guard, never a lesson that one
-        # allowed run would retire (§13)
+        # words that forbid make it the user's rule, with their source and guard, never a lesson that one
+        # allowed run would retire
         pair = None if forbids else lessons.pair_for(record, a["text"])
-        # a tag is never a lesson when the person's prompt this turn names both commands: then it's their rule
-        # ("always run make lint and then make test"), whatever failed on the way (the person's call, 7 Dec)
+        # a tag is never a lesson when the user's prompt this turn names both commands: then it's their rule
+        # ("always run make lint and then make test"), whatever failed on the way
         if pair and all(lessons.prompt_names(note.get("prompt_marks"), c) for c in pair):
             log(event, "not a lesson: this turn's prompt names both commands")
             pair = None
         if pair:
-            # a lesson keeps a guard, built from the command seen failing, never the tag's (the person's call,
-            # 7 Dec); it can't block the command that worked, which paired only because lessons.same didn't match it
+            # a lesson keeps a guard, built from the command seen failing, never the tag's;
+            # it can't block the command that worked, which paired only because lessons.same didn't match it
             item["lesson"] = {"failed": pair[0], "worked": pair[1]}
             item["guard"] = lessons.guard_for(pair[0])
         items.append(item)
@@ -1102,35 +1098,35 @@ def on_stop(payload, event, kept=None):
         elif r["ok"] and item.get("guard") and not r["guard"]:
             why_not = guards.why_not(item["guard"])
             log(event, f"guard for {r['id']} dropped: not a usable guard, {why_not}")
-            # told back with why and the form, whatever the rule's words name (the person's guard unit, 8 Dec)
+            # told back with why and the form, whatever the rule's words name
             told_guards.append(
                 f"never-say-it-twice: the guard on the rule you just kept ({r['id']}) was refused: {why_not}."
             )
             told_guards.append(_guard_retry(r["id"]))
         elif forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
-        # judged on what was kept, so an anchor left off as the rule is kept still gets the ask (review, 8 Dec)
+        # judged on what was kept, so an anchor left off as the rule is kept still gets the ask
         no_end = not a.get("until") and item.get("anchor") is None and "lesson" not in item
         end_ask = r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True
         if end_ask:
             log(event, f"rule kept with no end; asked once ({r['id']})")
             asks.append(nominate.no_end_ask(r["id"], next((d for w, d in why if w == "anchor"), None)))
         # only a plain folder rule: its answer, a replace, takes every other attribute from the new tag alone and
-        # keeps the old guard as it was, and one block never asks for two replaces of one rule (review, 8 Dec)
+        # keeps the old guard as it was, and one block never asks for two replaces of one rule
         extras = (a.get(k) for k in ("until", "anchor", "task", "moment", "guard", "replace"))
         plain = not any(extras) and not item.get("guard") and not r.get("guard") and "lesson" not in item
         wider = _wider(root, a.get("scope") or [], touched) if r["ok"] and plain and not end_ask else None
         if wider:
             log(event, f"scope wider than this session's work; asked once ({r['id']})")
             asks.append(nominate.wide_scope_ask(r["id"], *wider))
-        if r["ok"] and r.get("overrides"):  # §14: a hand-written line it contradicts becomes a proposal
+        if r["ok"] and r.get("overrides"):  # a hand-written line it contradicts becomes a proposal
             was_open = {p for p, _ in proposals.pending(root)}
             pid = proposals.raise_remove(root, r["overrides"], r["id"], note["prompt_id"], note["date"])
             ask = _proposal_ask(root, pid, r["id"]) if pid else None
             if ask:
                 log(event, f"proposal {pid} raised for {r['id']}")
                 asks.append(ask)
-                if pid not in was_open:  # only a new proposal blocks after a block (review, 8 Dec)
+                if pid not in was_open:  # only a new proposal blocks after a block
                     raised.append(ask)
         if r.get("conflicts"):
             asks.append(f"never-say-it-twice: your tag was refused: it {r['reason']}.")
@@ -1142,11 +1138,11 @@ def on_stop(payload, event, kept=None):
         if r.get("duplicate_of") and note.get("nominated") is True and r["duplicate_of"] not in restated:
             restated.append(r["duplicate_of"])  # said again: its second correction (job 5)
         # an exact repeat of a kept rule or a hand-written line is only logged: the reminder goes on every message,
-        # so Claude re-tags rules it has in context (review). Any other duplicate is told back, never asked to be
-        # written again, which invited a reworded copy past the dedupe (landing review, reminder unit)
+        # so Claude re-tags rules it has in context. Any other duplicate is told back, never asked to be
+        # written again, which invited a reworded copy past the dedupe
         told = r.get("conflicts") or r.get("guarded") or r.get("repeat") or r.get("duplicate_of") in restated
         if not r["ok"] and not told and not (r["reason"] or "").startswith(_NOT_THE_TAGS):
-            # every other refusal is told back once, so a tag is never dropped silently (the person's call, 8 Dec)
+            # every other refusal is told back once, so a tag is never dropped silently
             if "repeat" in r:
                 asks.append(
                     f"never-say-it-twice: your tag kept nothing new: {r['reason']}. If it is the same rule, there is "
@@ -1162,7 +1158,7 @@ def on_stop(payload, event, kept=None):
         store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
     if payload.get("stop_hook_active") is True:
         # after a block, only a proposal raised in this very stop is still asked about: it must be shown this turn
-        # for the person's yes to apply, and it is raised once only, so this blocks one more time at most (job 5)
+        # for the user's yes to apply, and it is raised once only, so this blocks one more time at most (job 5)
         return "\n\n".join(raised) or None
     asks = told_guards + asks
     if unguarded:
@@ -1180,7 +1176,7 @@ def on_stop(payload, event, kept=None):
 
 
 def on_shown(payload):
-    """Stop: the pending proposals this reply shows open the window for a short yes in the very next prompt (§14)."""
+    """Stop: the pending proposals this reply shows open the window for a short yes in the very next prompt."""
     reply = payload.get("last_assistant_message")
     if isinstance(reply, str):
         shown = proposals.mark_shown(_project_root(payload), reply)
@@ -1190,19 +1186,19 @@ def on_shown(payload):
 
 def _safely(event, handler, payload):
     """handler(payload), or None when it skips or crashes: logged, scrubbed, no traceback. A crash never blocks
-    (§17): nothing is printed, so a PreToolUse call is allowed and a stop goes through."""
+    (DECISIONS, Hook language): nothing is printed, so a PreToolUse call is allowed and a stop goes through."""
     try:
         return handler(payload)
     except Skip as e:
         log(event, e)
-    except Exception as e:  # noqa: BLE001  a crash never blocks (§17)
+    except Exception as e:  # noqa: BLE001  a crash never blocks
         log(event, f"crashed: {type(e).__name__}: {e}")
     return None
 
 
 def _use_project(payload):
     """Tell the scrubber the project's folder, so the project's own `.env` values are dropped from all it keeps
-    (§15). Without a usable folder, nothing more is dropped; a file that couldn't be read is logged by name."""
+    (DECISIONS, Secrets). Without a usable folder, nothing more is dropped; an unreadable file is logged by name."""
     try:
         root = _project_root(payload)
     except Skip:

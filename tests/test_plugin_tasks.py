@@ -23,8 +23,8 @@ class Parse(Base):
         self.assertEqual(adds[0]["scope"], ["*"])
 
     def test_an_empty_scope_next_to_a_task_or_moment_means_everywhere(self):
-        """Job 3 b on Haiku (7 Dec): its good task rule came as task="…" scope="" and was refused for the empty
-        scope, so the rule was lost (the person's call: "yes empty scope")."""
+        """Job 3 b: a good task rule can come as task="…" scope="", and refusing it for the empty scope would lose
+        the rule."""
         for attrs in ('task="charge, refund" scope=""', 'task="charge, refund" scope=" "', 'scope="" task="refund"'):
             with self.subTest(attrs=attrs):
                 adds, _, rejects = tags.parse_all(f"Done.\n<nsit add {attrs} >{RULE} | why: {WHY}</nsit>")
@@ -55,7 +55,7 @@ class Parse(Base):
                 self.assertEqual(rejects[0]["reason"], "unusable task cue words")
 
     def test_a_cue_holding_a_secret_refuses_the_tag_and_keeps_nothing(self):
-        # review, 7 Dec: cue words were kept in tasks.md and state.json and printed into context unscrubbed
+        # cue words are kept in tasks.md and state.json and printed into context, so they must not go unscrubbed
         fakes = ps.fake_secrets()
         for secret in (fakes["github"], fakes["aws"], fakes["aws"].lower(), fakes["openai"]):
             with self.subTest(secret=secret[:6]):
@@ -66,7 +66,7 @@ class Parse(Base):
         self.assertEqual(ps.files_containing(self.tmp, [fakes["aws"], fakes["aws"].lower()]), [])
 
     def test_a_lower_case_only_key_written_in_upper_case_is_refused(self):
-        # review, 7 Dec: the stored lower case form was never scrubbed, so `DAPI…` became a kept `dapi…` token
+        # the stored lower case form is scrubbed too, or `DAPI…` becomes a kept `dapi…` token
         token = ("dapi" + "0123456789abcdef" * 2 + "-1").upper()
         self.assertIsNone(tags.cues(f"export, {token}"))
         self.prompt(CORRECTION)
@@ -85,7 +85,7 @@ class Parse(Base):
 
 class CueMatch(Base):
     """A cue matches at the start of a word in the prompt, in the cue's own form or its stem: a cue written as
-    "refunding" reaches "refund" and "refunds" (job 3 b, 8 Dec: the cue missed the prompt it was kept for)."""
+    "refunding" reaches "refund" and "refunds" (job 3 b: otherwise the cue misses the prompt it was kept for)."""
 
     def test_a_cue_written_with_an_ending_reaches_the_plain_word(self):
         for cue, prompt in (
@@ -169,7 +169,7 @@ class Hooks(Base):
         self.assertEqual(sorted(os.listdir(os.path.join(self.project, store.RULES_DIR))), [store.PROJECT_FILE])
 
     def test_haikus_empty_scope_task_tag_is_kept_as_a_task_rule(self):
-        """The tag as Haiku wrote it in job 3 b (7 Dec), end to end: kept in tasks.md, never under .claude/rules/."""
+        """The tag as Haiku wrote it in job 3 b, end to end: kept in tasks.md, never under .claude/rules/."""
         self.assertQuiet(self.keep_task(f'<nsit add task="export, csv, json" scope="" >{RULE} | why: {WHY}</nsit>'))
         self.assertIn("  applies when: export, csv, json\n  <!-- nsit:r1 -->\n", self.tasks_md())
         self.assertNotIn("write_rows", self.project_md())
@@ -205,8 +205,8 @@ class Hooks(Base):
         self.assertNotIn("applies to this work", out)
 
     def test_a_cue_with_an_ending_brings_the_rule_in_for_the_plain_word(self):
-        """Job 3 b r2 (8 Dec): the tag as Sonnet wrote it; the refund prompt got nothing, since "refunding" is not
-        at the start of "refund"."""
+        """Job 3 b: with the tag as Sonnet wrote it, the refund prompt got nothing, since "refunding" is not at the
+        start of "refund"."""
         self.keep_task(f'<nsit add task="charging, refunding, invoicing">{RULE} | why: {WHY}</nsit>')
         _, out, _ = self.prompt("Compute a partial refund for returned line items.", prompt_id="p2")
         self.assertIn("never-say-it-twice: rule r1 applies to this work (refunding)", out)

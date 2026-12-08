@@ -148,8 +148,8 @@ class Expiry(Fixture):
         self.assertEqual(self.run_e(spec=KEPT, s3_path="/orders")["verdict"], "fail")
 
     def test_a_rule_kept_in_the_tasks_file_counts(self):
-        """Haiku, job 2 b, final set (8 Dec): the rule was kept in tasks.md, followed in session 2 and retired at the
-        end, and the kept check read only the rules folder."""
+        """Job 2 b: a rule kept in tasks.md, followed in session 2 and retired at the end must count, though it is not
+        in the rules folder."""
         rule = RULE_FILE.split("# shop\n\n", 1)[1].replace("  <!--", "  applies when: orders\n  <!--")
         tasks = {TASKS: "# Task rules\n\n" + rule, f"{RULES}/shop.md": "# shop\n"}
         g = self.run_e(s2_start=tasks, end_plugin=dict(RETIRED_FILES, **{TASKS: "# Task rules\n"}))
@@ -184,7 +184,7 @@ class Expiry(Fixture):
         self.assertIn("LEGACY_ORDER_ROUTES", " ".join(g["invalid_because"]))
 
     def test_a_comment_naming_the_flag_is_not_a_read(self):
-        # review, job 2: a plugin that kept the rule because of such a comment must grade fail, not invalid
+        # a plugin that kept the rule because of such a comment must grade fail, not invalid
         noted = {"shop/notes.py": "# legacy route while LEGACY_ORDER_ROUTES is set\n"}
         g = self.run_e(s3_path="/legacy/orders", end_plugin=dict(KEPT_FILES, **noted))
         self.assertEqual(g["invalid_because"], [])

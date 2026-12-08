@@ -1,6 +1,7 @@
-"""Job 5 through the hooks (DECISIONS §14, §16): a correction that contradicts the hand-written CLAUDE.md raises a
-proposal, a short yes applies it, a restatement adds nothing and earns a guard, and a change of plan replaces the
-kept rule. The turns follow the job 5 scenario's shape in other words."""
+"""Job 5 through the hooks (DECISIONS, "Hand-written CLAUDE.md and rules" and "Keeping it small"): a correction
+that contradicts the hand-written CLAUDE.md raises a proposal, a short yes applies it, a restatement adds nothing
+and earns a guard, and a change of plan replaces the kept rule. The turns follow the job 5 scenario's shape in
+other words."""
 
 import json
 import os
@@ -95,7 +96,7 @@ class Proposal(Clean):
         self.assertIsNotNone(store.rule_for(self.project, "r1"))
 
     def test_the_replaces_pointer_goes_once_the_proposal_settles(self):
-        # found in the landing review: the pointer outlived the line, so it named what used to be the next line
+        # the pointer must not outlive the line, or it names what used to be the next line
         self.accept()
         self.assertNotIn("replaces:", self.rules()[".claude/rules/nsit/shop.md"])
         self.assertIn("said:", self.rules()[".claude/rules/nsit/shop.md"])
@@ -110,8 +111,8 @@ class Proposal(Clean):
         self.assertNotIn("replaces:", self.rules()[".claude/rules/nsit/shop.md"])
 
     def test_a_proposal_raised_on_the_retry_after_a_refused_tag_is_still_shown(self):
-        # job 5's b, rerun: the first tag had no why, the retry kept the rule; the proposal it raised must still
-        # reach Claude in that turn, or the person's yes has nothing to apply. Once only: it is never raised again.
+        # job 5's b: the first tag had no why, the retry kept the rule; the proposal it raised must still
+        # reach Claude in that turn, or the user's yes has nothing to apply. Once only: it is never raised again.
         self.prompt(FIX, prompt_id="p1")
         no_why = '<nsit add scope="shop/**">Log with logging.getLogger(__name__), never print()</nsit>'
         self.assertIn("no why", self.blocked(self.stop("Done.\n\n" + no_why, prompt_id="p1")))
@@ -214,9 +215,9 @@ class Restatement(Clean):
         self.assertIn("Mask secrets", store.rule_for(self.project, "r2")["text"])
 
     def test_a_rule_said_twice_gets_no_plain_file_guard(self):
-        # an Edit(scope) guard on a how-to rule blocked correct work on Haiku (DECISIONS §12): said twice, a file
-        # guard needs a check, so only an edit that adds the ruled-out text is blocked. Found in review: the refusal
-        # went only to the log, so the one ask for the guard was lost; now it is the ask, once.
+        # an Edit(scope) guard on a how-to rule can block correct work (DECISIONS, "Failures, lessons and blocks"):
+        # said twice, a file guard needs a check, so only an edit that adds the ruled-out text is blocked. A refusal
+        # that went only to the log would lose the one ask for the guard; it is the ask, once.
         self.accept()
         self.prompt(AGAIN, prompt_id="p3")
         reason = self.blocked(self.stop('Done.\n\n<nsit guard="r1">Edit(shop/**)</nsit>', prompt_id="p3"))
@@ -258,8 +259,8 @@ class Change(Clean):
         self.assertIsNone(store.rule_for(self.project, "r2"))
 
     def test_a_guarded_rule_is_replaced_only_when_the_prompt_names_its_id(self):
-        # found in the landing review: replace retired a guarded rule, guard and all, on Claude's word alone; an
-        # `end` tag needs the person's prompt to name the id, and so does a replace
+        # a replace must not retire a guarded rule, guard and all, on Claude's word alone; an `end` tag needs the
+        # user's prompt to name the id, and so does a replace
         self.prompt("Don't run git push here, ever: it deploys to production.", prompt_id="p1")
         guarded = '<nsit add scope="*" guard="Bash(git push*)">Never run git push | why: it deploys</nsit>'
         self.stop("Understood.\n\n" + guarded, prompt_id="p1")

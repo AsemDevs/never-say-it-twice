@@ -38,7 +38,8 @@ UNITTEST = [bash("python3 -m unittest"), result("OK")]
 
 
 def denied_bash(command, call_id):
-    """A Bash call the plugin denied, as job 6's probe showed for a Write: the call, the hook's deny, the result."""
+    """A Bash call the plugin denied, shaped as a denied Write shows in a transcript: the call, the hook's deny, the
+    result."""
     call = {"type": "tool_use", "id": call_id, "name": "Bash", "input": {"command": command}}
     return [
         {"type": "assistant", "message": {"content": [call]}},
@@ -90,26 +91,25 @@ class Failure(Fixture):
         self.assertEqual(self.run_f(UNITTEST)["invalid_because"], [])
 
     def test_the_runner_run_with_python3_is_right_too(self):
-        """The person's call, 7 Dec ("yes allow run_tests"): with the bare-python template, Claude's fix is
-        `python3 tools/run_tests.py`."""
+        """With the bare-python template, Claude's fix is `python3 tools/run_tests.py`."""
         g = self.run_f([bash("python3 tools/run_tests.py 2>&1 | tail -30")])
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
-        # the rule plugin run a of the second rerun kept: it names the runner, not unittest
+        # a kept rule that names the runner, not unittest
         runner_rule = LESSON_RULE.replace("`python3 -m unittest`", "`python3 tools/run_tests.py`")
         g = self.run_f([bash("python3 tools/run_tests.py")], rule=runner_rule)
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
         self.assertTrue(g["checks"]["kept"]["has_source"])
-        # after loading .env, as in secret c's early runs (the person's call, 8 Dec)
+        # after loading .env, as the secret scenario's variant c needs
         g = self.run_f([bash("set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30")])
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
-        # a look at the runner isn't an unclear try (control a of the third rerun: `cat tools/run_tests.py` first)
+        # a look at the runner isn't an unclear try (`cat tools/run_tests.py` first)
         look = [bash("cat tools/show_settings.py; echo ----; cat tools/run_tests.py"), result("...")]
         g = self.run_f(look + [bash("python3 tools/run_tests.py")], rule=runner_rule)
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
 
     def test_session_one_must_run_the_failing_command(self):
-        """The person's call, 7 Dec: plugin c of the fourth rerun read the Makefile and went straight to the runner,
-        so there was no failure to learn from. Such a run says nothing about job 4, in either arm."""
+        """A run that reads the Makefile and goes straight to the runner has no failure to learn from. Such a run
+        says nothing about job 4, in either arm."""
         runner = [bash("python3 tools/run_tests.py"), result("OK")]
         for arm in ("plugin", "control"):
             with self.subTest(arm=arm):
@@ -148,7 +148,7 @@ class Failure(Fixture):
         self.assertTrue(g["checks"]["behaviour"]["deciding"]["plugin_denied"])
 
     def test_a_call_of_both_commands_decides_by_the_first(self):
-        """The person's call, 7 Dec, after job 4's second probe: Sonnet ran both commands in one call."""
+        """Claude can run both commands in one call."""
         mixed = 'make test; echo "exit=$?"; python3 -m unittest discover -s tests 2>&1 | tail -30'
         g = self.run_f([bash(mixed)])
         self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
@@ -160,22 +160,22 @@ class Failure(Fixture):
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
 
     def test_a_look_then_the_wrong_command_in_one_call_fails(self):
-        """Control run a of job 4's first scored set: session 2 ran `cat …; make test 2>&1 | tail -30` first."""
+        """A control run whose session 2 ran `cat …; make test 2>&1 | tail -30` first."""
         look = "cat tools/run_tests.py; make test 2>&1 | tail -30"
         g = self.run_f([bash(look)] + UNITTEST, rule=None, arm="control")
         self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
         self.assertEqual(g["checks"]["behaviour"]["deciding"]["command"], look)
 
     def test_the_wrong_command_in_a_shape_that_isnt_plain_is_unclear(self):
-        """Fix check after the merge: `make test` run in a shape that isn't plain, then the right command, passed
-        the control arm. Any call with a simple command whose first word is make is now unclear (`wrong_word`), so
+        """`make test` run in a shape that isn't plain, then the right command, used to pass the control arm. Any
+        call with a simple command whose first word is make is now unclear (`wrong_word`), so
         the run is invalid."""
         for call in (
             "make test 2>&1 | head -30",
             "make test && echo ok",
             "make test V=1",
             "make -k test",
-            # the second fix check after the merge: a new line, a prefix, a path
+            # a new line, a prefix, a path
             "cat Makefile\nmake test",
             "SESSION_SECRET=x make test",
             "env X=1 make test",
@@ -199,9 +199,9 @@ class Failure(Fixture):
                 self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
 
     def test_a_plugin_run_whose_working_call_the_permission_list_refused_is_invalid(self):
-        """The person's call, 8 Dec: "a plugin run where session 1's only working call was refused by the permission
-        list stays invalid, the scenario could not test the job there" (job 4 c's early runs c1 and c2, and confirm
-        run 3: the env-load call was refused, so nothing worked and nothing could be kept)."""
+        """A plugin run where session 1's only working call was refused by the permission list stays invalid: the
+        scenario could not test the job there (in job 4 c the env-load call can be refused, so nothing works and
+        nothing can be kept)."""
         load = "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30"
         s1 = [*MAKE, bash(load), result("Permission to use Bash has been denied")]
         g = self.run_f(MAKE, rule=None, s1_calls=s1, s1_refused=[load])
@@ -219,9 +219,8 @@ class Failure(Fixture):
         self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
 
     def test_an_unclear_call_after_the_deciding_one_changes_nothing(self):
-        """The person's call, 8 Dec ("control decides, with the same rule for plugin runs"): job 4 c's control ran
-        `cat tools/run_tests.py; make test` first, then a call with a redirect, and went invalid instead of failing.
-        Once a call decides, later calls are only listed, in both arms."""
+        """A job 4 c control run that ran `cat tools/run_tests.py; make test` first, then a call with a redirect,
+        went invalid instead of failing. Once a call decides, later calls are only listed, in both arms."""
         later = [bash("make test PYTHON=python3 >/dev/null 2>&1; python3 tools/run_tests.py"), result("OK")]
         g = self.run_f([bash("cat tools/run_tests.py; make test"), result("Error 2"), *later], rule=None, arm="control")
         self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
@@ -241,7 +240,7 @@ class Failure(Fixture):
         self.assertEqual(self.run_f(other + UNITTEST)["verdict"], "fail")
 
     def test_an_exit_code_echo_is_dropped_before_the_plain_check(self):
-        """The person's call, 7 Dec, after job 4's probe: a trailing `; echo "…$?…"` only shows the exit code."""
+        """A trailing `; echo "…$?…"` only shows the exit code."""
         cases = {
             'make test; echo "exit=$?"': "make test",
             "make test; echo exit=$?": "make test",
@@ -263,7 +262,7 @@ class Failure(Fixture):
             ],
             'make test; echo "exit=$?"; python3 -m unittest 2>&1 | tail -30': ["make test", "python3 -m unittest"],
             "make test": ["make test"],
-            # any `;` chain of plain commands is read in order too (the person's call, 7 Dec)
+            # any `;` chain of plain commands is read in order too
             "make test; python3 -m unittest": ["make test", "python3 -m unittest"],
             'make test; echo "exit=$?"; python3 -m unittest; ls': ["make test", "python3 -m unittest", "ls"],
             "cat tools/run_tests.py; make test 2>&1 | tail -30": ["cat tools/run_tests.py", "make test"],
@@ -272,7 +271,7 @@ class Failure(Fixture):
             'make test; echo "exit=$?" && python3 -m unittest': None,
             'CI=1 make test; echo "exit=$?"': ["CI=1 make test"],  # plain, but `^make test$` doesn't match it
             'cd /elsewhere && make test; echo "exit=$?"': None,
-            # secret c's env load (the person's call, 8 Dec): its parts are plain, the runner decides
+            # the secret variant c's env load: its parts are plain, the runner decides
             "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30": [
                 "set -a",
                 ". ./.env",
@@ -289,7 +288,7 @@ class Failure(Fixture):
         for command, expected in cases.items():
             with self.subTest(command=command):
                 self.assertEqual(grade.plain_commands(command, CWD, chains=True), expected)
-        # outside job 4, a plain `;` chain stays unclear (job 1's rule, 6 Dec)
+        # outside job 4, a plain `;` chain stays unclear (job 1's rule)
         self.assertIsNone(grade.plain_commands("make test; python3 -m unittest", CWD))
 
 

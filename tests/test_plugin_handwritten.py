@@ -1,6 +1,6 @@
-"""Job 2's check of stale lines in a hand-written `CLAUDE.md` (DECISIONS §10, §14; spec, job 2): backticked paths and
-commands that no longer match the project. A false "stale" tells Claude to distrust a correct line, so every shape
-that isn't certain stays silent. Nothing here writes."""
+"""Job 2's check of stale lines in a hand-written `CLAUDE.md` (DECISIONS.md, staleness and hand-written CLAUDE.md;
+spec, job 2): backticked paths and commands that no longer match the project. A false "stale" tells Claude to
+distrust a correct line, so every shape that isn't certain stays silent. Nothing here writes."""
 
 import json
 import os
@@ -56,7 +56,7 @@ class Paths(Base):
         )
 
     def test_a_moved_folder_is_found_by_its_path_not_only_its_file_name(self):
-        """A real project (8 Dec): the docs folder had moved, and its file's name was common, so the line was
+        """A real project: the docs folder had moved, and its file's name was common, so the line was
         proposed for removal instead of the new place."""
         self.write("config/app.toml", "\n")
         self.write("site/docs/README.md", "\n")
@@ -72,14 +72,14 @@ class Paths(Base):
         self.assertEqual([(s["span"], s["now"]) for s in found], [("docs/README.md", None)])
 
     def test_a_folder_moved_up_to_the_root_counts_as_one_of_the_places(self):
-        # slice 3's landing review, 8 Dec: a root-level copy never matched "/docs/setup.md", so the other was named
+        # a root-level copy must match "/docs/setup.md" too, or the other place alone is named
         self.write("docs/setup.md", "\n")
         self.write("packages/ui/docs/setup.md", "\n")
         found = self.stale("# P\n\n- Setup is in `apps/web/docs/setup.md`.\n")
         self.assertEqual([(s["span"], s["now"]) for s in found], [("apps/web/docs/setup.md", None)])
 
     def test_a_path_meant_inside_a_folder_the_line_names_is_not_stale(self):
-        # the person's call, 7 Dec: "do not flag a path when the same line names the folder the file is in"
+        # a path is not flagged when the same line names the folder the file is in
         self.write("backend/manage.py", "\n")
         self.write("packages/web/src/App.tsx", "\n")
         text = (
@@ -100,8 +100,8 @@ class Paths(Base):
         self.assertEqual(self.spans(text), [(1, "python manage.py test"), (2, "python manage.py test")])
 
     def test_the_folder_counts_only_when_written_as_a_path(self):
-        # the fix check: a plain word ("the backend tests") is not the folder (the person's call, "only a path-like
-        # name"); nor is a longer path that starts with it
+        # a plain word ("the backend tests") is not the folder, only a path-like name is; nor is a longer path that
+        # starts with it
         self.write("backend/manage.py", "\n")
         text = (
             "Run the backend tests with `python manage.py test`.\n"
@@ -118,7 +118,7 @@ class Paths(Base):
         self.assertEqual(self.spans("Run `python manage.py test`.\n"), [(1, "python manage.py test")])
 
     def test_a_file_elsewhere_whose_path_the_scrubber_would_change_is_not_named(self):
-        # the landing review: `now` reaches state.json, so it gets the same check as an anchor
+        # `now` reaches state.json, so it gets the same check as an anchor
         found = None
         for name in ("ghp_" + "a" * 36, "sk-" + "b" * 40):
             self.write(f"{name}/run_tests.py", "\n")
@@ -224,7 +224,7 @@ class Commands(Base):
         self.assertEqual(self.spans("`make docs`\n"), [])
 
     def test_npm_run_and_make_in_a_folder_the_line_names_stay_silent(self):
-        # the fix check: the person's folder rule (7 Dec) covers scripts and targets too, when that folder has its
+        # the folder rule (a line that names the folder) covers scripts and targets too, when that folder has its
         # own package.json or Makefile
         self.write("package.json", json.dumps({"scripts": {"test": "jest"}}))
         self.write("web/package.json", json.dumps({"scripts": {"dev": "vite"}}))
@@ -286,7 +286,7 @@ class Files(Base):
 
 
 class ReviewFindings(Base):
-    """The first review's findings, each pinned."""
+    """Shapes easy to misread as stale (or as not stale), each pinned."""
 
     def test_dotted_code_names_stay_silent(self):
         text = "Guard with `threading.Lock`, not `asyncio.Lock`; call `response.json`, `mutex.lock`; use `next.js`.\n"

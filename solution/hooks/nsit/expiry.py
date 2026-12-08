@@ -1,6 +1,6 @@
-"""When a rule ends (DECISIONS §9) and proof from the code (§10). Job 2's checks, for the SessionStart hook and for
+"""When a rule ends, and proof from the code (DECISIONS, both sections): checks for the SessionStart hook and for
 PostToolUse after an Edit or Write of an anchored file. Nothing here writes: each check returns a decision, and the
-caller retires a rule through job 4's retire path, moves an anchor, or shows an ask line.
+caller retires a rule through the retire path, moves an anchor, or shows an ask line.
 
 A wrong retire is worse than a late one, so every check has a third answer, "can't tell", which never ends a rule:
 git missing or slow, not a repository, a path outside the project, a redacted value, a walk cut short.
@@ -8,12 +8,12 @@ git missing or slow, not a repository, a path outside the project, a redacted va
 `until` conditions come from a fixed list: `date:YYYY-MM-DD`, `branch-merged:<name>`, `branch-gone:<name>`,
 `path-exists:<p>`, `path-gone:<p>`. Anything else is asked about. A `branch-merged:` rule ends when main holds a
 commit only the branch reached (observe_branch records it), and is asked about when that can't be told. Git runs
-locally and read-only, never fetching (§18), so a merge that exists only on the remote goes unnoticed until it's
-pulled.
+locally and read-only, never fetching (DECISIONS, Model calls and network), so a merge that exists only on the
+remote goes unnoticed until it's pulled.
 
-An anchor is `path::literal` or a bare path (§10), stored scrubbed (scrub.scrub_anchor). The literal is searched by
+An anchor is `path::literal` or a bare path, stored scrubbed (scrub.scrub_anchor). The literal is searched by
 exact string in the project's code: never in `.claude/` (the kept rule and state.json name the literal), docs,
-secret files (§15), symlinks, or folders of installed or generated packages.
+secret files, symlinks, or folders of installed or generated packages.
 """
 
 import datetime
@@ -47,7 +47,7 @@ def parse_until(until):
 
 
 def _flat(text):
-    """One line, unable to open or close an HTML comment, scrubbed (§15): for text that reaches Claude."""
+    """One line, unable to open or close an HTML comment, scrubbed: for text that reaches Claude."""
     text = " ".join(scrub.scrub(text or "").split())
     while "<!--" in text or "-->" in text:
         text = text.replace("<!--", "<!-").replace("-->", "->")
@@ -55,8 +55,8 @@ def _flat(text):
 
 
 def ask_line(rid, what, text=None):
-    """The SessionStart line for a rule whose end the plugin can't check (§9), with the rule's text when given: rule
-    ids are hidden when rule files load (§8), so this line is how Claude learns which id to end."""
+    """The SessionStart line for a rule whose end the plugin can't check, with the rule's text when given: rule
+    ids are hidden when rule files load, so this line is how Claude learns which id to end."""
     rule = f"rule {rid} ({_flat(text)})" if text else rid
     return f'{rule} lasts until {_flat(what)}; if that happened, end it with <nsit end="{rid}"></nsit>'
 
@@ -157,7 +157,7 @@ def _main_refs(root, name, deadline):
     """[(commit, branch name)] of main: local and remote-tracking `main` and `master`, and each remote's default
     branch (its `HEAD`), never the branch `name` itself and never what's checked out (a branch stacked on another
     isn't in main). The name is the branch's own, without its remote (`master` for `origin/master`), so the reason
-    says the real branch (a real project, 8 Dec). [] when there is none; None when git can't tell."""
+    says the real branch. [] when there is none; None when git can't tell."""
     out = _git(root, "for-each-ref", "--format=%(refname)%00%(symref)%00%(objectname)", "refs/heads/",
                "refs/remotes/", deadline=deadline)  # fmt: skip
     if out is None or out[0] != 0:
@@ -176,7 +176,7 @@ def _main_refs(root, name, deadline):
             branch = ref.split("/", 3)[3]
         seen = any(sha == s for s, _ in targets)
         if branch in names and not ref.endswith("/HEAD") and _SHA.fullmatch(sha) and not seen:
-            # the name reaches Claude in the reason: only a plain branch name, else a neutral one (landing review)
+            # the name reaches Claude in the reason: only a plain branch name, else a neutral one
             plain = _BRANCH.fullmatch(branch) and _flat(branch) == branch
             targets.append((sha, branch if plain else "the main branch"))
     return targets
@@ -207,9 +207,9 @@ def _in_any(root, commit, targets, deadline):
 
 def _own_commit(root, name, tip, deadline):
     """A commit, not a merge, that only branch `name` reaches from `tip`: proof it has work of its own. Its own refs
-    are exactly `_branch_refs`' (a glob such as `*/name` would also take a teammate's `origin/alice/name`, review);
-    every other branch and remote-tracking ref is left out by name. A catch-up merge of main isn't work of its own
-    (review). None when there is none, or git can't tell. The lower branch of a stack has none (the branch above
+    are exactly `_branch_refs`' (a glob such as `*/name` would also take a teammate's `origin/alice/name`);
+    every other branch and remote-tracking ref is left out by name. A catch-up merge of main isn't work of its own.
+    None when there is none, or git can't tell. The lower branch of a stack has none (the branch above
     reaches its commits too), nor has one cut from another branch with no commits."""
     own = _branch_refs(root, name, deadline)
     out = _git(root, "for-each-ref", "--format=%(refname)", "refs/heads/", "refs/remotes/", deadline=deadline)
@@ -248,7 +248,7 @@ def merged_branch(until):
 
 def observe_branch(root, name, record, deadline=None, new=False):
     """Branch `name`'s record (branch_record) brought up to date: while its tip is outside main, marked so, with its
-    latest own commit as proof (the person's call, 7 Dec: a branch with no commits of its own never counts). A
+    latest own commit as proof: a branch with no commits of its own never counts. A
     record is started when there is none: always while the tip is outside main, and with the tip already in main
     only when `new` (the rule was kept this turn, so a branch already in main has no work of its own yet). Started
     later, such a tip could be a fresh branch or one merged unseen, and no record keeps that an ask. The record as
@@ -279,7 +279,7 @@ def _branch(root, kind, name, until, deadline, record=None):
     if kind == "branch-gone":
         return ("not met", None) if refs else ("met", f"branch `{name}` is gone")
     # Ends by itself when main holds the branch's own work, by a fast-forward or a merge commit; asked about only
-    # when the plugin can't tell (the person's call, 7 Dec, replacing "yes A").
+    # when the plugin can't tell.
     late = f"git can't compare commits in time, so {until} can't be checked"
     main_refs = _main_refs(root, name, deadline)
     if main_refs is None:
@@ -344,7 +344,7 @@ def check_until(root, until, today, deadline=None, record=None):
 class Files:
     """The project's files and folders, walked once per review in path order, lazily. `complete` is False when the
     walk stopped early or a file couldn't be read in full: then nothing can be called gone. The time budget is the
-    only limit, with no file count (the person, 8 Dec: 24,000 files walk in about 0.02 s); `out_of_time` says it was
+    only limit, with no file count (24,000 files walk in about 0.02 s); `out_of_time` says it was
     hit, so the hook can log the checks as skipped."""
 
     def __init__(self, root, deadline=None):
@@ -450,7 +450,7 @@ def check_anchor(root, anchor, files=None):
     to share between anchors (one walk per review). With a literal: found in its own file, else moved to the first
     other code file holding it (path order; the literal proves the rule still applies wherever it is), else gone. A
     bare path: there, else moved to the one file or folder of the same name (several: can't tell), else gone. A path
-    or literal that can't be written into a rule file and context as it is (§15, an HTML comment) can't tell."""
+    or literal that can't be written into a rule file and context as it is (a secret, an HTML comment) can't tell."""
     if not isinstance(anchor, str) or not anchor.strip():
         return "unknown", "no anchor"
     path, sep, literal = anchor.partition("::")
@@ -459,7 +459,7 @@ def check_anchor(root, anchor, files=None):
         return "unknown", "the anchor's path isn't a path inside the project"
     if sep and (len(literal.strip()) < MIN_LITERAL or scrub.REDACTED in literal or _flat(literal) != literal):
         return "unknown", "the anchor's text can't be searched for"
-    if sep and scrub.is_secret_file(rel):  # §15: a secret file is never read, so its text can't be looked for
+    if sep and scrub.is_secret_file(rel):  # a secret file is never read, so its text can't be looked for
         return "unknown", "the anchor's file holds secrets, so its text isn't searched for"
     files = files or Files(root)
     if not sep:
@@ -492,7 +492,7 @@ def moved_anchor(anchor, new_path):
 
 def anchored_at(rules, rel):
     """Ids of state.json's rules whose anchor is on the file `rel`, for the PostToolUse re-check after an Edit or
-    Write of it (§10)."""
+    Write of it."""
     out = []
     for rid, entry in sorted(rules.items(), key=lambda kv: _order(kv[0])):
         anchor = entry.get("anchor") if isinstance(entry, dict) else None

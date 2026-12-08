@@ -1,14 +1,14 @@
-"""A shell write into a guarded folder (job 6; the person's call, 8 Dec: "check what changed in the blocked folder
-after the shell call and tell claude right then"). Reading a command for the files it writes failed five reviews,
-so the command is never read for its targets: before a Bash call the files under each path guard are listed (size,
-modification and status-change times, with digests standing for their names on disk), and after it they are listed
-again and compared. A check guard (job 5, `check="print("`) is broken only by an edit that adds its text, which a
-listing can't see, so it isn't watched.
+"""A shell write into a guarded folder: what changed in the guarded folder is checked after the shell call, and
+Claude is told right then. Reading a command for the files it writes proved unreliable, so the command is never read
+for its targets: before a Bash call the files under each path guard are listed (size, modification and status-change
+times, with digests standing for their names on disk), and after it they are listed again and compared. A check
+guard (`check="print("`) is broken only by an edit that adds its text, which a listing can't see, so it isn't
+watched.
 
-Every write there is told, a tool's too (`prisma migrate dev`): Claude is told what changed and asked to undo only
-what it wrote by hand, and to leave generated files, since a generated file must not be deleted (the person, 8 Dec:
-"don't tell claude to undo blindly"). A tool the rule names (`allow`) was dropped after its last fix check (the
-person's call, 8 Dec: "if its check finds anything, send the shell check without allow")."""
+A write there is told, a tool's too (`prisma migrate dev`): Claude is told what changed and asked to undo only what
+it wrote by hand, and to leave generated files, since a generated file must not be deleted. There is no exception
+for a tool the rule names. A change isn't told when a held `nsit allow` grant takes it, or when the listing before or
+after the call was incomplete; both are only logged."""
 
 from __future__ import annotations
 
@@ -20,8 +20,7 @@ import time
 from . import expiry, guards, scrub
 
 # Seconds for one listing. PreToolUse and PostToolUse each list once, inside the hook's 10 s. Over it, the check is
-# skipped and the log says so (the person's call, 8 Dec, for the project walk: "if the time budget is ever hit, the
-# log should say the check was skipped").
+# skipped and the log says so.
 BUDGET = 2.0
 MAX_NAMED = 10  # files named per kind of change; the rest are counted
 _WILD = re.compile(r"[*?\[\]{}]")
@@ -39,25 +38,25 @@ def _base(glob):
 
 def _stamp(st):
     # size, modification and status-change times: a write that keeps the size and resets the modification time
-    # (`cp -p`, `touch -r`) still moves the status-change time (review, 8 Dec)
+    # (`cp -p`, `touch -r`) still moves the status-change time
     return [st.st_size, st.st_mtime_ns, st.st_ctime_ns]
 
 
 def listing(root, globs, budget):
     """({project-relative path: stamp} for the files and symlinks matching any of `globs`, complete). Each glob's
     own folder is walked; a glob with none walks the project, skipping the folders the project walk skips, while
-    another glob's own folder is still walked (review, 8 Dec). Symlinks are listed, never followed. `complete` is
+    another glob's own folder is still walked. Symlinks are listed, never followed. `complete` is
     False when the time ran out or a folder couldn't be read."""
     deadline = time.monotonic() + budget
     found, complete = {}, True
     # braces are expanded first, so `{.github/workflows,.claude}/**` walks both folders, and a folder the project walk
-    # skips is walked when a glob names it (`**/node_modules/**`; slice 3's landing review, 8 Dec)
+    # skips is walked when a glob names it (`**/node_modules/**`)
     alternatives = [a for g in globs for a in guards._expand_braces(g)]
     named = {part for a in alternatives for part in a.split("/")}
     for base in sorted({_base(a) for a in alternatives}):
         full = os.path.join(root, base) if base else root
         # a guard's own folder or file may be a link (`prisma/migrations -> ../shared/migrations`): the guard means
-        # what it points at, so a folder is walked through it and a file's target is stamped (fix check, 8 Dec)
+        # what it points at, so a folder is walked through it and a file's target is stamped
         if base and not os.path.isdir(full) and os.path.lexists(full):
             if any(guards.glob_match(g, base) for g in globs):
                 found[base] = _stamp(os.stat(full) if os.path.exists(full) else os.lstat(full))
@@ -89,8 +88,8 @@ def listing(root, globs, budget):
 
 
 def digest(path):
-    """A path as it is written to disk before the call: a digest, never the name, which may hold a secret (review,
-    8 Dec: DECISIONS says what the scrubber would change is never written)."""
+    """A path as it is written to disk before the call: a digest, never the name, which may hold a secret: what the
+    scrubber would change is never written (DECISIONS, Secrets)."""
     return hashlib.sha256(path.encode("utf-8", "surrogateescape")).hexdigest()[:32]
 
 
@@ -123,8 +122,7 @@ def told(rid, rule, added, changed, removed):
         what.append(f"removed {removed} file" + ("s" if removed > 1 else ""))
     what = "; ".join(what)
     why = f" (why: {rule['why']})" if rule.get("why") else ""
-    # the same override line as the file tools' deny (the person, 8 Dec: "the message after a shell write should hold
-    # the same line"): undone now, the write goes through once the person types it
+    # the same override line as the file tools' deny: undone now, the write goes through once the person types it
     return (
         f"never-say-it-twice: that command changed files rule {rid} guards (kept in {rule['file']}: {rule['text']}"
         f"{why}): {what}. If you wrote them yourself through the shell (cat, echo, cp, a script you wrote), that "

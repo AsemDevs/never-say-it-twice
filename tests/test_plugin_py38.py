@@ -1,5 +1,5 @@
-"""The plugin's Python must parse as Python 3.8 (DECISIONS §17). CI's 3.8 job runs every unit test too; neither
-catches a 3.9+ library call on a path the tests don't run."""
+"""The plugin's Python must parse as Python 3.8 (DECISIONS, "Hook language"). CI's 3.8 job runs every unit test too;
+neither catches a 3.9+ library call on a path the tests don't run."""
 
 import ast
 import os

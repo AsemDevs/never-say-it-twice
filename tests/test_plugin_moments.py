@@ -185,7 +185,7 @@ class Hooks(Base):
             self.assertQuiet(self.hook("PreToolUse", payload, env=env))
 
     def test_a_moment_without_cue_words_leaves_task_rules_working(self):
-        # review, 7 Dec: a cue-less moment rule crashed the prompt hook, so no task rule came in any more
+        # a cue-less moment rule must not crash the prompt hook, or no task rule comes in any more
         self.keep()
         self.prompt("Whenever you add a migration, name it by date. Redo it.", prompt_id="p2")
         self.stop('Renamed it.\n<nsit add task="migration">Name migrations by date | why: they sort</nsit>', "p2")

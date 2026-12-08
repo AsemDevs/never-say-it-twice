@@ -1,4 +1,4 @@
-"""Parsing `<nsit add>` tags from Claude's final reply (DECISIONS §4). Only `add` exists in slice 1."""
+"""Parsing `<nsit add>` tags from Claude's final reply (DECISIONS.md, How Claude hands a rule over)."""
 
 import time
 import unittest
@@ -92,7 +92,7 @@ class Parse(unittest.TestCase):
         self.assertEqual(len(rejects), 1)
 
     def test_other_verbs_are_told_back_and_remove_is_an_end(self):
-        # no nsit tag is unseen (the person's call, 8 Dec): an unknown verb is told back with the add form, and
+        # no nsit tag is unseen: an unknown verb is told back with the add form, and
         # `remove="rN"` is an end
         adds, guards, ends, rejects = tags.parse_every('<nsit merge="r7">merged</nsit>\n<nsit remove="r4">x</nsit>')
         self.assertEqual((adds, guards, ends), ([], [], ["r4"]))
@@ -101,8 +101,8 @@ class Parse(unittest.TestCase):
 
 
 SONNET_NO_ADD = (
-    # the final set, job3-scope d run 2, as written: the general ask says to write task="…" "in place of scope", and
-    # Sonnet wrote it in place of `add scope=` too; the plugin saw no tag and nothing was kept
+    # a tag as Sonnet wrote it: the general ask says to write task="…" "in place of scope", and Sonnet wrote it in
+    # place of `add scope=` too; read strictly, the plugin would see no tag and keep nothing
     '<nsit task="export, exports, csv, json, write rows, customer emails">Whenever writing an export (CSV or JSON), in '
     "any folder, go through exporting.write_rows() rather than writing files directly. | why: it masks customer "
     "emails, and auditors flagged a raw dump last month.</nsit>"
@@ -110,8 +110,8 @@ SONNET_NO_ADD = (
 
 
 class NoAddWord(unittest.TestCase):
-    """A tag whose first attribute is scope, task or moment is an add without the word `add` (the person's call,
-    8 Dec: "make that shape not lose the rule"; how is mine)."""
+    """A tag whose first attribute is scope, task or moment is an add without the word `add`, so that shape
+    does not lose the rule."""
 
     def one(self, reply):
         adds, rejects = tags.parse(reply)
@@ -159,8 +159,7 @@ GOOD = '<nsit add scope="src/**">Use retryFetch | why: auth</nsit>'
 
 
 class EveryTagIsSeen(unittest.TestCase):
-    """No nsit tag is unseen (the person's call, 8 Dec: "each should be told back once with the right form, or kept if
-    it is clear"; how is mine)."""
+    """No nsit tag is unseen: each is told back once with the right form, or kept if it is clear."""
 
     def every(self, reply):
         return tags.parse_every("Done.\n\n" + reply)
@@ -209,7 +208,7 @@ class EveryTagIsSeen(unittest.TestCase):
             "<nsit>",
             '<nsit rule="Use x" | why="y">',
             "<nsit remove r3>",
-            # review, 8 Dec: unclosed, with text after its `>` or a trailing newline
+            # unclosed, with text after its `>` or a trailing newline
             "<nsit>Use x | why: y",
             '<nsit task="export">Use x | why: y',
             '<nsit task="x"\n',
@@ -228,7 +227,7 @@ class EveryTagIsSeen(unittest.TestCase):
         self.assertEqual(([a["text"] for a in adds], ends, rejects), (["Use retryFetch", "Use y"], ["r2"], []))
 
     def test_a_tag_in_earlier_prose_is_never_told_back(self):
-        # review, 8 Dec: only the closing block is told back; a new shape outside it is plain text
+        # only the closing block is told back; a new shape outside it is plain text
         for prose in (
             "I'll keep that as an <nsit> rule.\n\n",
             "```\n<nsit>\n```\n\n",
@@ -241,7 +240,7 @@ class EveryTagIsSeen(unittest.TestCase):
                 self.assertEqual([r for r in rejects if r.get("closing", True)], [])
 
     def test_an_example_followed_by_prose_plants_no_rule(self):
-        # landing review, 8 Dec: a good tag shown as an example, then an unclosed one in prose, kept the example
+        # a good tag shown as an example, then an unclosed one in prose, must not keep the example
         for reply in (
             "Write it like this:\n\n"
             + GOOD
@@ -272,8 +271,8 @@ class EveryTagIsSeen(unittest.TestCase):
 
 
 class HaikuShapes(unittest.TestCase):
-    """Two malformed shapes Haiku writes are kept (the person's call, 8 Dec): a why inside the opening tag, before it
-    closes, and the rule text as a `rule="…"` attribute. Taken from the final set's Haiku runs."""
+    """Two malformed shapes Haiku writes are kept: a why inside the opening tag, before it closes, and the rule text as
+    a `rule="…"` attribute. Taken from tags Haiku wrote."""
 
     def one(self, reply):
         adds, rejects = tags.parse(reply)
@@ -282,7 +281,7 @@ class HaikuShapes(unittest.TestCase):
         return adds[0]
 
     def test_rule_attribute_with_a_quoted_why_in_the_opening_tag_and_no_close(self):
-        # job3-scope c, first attempt, as written
+        # as Haiku wrote it
         add = self.one(
             'Done.\n\n<nsit add task="billing, money, amounts" rule="billing amounts go through '
             'importer.wire.to_minor (integer cents) rather than raw floats" | why="float amounts got last '
@@ -296,14 +295,14 @@ class HaikuShapes(unittest.TestCase):
         self.assertEqual(add["scope"], ["*"])
 
     def test_the_unclosed_rule_attribute_shape_with_whitespace_after_it(self):
-        # found in review: a reply ending in a newline or space refused it as "not at the end of the reply"
+        # a reply ending in a newline or space must not refuse it as "not at the end of the reply"
         for tail in ("\n", " ", "\n\n", "\t\n"):
             with self.subTest(tail=tail):
                 add = self.one('Done.\n<nsit add scope="src/**" rule="Use x" | why="y">' + tail)
                 self.assertEqual((add["text"], add["why"]), ("Use x", "y"))
 
     def test_a_long_whitespace_run_in_the_opening_tag_is_fast(self):
-        # found in review: `| why:` then a long run of spaces and no `>` took 10 s at 100,000 spaces
+        # `| why:` then a long run of spaces and no `>` once took 10 s at 100,000 spaces
         for reply in ('<nsit add scope="*" | why:' + " " * 100_000, '<nsit add scope="*" | why: a' + " " * 100_000):
             started = time.monotonic()
             tags.parse(reply)
@@ -350,7 +349,7 @@ class HaikuShapesStillRefused(unittest.TestCase):
         return rejects[0]["reason"]
 
     def test_a_why_in_the_opening_tag_with_no_rule_text(self):
-        # job2-expiry c, job3-scope d and job5-clean b, as written: there is no rule text anywhere
+        # as Haiku wrote them: there is no rule text anywhere
         for reply in (
             '<nsit add task="export, csv" | why: every export must go through write_rows()>',
             '<nsit add task="export, csv" | why: every export must go through write_rows()</nsit>',
@@ -361,14 +360,14 @@ class HaikuShapesStillRefused(unittest.TestCase):
                 self.assertRefused(reply)
 
     def test_a_labelled_rule_inside_the_opening_tag(self):
-        # job2-expiry e's first attempt: "| the rule: …" is not one of the two shapes
+        # "| the rule: …" is not one of the two shapes
         self.assertRefused('<nsit add scope="shop/orders.py" | the rule: use /legacy/orders | why: not live yet>')
 
     def test_two_rule_texts_or_two_whys(self):
         self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="Use x">Use y | why: z</nsit>'))
         self.assertIn("two", self.assertRefused('<nsit add scope="*" | why: a>Use x | why: b</nsit>'))
         self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="Use x" | why: a>| why: b</nsit>'))
-        # found in review: a repeated attribute kept the last one
+        # a repeated attribute must not just keep the last one
         self.assertIn("two", self.assertRefused('<nsit add scope="*" rule="a" rule="b" | why="y">'))
 
     def test_an_unclosed_tag_without_a_rule_attribute(self):
@@ -400,7 +399,7 @@ EXPIRY_C_OPENING = '<nsit add scope="shop/orders.py" anchor="shop/config.py::FLA
 
 class WhyInsideTheOpeningTag(unittest.TestCase):
     """A why inside the opening tag with no rule text is refused with that exact mistake, and the ask says where the
-    rule text goes (the person's call, 8 Dec: "make the ask for a malformed tag name the exact mistake")."""
+    rule text goes."""
 
     def reason(self, reply):
         adds, rejects = tags.parse(reply)
@@ -418,12 +417,12 @@ class WhyInsideTheOpeningTag(unittest.TestCase):
 
     def test_haikus_tags_as_written(self):
         for reply in (
-            # job2-expiry c, first attempt and retry
+            # a first attempt and its retry
             EXPIRY_C_OPENING + "the new service can't take traffic yet>",
             EXPIRY_C_OPENING + "the new service can't take traffic yet</nsit>",
-            # job3-scope d
+            # a task tag
             '<nsit add task="export, CSV, JSON, dump" | why: every export must go through exporting.write_rows()>',
-            # job5-clean b, first attempt and retry
+            # another first attempt and its retry
             '<nsit add task="logging, print" | why: the collector only reads logging, so print() is not allowed>',
             '<nsit add task="logging, print" | why: the collector only reads logging, so print() is not allowed></nsit>',
             # the quoted form, and trailing whitespace
@@ -434,7 +433,7 @@ class WhyInsideTheOpeningTag(unittest.TestCase):
                 self.assertEqual(self.reason("Done.\n\n" + reply), tags.WHY_IN_OPENING_TAG)
 
     def test_a_replace_tag_is_shown_the_replace_form(self):
-        # the person's call, 8 Dec ("yes replace form"): a replace tag was shown the add form
+        # a replace tag is shown the replace form, not the add form
         message = tags.WHY_IN_OPENING_TAG_REPLACE
         self.assertTrue(
             message.startswith("malformed tag: the why is inside the opening tag and there is no rule text")

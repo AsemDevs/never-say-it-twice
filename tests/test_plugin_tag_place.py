@@ -1,7 +1,7 @@
-"""A tag that isn't at the end of the reply gets one ask instead of being dropped (the person's call, 8 Dec).
+"""A tag that isn't at the end of the reply gets one ask instead of being dropped.
 
-Only the tags that close Claude's last message are read. Job 2 b's final set (7 Dec): in a turn with no correction
-words, Claude wrote its end tag in a message before its tool calls, so the rule never ended and nothing said so."""
+Only the tags that close Claude's last message are read. In job 2 b, in a turn with no correction words, Claude wrote
+its end tag in a message before its tool calls, so the rule never ended and nothing said so."""
 
 import json
 import os
@@ -81,7 +81,7 @@ class TagPlace(Base):
         self.assertNotIn("asked once", self.log())
 
     def test_a_refused_tag_is_told_back_once_even_in_a_turn_with_no_correction_words(self):
-        # job 2 a, rerun (8 Dec): a rule over 200 characters was refused and only logged, so nothing was kept
+        # job 2 a: a rule over 200 characters refused and only logged means nothing is kept
         long_rule = '<nsit add scope="src/**">' + "Use retryFetch " * 20 + "| why: auth</nsit>"
         self.prompt(PLAIN)
         code, out, _ = self.stop("Done.\n\n" + long_rule)
@@ -93,7 +93,7 @@ class TagPlace(Base):
         self.assertQuiet(self.stop("Done.\n\n" + long_rule, stop_hook_active=True))
 
     def test_a_tag_at_the_end_refused_when_parsed_is_told_its_reason_not_that_it_was_misplaced(self):
-        # landing review: a closing tag with no "| why:" was answered with "not at the end of the reply"
+        # a closing tag with no "| why:" must not be answered with "not at the end of the reply"
         no_why = '<nsit add scope="src/**">Use retryFetch for every API call</nsit>'
         self.prompt(PLAIN)
         self.transcript(self.user(PLAIN), self.said(self.text("Done.\n\n" + no_why)))
@@ -106,8 +106,8 @@ class TagPlace(Base):
         self.assertEqual(self.rules(), {})
 
     def test_a_line_separator_in_the_prompt_doesnt_hide_the_turn_boundary(self):
-        # landing review: str.splitlines() cut the prompt's JSON line at U+2028, so the walk back found the
-        # previous turn's tag
+        # str.splitlines() cuts the prompt's JSON line at U+2028, so the walk back would find the previous turn's
+        # tag
         pasted = "Copied from the PDF: " + PLAIN
         self.prompt(pasted)
         self.transcript(self.user("Earlier task."), self.said(self.text("Done.\n\n" + END)), self.user(pasted))
@@ -124,8 +124,8 @@ class TagPlace(Base):
         return json.loads(out)["reason"] if out.strip() else None
 
     def test_a_broken_tag_before_the_tool_calls_in_a_flagged_turn_gets_the_ask(self):
-        """Landing review, 8 Dec: with the ask only for a tried tag, a broken earlier tag the strict check couldn't see was
-        dropped silently in a flagged turn."""
+        """With the ask only for a tried tag, a broken earlier tag the strict check couldn't see would be dropped
+        silently in a flagged turn."""
         broken = "<nsit add scope=src/api/**>Use retryFetch for API calls | why: auth refresh</nsit>"
         reason = self.earlier(FLAGGED, broken)
         self.assertIn("your reply kept no rule", reason or "")

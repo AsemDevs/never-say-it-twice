@@ -1,7 +1,8 @@
-"""Job 4, learning from a failed command (DECISIONS §12, §13): a failure paired with a different command that worked
-in the same turn, the reminder, the source the hook writes, the deny that names the working command, and the rule
-retiring when the person allows the failing command once and it works. Also the shared retire path (§9): a retired
-rule leaves the rule files for retired.md and stops blocking. Nothing here depends on the PATH of whoever runs it."""
+"""Job 4, learning from a failed command (DECISIONS.md, failures, lessons and blocks; override): a failure paired
+with a different command that worked in the same turn, the reminder, the source the hook writes, the deny that names
+the working command, and the rule retiring when the person allows the failing command once and it works. Also the
+shared retire path (DECISIONS.md, When a rule ends): a retired rule leaves the rule files for retired.md and stops
+blocking. Nothing here depends on the PATH of whoever runs it."""
 
 import json
 import os
@@ -60,7 +61,7 @@ class Pieces(unittest.TestCase):
                 self.assertFalse(lessons.network_like(error))
 
     def test_the_shapes_a_call_is_read_in(self):
-        """The person's call, 7 Dec ("yes shape whitelist"): only these shapes teach anything."""
+        """A whitelist of shapes: only these shapes teach anything."""
         err = "error: no tests found under test/\nmake: *** [test] Error 1"
         both = 'make test; echo "exit=$?"; python3 -m unittest discover -s tests -t . -v; echo "exit=$?"'
         more = 'make test; echo "exit=$?"; python3 -m unittest discover -s tests 2>&1 | tail -30'
@@ -82,7 +83,7 @@ class Pieces(unittest.TestCase):
             ("python3 -m unittest 2>&1 | tail -30", "test_a ... ok\n\nOK", True, [("python3 -m unittest", 0)]),
             # only the lines tail kept count: an error printed before them is another command's
             ("cat run.py; make test | tail -2", "error: x\nline\nOK", True, [("make test", 0)]),
-            # after a pipe, an echoed exit code is tail's: the output decides (the person's call, 7 Dec)
+            # after a pipe, an echoed exit code is tail's: the output decides
             ('make test 2>&1 | tail -20; echo "exit=$?"', err + "\nexit=0", True, [("make test", 1)]),
             (unit + ' 2>&1 | tail -20; echo "exit=$?"', "OK\nexit=0", True, [(unit, 0)]),
             # echo pairs: each code from its own echo's line, then the call after the last pair
@@ -94,7 +95,7 @@ class Pieces(unittest.TestCase):
             (more, err + "\nexit=2\nOK", True, [("make test", 2), (unit, 0)]),
             (more, "exit=0\nerror: x\nFAILED (errors=1)", True, [("make test", 0), (unit, 1)]),
             ('cat x; echo "exit=$?"; make test', "exit=0", False, [("make test", 1)]),
-            # looks before it may be piped to looks (variant d's session 1 in job 4's first scored set)
+            # looks before it may be piped to looks (as Claude ran it in a real session)
             ("grep -n fixture tests/t.py | head; " + unit + " 2>&1 | tail -30", "OK", True, [(unit, 0)]),
         ]
         for command, output, ok, expected in cases:
@@ -158,19 +159,19 @@ class Pieces(unittest.TestCase):
                 self.assertEqual(lessons.read_call(command, output, ok), [])
 
     def test_the_four_wider_shapes(self):
-        """The person's call, 8 Dec ("yes build the reader widening ... only the four shapes"), from Haiku's own calls in
-        job 4 b, where nothing was read: looks joined by `&&`, a version check as a look, looks before an
-        `X; echo "…$?…"` pair, and `${PIPESTATUS[0]}` after a tail."""
+        """Only four wider shapes, taken from Haiku's own calls, where nothing was read: looks joined by `&&`, a
+        version check as a look, looks before an `X; echo "…$?…"` pair, and `${PIPESTATUS[0]}` after a tail."""
         made = "python tools/run_tests.py\nmake: python: No such file or directory\nmake: *** [test] Error 1\n"
         ran = "python3 tools/run_tests.py"
         unit_ok = ".....\n" + "-" * 70 + "\nRan 5 tests in 0.000s\n\nOK\n"
         cases = [  # (command, output, the call exited 0, what was read)
-            # 1. looks joined by `&&`, before the command or in a part before it: only a 0 counts (option 1, below)
+            # 1. looks joined by `&&`, before the command or in a part before it: only a 0 counts
+            # (test_after_looks_only_a_zero_counts)
             ('cat a && echo ---- && make test; echo "EXIT=$?"', "OK\nEXIT=0", True, [("make test", 0)]),
             (f'which python3 && python3 --version && {ran}; echo "EXIT=$?"; cat inventory/parser.py', unit_ok
              + "EXIT=0\nimport re", True, [(ran, 0)]),
             ("ls tests && make test", "", True, [("make test", 0)]),
-            # but no `| tail` after `&&` looks: a look's lines may fill the window (the person's call, 8 Dec)
+            # but no `| tail` after `&&` looks: a look's lines may fill the window
             (f'which python3 && {ran} 2>&1 | tail -n 80; echo "exit=$?"', unit_ok + "exit=0", True, []),
             ("git status --short && make test 2>&1 | tail -40", unit_ok, True, []),
             # 2. a version check is a look
@@ -237,9 +238,9 @@ class Pieces(unittest.TestCase):
                 self.assertEqual(lessons.read_call(command, output, ok), [])
 
     def test_after_looks_only_a_zero_counts(self):
-        """The person's call, 8 Dec ("option 1"), after the review and its fix check: after `&&` looks a non-zero code
-        may be a look's own (a `grep -q` fails quietly, a `cat` shows the command's old log), so only a 0, where every
-        part ran, counts. A failure chained after `&&` looks teaches nothing, in every form."""
+        """After `&&` looks a non-zero code may be a look's own (a `grep -q` fails quietly, a `cat` shows the
+        command's old log), so only a 0, where every part ran, counts. A failure chained after `&&` looks teaches
+        nothing, in every form."""
         no_tree = "bash: line 1: tree: command not found\nexit=127"
         no_node = "bash: node: command not found\nexit=127"
         no_venv = "bash: ./venv/bin/python: No such file or directory\nexit=127"
@@ -264,7 +265,7 @@ class Pieces(unittest.TestCase):
             # the command's own failure line, but a look's error line too: the look may be what failed
             ('cat a b && make test; echo "exit=$?"', both),
             ('ls && python3 -m unittest; echo "exit=$?"', "FAILED (failures=1)\nexit=1"),
-            # fix check: a look shows the command's own old log, then a later look fails quietly or by path
+            # a look shows the command's own old log, then a later look fails quietly or by path
             ('tail -5 build.log && grep -q PASS build.log && make test; echo "exit=$?"', made + "\nexit=1"),
             ("tail -5 build.log && grep -q PASS build.log && make test | tail -5; " + status, made + "\nexit=1"),
             ('cat build.log && tree && make test; echo "exit=$?"', made + no_tree_by_path),
@@ -274,11 +275,11 @@ class Pieces(unittest.TestCase):
             ("ls && make test 2>&1 | tail -5; " + status, made + "\nexit=2"),
             ("ls && make test 2>&1 | tail -5", made),
             ('cat a && echo ---- && cat b && echo ---- && make test; echo "EXIT=$?"', made + "\nEXIT=2"),
-            # final check: a piped look that fails stops the chain, and PIPESTATUS[0] is then the look's first stage
+            # a piped look that fails stops the chain, and PIPESTATUS[0] is then the look's first stage
             ("ls | grep -q Makefile && make test 2>&1 | tail -20; " + status, "exit=0"),
             ("grep -l x src | grep -q y && make test | tail -5; " + status, "exit=0"),
             ("cat f | false && make test | tail -5; " + status, "exit=0"),
-            # final check, note 1: a look's old log can fill tail's window, so after `&&` looks no tail form reads
+            # a look's old log can fill tail's window, so after `&&` looks no tail form reads
             ("cat last.log && make test 2>&1 | tail -20", "Ran 3 tests\nOK"),
             ('cat last.log && make test 2>&1 | tail -20; echo "exit=$?"', "Ran 3 tests\nOK\nexit=0"),
             ("ls && make test 2>&1 | tail -5; " + status, "Ran 3 tests\nOK\nexit=0"),
@@ -287,10 +288,10 @@ class Pieces(unittest.TestCase):
                 self.assertEqual(lessons.read_call(command, output, True), [])
 
     def test_a_chain_of_readable_calls_is_read_by_its_last_part(self):
-        """The person's call, 7 Dec: "read a chain part by part and judge the last part by the end of the output".
-        The earlier parts teach nothing (their output is mixed in); a plain last part has the call's exit code; a piped
-        one is judged by the last verdict line in what its tail kept."""
-        # plugin runs a and b after the merge, session 1, as Claude ran it
+        """A chain is read part by part, and the last part is judged by the end of the output. The earlier parts
+        teach nothing (their output is mixed in); a plain last part has the call's exit code; a piped one is judged
+        by the last verdict line in what its tail kept."""
+        # as Claude ran it in a real session
         call = "make test PYTHON=python3 2>&1 | tail -5; python3 tools/run_tests.py 2>&1 | tail -40"
         out = (
             "python tools/run_tests.py\nmake: python: No such file or directory\nmake: *** [test] Error 1\n"
@@ -318,8 +319,8 @@ class Pieces(unittest.TestCase):
         self.assertEqual(lessons.read_call("cd sub && make build; make test", "", True), [])
 
     def test_a_command_after_loading_an_env_file_is_read_when_it_worked(self):
-        """The person's call, 8 Dec ("widen the reader for env loads"): job 4 secret c's early runs, session 1, loaded
-        .env with `set -a; . ./.env; set +a;` before the command that worked, and the call read as nothing. The load is
+        """Claude, in real sessions, loaded .env with `set -a; . ./.env; set +a;` before the command that worked, and
+        the call read as nothing. The load is
         a setup step, dropped like a leading `NAME=value`; only a worked command counts, since a failed `.` may be
         what failed."""
         ran = "python3 tools/run_tests.py"
@@ -328,7 +329,7 @@ class Pieces(unittest.TestCase):
         )
         load = "set -a; . ./.env; set +a; "
         cases = [
-            (load + ran + " 2>&1 | tail -30", unit_ok, True),  # early runs c1 and c3, as Claude ran it
+            (load + ran + " 2>&1 | tail -30", unit_ok, True),  # as Claude ran it
             (load + ran, unit_ok, True),
             ("set -a; source .env; set +a; " + ran, "", True),
             ("cat Makefile; " + load + ran + " | tail -40", unit_ok, True),  # a look before the load
@@ -348,7 +349,7 @@ class Pieces(unittest.TestCase):
         cases = [
             (load + ran, "", False),  # failed: the `.` may be what failed
             (load + ran + " | tail -5", failed, True),
-            # landing review: a failed package before a passing one; the whole window is read, not its last line
+            # a failed package before a passing one; the whole window is read, not its last line
             (load + "go test ./... 2>&1 | tail -30", "--- FAIL: TestX\nFAIL\tpkg/a\t0.2s\nok  \tpkg/b\t0.1s", True),
             # a line printed while loading, in tail's window: an error line, so nothing
             (load + ran + " 2>&1 | tail -40", "./.env: line 3: foo: command not found\nOK", True),
@@ -360,7 +361,7 @@ class Pieces(unittest.TestCase):
             ("set -a; . './.env'; set +a; " + ran, "OK", True),  # a quoted path
             ("set -a; . ./.env ./more; set +a; " + ran, "OK", True),  # two words
             (load + ran + '; echo "exit=$?"', "OK\nexit=0", True),  # the exit echo shows nothing after a plain call
-            # early run c2's call: a redirect before `;`
+            # a call Claude ran: a redirect before `;`
             ("make test PYTHON=python3 >/dev/null 2>&1; which python3 && python3 -I tools/run_tests.py", "OK", True),
         ]
         for command, output, ok in cases:
@@ -368,7 +369,7 @@ class Pieces(unittest.TestCase):
                 self.assertEqual(lessons.read_call(command, output, ok), [])
 
     def test_a_long_line_of_looks_is_read_quickly(self):
-        """A hook has 10 s: the shapes must not backtrack (the third fix check timed 20.9 s on such a line)."""
+        """A hook has 10 s: the shapes must not backtrack (a backtracking reader once took 20.9 s on such a line)."""
         import time
 
         survey = (
@@ -394,8 +395,8 @@ class Pieces(unittest.TestCase):
         self.assertFalse(lessons.same(FAILED, "ls tests"))
 
     def test_a_piped_call_needs_a_clear_success_line(self):
-        """The person's call, 7 Dec: "a piped call needs a clear success line. cover the common runners, not only
-        python: jest, vitest, mocha, go test, cargo." No success line and no error line teaches nothing."""
+        """A piped call needs a clear success line, for the common runners, not only python: jest, vitest, mocha, go
+        test, cargo. No success line and no error line teaches nothing."""
         runs = {  # runner: (output when it passed, output when it failed)
             "python3 -m unittest": (
                 "test_a ... ok\n\nRan 5 tests in 0.001s\n\nOK",
@@ -432,7 +433,7 @@ class Pieces(unittest.TestCase):
             with self.subTest(out=out):
                 got = lessons.read_call("npx tsc --noEmit 2>&1 | tail -20", out)
                 self.assertNotIn(("npx tsc --noEmit", 0), got)
-        # failures the fourth fix check found read as passed: pytest errors, TAP (bats, node --test), jest and vitest
+        # failures that could read as passed: pytest errors, TAP (bats, node --test), jest and vitest
         # pass lines kept after tail cut the failure line, vitest's unhandled errors
         for call, out in (
             ("pytest 2>&1 | tail -20", "===== 3 passed, 1 error in 0.12s ====="),
@@ -479,7 +480,7 @@ class Pieces(unittest.TestCase):
         # the rule text names the failure and which command that worked
         self.assertEqual(lessons.pair_for(record, f"Use {WORKED}, not {FAILED}"), (FAILED, WORKED))
         self.assertEqual(lessons.pair_for(record, f"Use `tox -e py`, not `{FAILED}`"), (FAILED, "tox -e py"))
-        # naming only one of the two is no lesson (the fix check after the merge)
+        # naming only one of the two is no lesson
         self.assertIsNone(lessons.pair_for(record, f"Use `{WORKED}`"))
         self.assertIsNone(lessons.pair_for(record, f"Run `{FAILED}` before every commit"))
         self.assertIsNone(lessons.pair_for(record, "Run the tests another way"))
@@ -569,7 +570,7 @@ class StoreLesson(Project):
 
 class Retire(Project):
     def test_a_lesson_kept_as_a_task_rule_retires_from_tasks_md(self):
-        # review, 7 Dec: retire looked only under .claude/rules/nsit/, so a lesson in tasks.md stayed in force
+        # retire must look beyond .claude/rules/nsit/, or a lesson in tasks.md stays in force
         item = {
             "scope": ["*"],
             "text": f"Run the tests with `{WORKED}`",
@@ -700,7 +701,7 @@ class Hooks(Base):
 
     def learn(self):
         """Session 1: make test fails, python3 -m unittest works, Claude closes with the lesson tag."""
-        # the reminder goes on every message (the person's call, 8 Dec); this one isn't nominated
+        # the reminder goes on every message; this one isn't nominated
         self.assertEqual(self.prompt("Run the tests and tell me if anything fails.")[1].strip(), nominate.REMINDER)
         self.assertQuiet(self.failure(FAILED))
         reminder = self.context(self.success(WORKED))
@@ -708,7 +709,7 @@ class Hooks(Base):
         return reminder
 
     def test_a_command_that_works_after_an_env_load_brings_the_reminder(self):
-        # job 4 secret c's early runs c1 and c3, session 1 (the person's call, 8 Dec: "widen the reader for env loads")
+        # a command after an env load, as Claude ran it in a real session
         self.prompt("Run the tests and tell me if anything fails.")
         self.assertQuiet(self.failure(FAILED))
         command = "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30"
@@ -721,8 +722,7 @@ class Hooks(Base):
         self.assertIn("`python3 tools/run_tests.py` just worked", reminder or "")
 
     def test_a_keytool_password_is_kept_nowhere(self):
-        # the person's call, 8 Dec: keytool's `-storepass` value was kept whole in the lesson record, the rule file
-        # and what Claude is told
+        # keytool's `-storepass` value reaches none of the lesson record, the rule file and what Claude is told
         secret = "Ch4ngeIt99"
         failed = f"keytool -list -keystore k.jks -storepass {secret}"
         worked = "keytool -list -keystore k.jks -storepass:env KS_PASS"
@@ -745,7 +745,7 @@ class Hooks(Base):
         self.assertNotIn(secret, state)
         self.assertIn("[redacted]", self.state()["rules"]["r1"]["guard"])
         # the cost, as with a `--token` value: the guard holds `[redacted]`, so the command typed with its password
-        # isn't blocked (DECISIONS §15)
+        # isn't blocked (DECISIONS, Secrets)
         self.assertIsNone(self.pretool(failed))
 
     def test_a_different_command_that_works_brings_the_reminder(self):
@@ -765,7 +765,7 @@ class Hooks(Base):
         self.assertIn(f"`{FAILED}` failed earlier", self.context(self.success(WORKED)))
 
     def test_a_failure_cut_by_tail_pairs_like_any_other(self):
-        """Session 1 of job 4's third probe: `cat …; make test 2>&1 | tail -40`, then the unittest run."""
+        """As Claude ran it: `cat …; make test 2>&1 | tail -40`, then the unittest run."""
         self.prompt("Run the tests and tell me if anything fails.")
         out = "error: no tests found under test/\nmake: *** [test] Error 1"
         piped = self.success("cat tools/run_tests.py; make test 2>&1 | tail -40", tool_response={"stdout": out})
@@ -773,7 +773,7 @@ class Hooks(Base):
         self.assertIn(f"`{FAILED}` failed earlier", self.context(self.success(WORKED + " 2>&1 | tail -40")))
 
     def test_a_look_around_doesnt_use_up_the_reminder(self):
-        """Plugin run a of job 4's first scored set: the reminder fired on `cat tools/run_tests.py`."""
+        """The reminder must not fire on `cat tools/run_tests.py`."""
         self.prompt("Run the tests and tell me if anything fails.")
         self.failure(FAILED)
         self.assertQuiet(self.success("cat tools/run_tests.py"))
@@ -794,7 +794,7 @@ class Hooks(Base):
         self.assertIn(f"`{WORKED}` just worked", self.context(self.success(WORKED)))
 
     def test_the_command_after_the_last_echo_counts(self):
-        """Plugin run b of job 4's first scored set: `make test; echo "exit=$?"; python3 -m unittest … | tail -30`."""
+        """As Claude ran it: `make test; echo "exit=$?"; python3 -m unittest … | tail -30`."""
         self.prompt("Run the tests and tell me if anything fails.")
         both = f'{FAILED}; echo "exit=$?"; {WORKED} discover -s tests 2>&1 | tail -30'
         reminder = self.context(self.success(both, tool_response={"stdout": "error: x\nexit=2\nOK", "stderr": ""}))
@@ -853,7 +853,7 @@ class Hooks(Base):
         text = self.rules()[store.RULES_DIR + "/project.md"]
         self.assertIn(f"learned from a failure: `{FAILED}` failed, `{WORKED}` worked", text)
         (rid,) = self.state()["rules"]
-        # built from the command that failed, not the tag's `Bash(make test*)` (the person's call, 7 Dec)
+        # built from the command that failed, not the tag's `Bash(make test*)`
         self.assertEqual(self.state()["rules"][rid]["guard"], f"Bash({FAILED} *)")
 
     def test_a_tag_without_a_guard_still_takes_the_failure_as_its_source(self):
@@ -868,8 +868,8 @@ class Hooks(Base):
         self.assertEqual(entry["guard"], f"Bash({FAILED} *)")
 
     def test_a_lessons_guard_never_comes_from_the_tag(self):
-        """The person's call, 7 Dec: "lessons keep their guard, but the plugin builds it from the command it saw
-        fail, never from the tag's own guard"."""
+        """Lessons keep their guard, but the plugin builds it from the command it saw fail, never from the tag's own
+        guard."""
         self.prompt("Run the tests.")
         self.failure(FAILED)
         self.success(WORKED)
@@ -887,7 +887,7 @@ class Hooks(Base):
         # matches more than the built guard, didn't match it (lessons.same)
 
     def test_a_failure_rerun_inside_a_chain_is_settled(self):
-        """The final fix check: `make lint` failed, then Claude reran `make lint; make test`. make lint's result is
+        """`make lint` failed, then Claude reran `make lint; make test`. make lint's result is
         unknown there, so its failure is settled and the person's rule doesn't become a lesson."""
         self.prompt("From now on always run the checks and then make test before you commit.")
         for n, (check, call, out) in enumerate(
@@ -905,9 +905,9 @@ class Hooks(Base):
                 self.assertNotIn("lesson", entry)
 
     def test_a_tag_is_never_a_lesson_when_the_prompt_names_both_commands(self):
-        """Review, 7 Dec (the person's call: "a tag is never a lesson when my prompt in that turn names both
-        commands"): make lint failed, then the chain `make lint; make test` failed, then make test worked. Whatever
-        the record says, the person named both commands, so the rule is theirs."""
+        """A tag is never a lesson when the prompt in that turn names both commands: make lint failed, then the
+        chain `make lint; make test` failed, then make test worked. Whatever the record says, the person named both
+        commands, so the rule is theirs."""
         self.prompt("From now on always run make lint and then make test before you commit.")
         self.failure("make lint")
         self.failure("make lint; make test", use_id="t2")
@@ -934,7 +934,7 @@ class Hooks(Base):
         self.assertTrue(names("use `npm test` here", "npm test -- --watch"))  # backticked, as in rule text
         self.assertFalse(names("use npm test here", "npm test -- --watch"))
         self.assertFalse(lessons.prompt_names(None, "make lint"))  # a note from before the marks
-        # review, 7 Dec: a long command written out, and a command named after a long pasted log
+        # a long command written out, and a command named after a long pasted log
         long_cmd = "python3 -m unittest discover -s tests"
         self.assertTrue(names(f"From now on run make lint and then {long_cmd}", long_cmd))
         nine = "a b c d e f g h i"
@@ -945,7 +945,7 @@ class Hooks(Base):
         self.assertLessEqual(len(lessons.prompt_marks(log + " `a b`" * 1000)["ticked"]), 200)
 
     def test_the_note_keeps_no_prompt_text(self):
-        # the person's call, 7 Dec ("yes keep less"): only digests of the prompt's word runs, never its words
+        # keep less: only digests of the prompt's word runs, never its words
         self.prompt("From now on run make lint and then make test; the db pw is hunter2xyz")
         note = json.dumps(self.note())
         self.assertNotIn("hunter2xyz", note.replace(self.note()["excerpt"], ""))
@@ -953,7 +953,7 @@ class Hooks(Base):
         self.assertTrue(lessons.prompt_names(self.note()["prompt_marks"], "make lint"))
 
     def test_a_failure_whose_own_command_works_later_is_settled(self):
-        """The second fix check after the merge: "always run make lint and then make test" where make lint failed,
+        """The rule "always run make lint and then make test" where make lint failed,
         then make lint and make test worked. The failure is settled by make lint working: nothing to learn."""
         record = lessons.fresh("p1")
         lessons.note_failure(record, "make lint")
@@ -973,7 +973,7 @@ class Hooks(Base):
         self.assertNotIn("lesson", entry)
 
     def test_a_rule_that_names_only_the_failed_command_isnt_a_lesson(self):
-        """Fix check after the merge, case 1: the person's own rule about a command that failed and then worked is
+        """The person's own rule about a command that failed and then worked is
         not a lesson, and gets no guard when their words forbid nothing."""
         self.prompt("From now on always run make lint before you commit.")
         self.failure("make lint")
@@ -989,7 +989,7 @@ class Hooks(Base):
         self.assertIsNone(self.pretool("make lint"))
 
     def test_a_turn_whose_words_forbid_keeps_the_persons_rule(self):
-        """Fix check after the merge, case 2: "never run X" with X failing and another command working keeps the
+        """A turn saying "never run X", with X failing and another command working keeps the
         person's words as the source and their guard, and never becomes a lesson that one allowed run retires."""
         self.prompt("Never run make deploy from here, it pushes to production.")
         self.failure("make deploy")

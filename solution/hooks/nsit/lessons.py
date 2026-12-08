@@ -1,16 +1,16 @@
-"""Learning from a failed command (DECISIONS §12): a Bash command fails, then a *different* command works in the same
-turn. The PostToolUse hook then reminds Claude once, and Claude decides in its closing tag whether the two do the
-same job; the Stop hook writes the source ("learned from a failure: X failed, Y worked") from this record, never
-from Claude's words (§6).
+"""Learning from a failed command (DECISIONS, Failures, lessons and blocks): a Bash command fails, then a *different*
+command works in the same turn. The PostToolUse hook then reminds Claude once, and Claude decides in its closing tag
+whether the two do the same job; the Stop hook writes the source ("learned from a failure: X failed, Y worked") from
+this record, never from Claude's words (DECISIONS, Source).
 
 What a call ran, and whether it worked, is read only from a few call shapes (read_call); any other call teaches
-nothing. Guessing which command of a longer line the exit code belongs to went wrong twice in review, so a missed
-lesson is the accepted cost (the person's call, 7 Dec: "yes shape whitelist").
+nothing. Guessing which command of a longer line the exit code belongs to is error-prone, so a missed lesson is the
+accepted cost.
 
 The turn's record is `sessions/<session_id>.lessons.json` in the plugin data folder, next to the prompt note and
 keyed by the note's prompt_id, so a new prompt starts a new record. It holds scrubbed commands only: the failure's
 error text is read to skip network-like failures (DNS, timeouts, refused or reset connections, 5xx) and is never
-kept, because it can hold anything the command printed (§15).
+kept, because it can hold anything the command printed (DECISIONS, Secrets).
 
 "The same command" means the failing command's guard, `Bash(<failing>*)`, would match it: `make test 2>&1 | tail`
 after `make test` failed is a blip, not a lesson, and a guard learned from the pair would block it anyway.
@@ -45,7 +45,7 @@ _LOOKS = frozenset(
     }
 )  # fmt: skip
 _GIT_LOOKS = frozenset({"status", "log", "diff", "show", "branch", "rev-parse", "remote"})
-# A version check is a look too: `python3 --version`, `node -V` (the person's call, 8 Dec)
+# A version check is a look too: `python3 --version`, `node -V`
 _VERSION_FLAGS = frozenset({"--version", "-V"})
 # Never the command: setup steps, and words that open or close a compound command
 _NOT_COMMANDS = frozenset(
@@ -59,15 +59,15 @@ _ECHO_ARG = r"""(?:"[^"$\n]*\$\?[^"$\n]*"|[^\s"';&|$]*\$\?[^\s"';&|$]*)"""
 # The one shape a whole call is read in (_read_one): read-only looks each ended by `;` (a look may pipe to looks:
 # `grep x f | head;`), an optional env load `set -a; . FILE; set +a;` (_LOAD), an optional `cd <dir> &&`,
 # one simple command, an optional ` 2>&1`, an optional `| tail -N` (or head), and after that pipe an optional
-# `; echo "exit=$?"`, which shows tail's code, not the command's, so it is never trusted (the person's call, 7 Dec)
+# `; echo "exit=$?"`, which shows tail's code, not the command's, so it is never trusted
 # The looks are split off at `;` in code first (_read_one), so these patterns each see one command and can't
-# backtrack across a long line (the third fix check timed 20.9 s on one regex for the whole line)
+# backtrack across a long line (one regex for the whole line took 20.9 s on one input)
 _CALL = re.compile(
     r"\s*(?P<cd>cd\s+[^\s;&|<>`$(){}\\]+\s*&&\s*)?(?P<cmd>" + _SIMPLE + r")"
     r"(?:\s+2>&1)?(?:\s*\|\s*tail\s+(?:-n\s*|-)(?P<n>[1-9]\d{0,4}))?\s*"
 )
 _TAIL_ECHO = re.compile(r"\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*$")
-# After `X | tail -N`, `; echo "…${PIPESTATUS[0]}…"` shows X's own code, not tail's (the person's call, 8 Dec). In zsh
+# After `X | tail -N`, `; echo "…${PIPESTATUS[0]}…"` shows X's own code, not tail's. In zsh
 # PIPESTATUS is empty, so its line shows no code and the call teaches nothing.
 _PIPESTATUS = "${PIPESTATUS[0]}"
 _STATUS_ARG = r"""(?:"[^"$\n]*\$\{PIPESTATUS\[0\]\}[^"$\n]*"|[^\s"';&|$]*\$\{PIPESTATUS\[0\]\}[^\s"';&|$]*)"""
@@ -76,7 +76,7 @@ _LOOK_STAGE = re.compile(r"[^;&<>`$(){}\\\n|]+")
 # One `X; echo "exit=$?"` pair, X one simple command: the echo shows X's own exit code
 _PAIR = re.compile(r"\s*(?P<cmd>" + _SIMPLE + r")(?:\s+2>&1)?\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*(?:;|$)")
 _TICKED = re.compile(r"`([^`\n]+)`")
-# The middle of the env load `set -a; . FILE; set +a;` (or `source FILE`), one plain path (the person's call, 8 Dec)
+# The middle of the env load `set -a; . FILE; set +a;` (or `source FILE`), one plain path
 _LOAD = re.compile(r"\s*(?:\.|source)\s+[^\s;&|<>`$(){}\\'\"]+\s*")
 # A line that says a command failed, as make, Python, unittest, pytest, npm, git and the shell print it
 _FAILED_OUTPUT = re.compile(
@@ -87,10 +87,10 @@ _FAILED_OUTPUT = re.compile(
     r"|^test result: FAILED|\berror TS\d+|^BUILD FAILED",
     re.MULTILINE | re.IGNORECASE,
 )
-# A line that says a test run passed (the person's call, 7 Dec: unittest, pytest, jest, vitest, mocha, go test, cargo).
+# A line that says a test run passed (unittest, pytest, jest, vitest, mocha, go test, cargo).
 # A piped call counts as worked only with one of these and no _FAILED_OUTPUT line in what tail kept.
 # jest and vitest by their suite and file lines, which come first: a `Tests … passed` line kept alone may follow a
-# suite that failed to run, cut off by tail (the fourth fix check). go's line has tabs, so TAP's `ok 1 …` isn't it.
+# suite that failed to run, cut off by tail. go's line has tabs, so TAP's `ok 1 …` isn't it.
 _PASSED_OUTPUT = re.compile(
     r"^OK\b|^=* ?\d+ passed\b|^Test Suites:[ \t]+\d+ passed, \d+ total|^[ \t]*Test Files[ \t]+\d+ passed \("
     r"|^[ \t]*\d+ passing\b|^ok +\t\S+\t|^PASS$|^test result: ok\.",
@@ -130,8 +130,7 @@ def _looks(text):
 def _after_looks(text):
     """(the part after leading `look && look &&`, whether there were any) for one `;`-free part. The looks run first, so
     a non-zero code after them may be a look's own: a `grep -q` fails quietly, a `cat` may show the command's own old
-    log. So after them only a 0, where every part ran, counts (the person's call, 8 Dec: "option 1", after the review
-    and its fix check)."""
+    log. So after them only a 0, where every part ran, counts."""
     if "&&" not in text:
         return text, False
     head, _, last = text.rpartition("&&")
@@ -161,7 +160,7 @@ def _echo_line(arg):
 
 def _pair_at(command, pos):
     """The `X; echo "…$?…"` pair at `pos` as (match, whether `look && …` came before X), or None. X may follow
-    `look && look &&` (the person's call, 8 Dec)."""
+    `look && look &&`."""
     m = _PAIR.match(command, pos)
     if m:
         return m, False
@@ -178,10 +177,10 @@ def _pair_at(command, pos):
 
 def _read_pairs(command, output):
     """(codes, rest, lines after the last echoed line) for a call that starts with `X; echo "…$?…"` pairs: X's code
-    is read from its echo's own line, in order. Parts of only read-only looks may come before a pair (the person's
-    call, 8 Dec). The output must hold exactly as many lines matching an echo as there are echoes, each with one code,
-    or nothing is trusted: (None, "", []). After `look &&` only a 0 counts (_after_looks): a non-zero code there means
-    nothing is trusted. No pairs: ([], command, its lines)."""
+    is read from its echo's own line, in order. Parts of only read-only looks may come before a pair. The output
+    must hold exactly as many lines matching an echo as there are echoes, each with one code, or nothing is trusted:
+    (None, "", []). After `look &&` only a 0 counts (_after_looks): a non-zero code there means nothing is trusted.
+    No pairs: ([], command, its lines)."""
     pairs, pos, scan = [], 0, 0
     while True:
         found = _pair_at(command, scan)
@@ -231,18 +230,19 @@ def _read_one(text, lines, ok, earlier):
     - `cd <dir> &&` first: only a call that worked, since a failure may be the cd's.
     - `| tail -N`: the pipe exits with tail's code, so the kept lines decide: an error line (_FAILED_OUTPUT) means
       it failed, a clear success line (_PASSED_OUTPUT) and no error line means it worked, and neither teaches
-      nothing (the person's call, 7 Dec). `| head` keeps the wrong end of the output and is no shape. A trailing exit echo there is set aside with its line; one showing anything
-      but 0 means more than tail's code is in play (`set -o pipefail` elsewhere), so the call teaches nothing.
+      nothing. `| head` keeps the wrong end of the output and is no shape. A trailing exit echo there is set aside
+      with its line; one showing anything but 0 means more than tail's code is in play (`set -o pipefail`
+      elsewhere), so the call teaches nothing.
     - `| tail -N; echo "…${PIPESTATUS[0]}…"`: the code on the echo's line, the output's last and only such line, is the
-      command's own (the person's call, 8 Dec); a non-zero one after a cd teaches nothing.
+      command's own; a non-zero one after a cd teaches nothing.
     - `look && look && X`: the parts before may be looks joined by `&&` too. After them only a worked X counts
       (_after_looks): a call that failed or a non-zero echoed code teaches nothing, and so does any `| tail -N` form.
-    - `set -a; . FILE; set +a;` just before the last part loads env values (the person's call, 8 Dec): a setup step,
+    - `set -a; . FILE; set +a;` just before the last part loads env values: a setup step,
       dropped like a leading `NAME=value`, and only a worked last part counts, since a failed `.` may be what failed.
       With no command chained before the load, a piped one is judged on its whole window, as a plain call is: any
-      error line there and it teaches nothing (landing review, 8 Dec: judged by its last verdict line, a failed
-      `go test` ending on an `ok` line read as worked). With one chained before it, the chained rule's last verdict
-      line decides, a known limit (the person's call, 8 Dec: "keep chained")."""
+      error line there and it teaches nothing (judged by its last verdict line, a failed `go test` ending on an `ok`
+      line would read as worked). With one chained before it, the chained rule's last verdict line decides, a known
+      limit."""
     status = _TAIL_STATUS.search(text)
     echo = None if status else _TAIL_ECHO.search(text)
     body = text[: (status or echo).start()] if status or echo else text
@@ -254,9 +254,9 @@ def _read_one(text, lines, ok, earlier):
         before = before[:-3]
     chained = False
     for b in before:
-        if _looks(b):  # looks, piped to looks or joined by `&&` (the person's call, 8 Dec)
+        if _looks(b):  # looks, piped to looks or joined by `&&`
             continue
-        # a readable call before the last part teaches nothing: its output is mixed in (the person's call, 7 Dec);
+        # a readable call before the last part teaches nothing: its output is mixed in;
         # a cd in it would move the later parts
         part = _CALL.fullmatch(b)
         if part is None or part.group("cd") or _kept(part.group("cmd")) is None:
@@ -270,8 +270,7 @@ def _read_one(text, lines, ok, earlier):
         return None
     if anded and (m.group("cd") or m.group("n")):
         # `look && cd x && …`: no shape. `look && X | tail -N`, in every form: a look's lines may fill tail's window,
-        # and when a piped look fails `${PIPESTATUS[0]}` is the look's first stage, though X never ran (the person's
-        # call, 8 Dec, after the final check)
+        # and when a piped look fails `${PIPESTATUS[0]}` is the look's first stage, though X never ran
         return None
     if status:  # `X | tail -N; echo "…${PIPESTATUS[0]}…"`: X's own code, from the echo's one line, last
         pattern = re.compile(
@@ -334,7 +333,7 @@ def same(failed, command):
 
 
 def guard_for(failed):
-    """A lesson's guard, built from the command seen failing, never taken from the tag (the person's call, 7 Dec):
+    """A lesson's guard, built from the command seen failing, never taken from the tag:
     `Bash(<failed> *)`, which matches it bare or with more words (`make test 2>&1 | tail`) and not `make tests`.
     None when it isn't a usable guard."""
     return guards.clean(f"Bash({failed} *)")
@@ -354,7 +353,7 @@ def note_failure(record, failed):
 
 def settle(record, ran):
     """A command ran with a result no one can read (an earlier part of a `;` chain): any failure it reruns is
-    settled, so it is never paired (the final fix check: `make lint; make test` after make lint failed). True when
+    settled, so it is never paired (`make lint; make test` after make lint failed). True when
     the record changed."""
     changed = False
     for f in record["failures"]:
@@ -370,8 +369,8 @@ def note_success(record, worked):
     paired = []
     for f in record["failures"]:
         if same(f["command"], worked):
-            # the failed command itself works now: nothing to learn, and it can't pair (the second fix check after
-            # the merge: "run make lint, then make test" would have become a lesson blocking make lint)
+            # the failed command itself works now: nothing to learn, and it can't pair (otherwise "run make lint,
+            # then make test" would become a lesson blocking make lint)
             f["settled"] = True
             continue
         if f.get("settled"):
@@ -415,7 +414,7 @@ def _words(text):
 
 
 def _mark(words):
-    """A short one-way digest of a run of words: the note keeps these, never the words (the person's call, 7 Dec)."""
+    """A short one-way digest of a run of words: the note keeps these, never the words."""
     # "replace": a lone surrogate in a prompt must not crash the note (a test pins it)
     return hashlib.sha256(" ".join(words).encode("utf-8", "replace")).hexdigest()[:12]
 
@@ -462,7 +461,8 @@ def pair_for(record, text):
 
 
 def reminder(pairs):
-    """The context line for each failure paired for the first time (§5): Claude decides, in the tag."""
+    """The context line for each failure paired for the first time: Claude decides, in the tag (DECISIONS, Who
+    decides what's worth keeping)."""
     lines = []
     for failed, worked in pairs:
         lines.append(

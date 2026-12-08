@@ -1,8 +1,7 @@
-"""The scrubber's bar for every change to it (the person, 8 Dec: "your 466 line check changes no ordinary line"):
-`scrub_ordinary_lines.json` holds 466 ordinary lines a developer might write after a secret-sounding word (model
-names, versions, cache keys, ids, standards, code, logs), written by the reviewer of the parked clear-values unit,
-each with what the scrubber made of it on main at 3cfe8ce. A change may cut none of them further: each comes out as
-main had it, or whole. 67 were already changed on main then (mostly the `name: value` pass); a fix may give one back
+"""The scrubber's bar for every change to it: `scrub_ordinary_lines.json` holds 466 ordinary lines a developer
+might write after a secret-sounding word (model names, versions, cache keys, ids, standards, code, logs), each with
+what the scrubber made of it on main at 3cfe8ce. A change may cut none of them further: each comes out as main had
+it, or whole. 67 were already changed on main then (mostly the `name: value` pass); a fix may give one back
 whole, which `test_lines_given_back_whole` lists, so it shows."""
 
 import json

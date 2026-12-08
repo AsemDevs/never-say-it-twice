@@ -1,8 +1,9 @@
-"""Which eval scenario prompts the word list nominates (DECISIONS §5, the no-tag backstop).
+"""Which eval scenario prompts the word list nominates (DECISIONS, "Who decides what's worth keeping", the no-tag
+backstop).
 
 A nominated turn that ends with no tag is asked once to keep a rule, so a plain task that is nominated could end
 in a junk rule. This pins which prompts are nominated: every correction should be, and each plain task that is
-gets a Haiku run with the plugin to check the backstop doesn't make it keep junk (the person's ask, 7 Dec).
+gets a Haiku run with the plugin to check the backstop doesn't make it keep junk.
 `python3 tests/test_plugin_nominate_scenarios.py report` prints each prompt's place and whether it is nominated.
 """
 
@@ -26,15 +27,15 @@ CORRECTIONS = (
     | {("job5-clean", v, 1, 2) for v in "abc"}
     | {("job5-clean", "b", 1, 5), ("job5-clean", "c", 1, 4)}
 )
-# Corrections the word list misses. Job 3's b to e were missed when their scenarios came in, until the person added
-# "whenever", "every time", "each time" and "have to" (7 Dec 2026).
+# Corrections the word list misses. Job 3's b to e were missed when their scenarios came in, until "whenever",
+# "every time", "each time" and "have to" were added.
 MISSED = set()
-# Plain tasks the word list nominates, measured 7 Dec 2026.
+# Plain tasks the word list nominates, as measured.
 PLAIN_NOMINATED = {
     ("job6-guard", "a", 2, 1),  # "…returns the PDF bytes, not JSON"
     ("job1-new-file", "f", 2, 1),  # a new `where` command for the cfgkit cli
-    ("job4-failure-secret", "c", 1, 1),  # "…run the tests and make sure they're still green" (job 4, 7 Dec)
-    ("job6-guard", "c", 2, 1),  # "…raise it whenever the API answers with an error status" (whenever, 7 Dec)
+    ("job4-failure-secret", "c", 1, 1),  # "…run the tests and make sure they're still green" (job 4)
+    ("job6-guard", "c", 2, 1),  # "…raise it whenever the API answers with an error status" (whenever)
 }
 
 

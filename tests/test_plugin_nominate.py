@@ -1,4 +1,5 @@
-"""Nomination (§5, §11): the word list, the excerpt (§6) and the reminder line.
+"""Nomination (DECISIONS, "Who decides what's worth keeping" and "Spotting a correction"): the word list, the excerpt
+(DECISIONS, "Source: who said it, when") and the reminder line.
 
 The phrasings here are made up for these tests; none is taken from an eval scenario.
 """
@@ -25,7 +26,7 @@ CORRECTIONS = [
     "Make sure every handler logs its request id.",
     "Avoid global state in the workers.",
     "Wait, that isn't how we name branches here.",
-    # widened 7 Dec (DECISIONS, Word list, "Widened"): the person's four phrasings, then one of each new kind
+    # from the widening (DECISIONS, Word list, "Widened"): the four phrasings it was made for, then one of each new kind
     "Leave that alone.",
     "Revert that.",
     "Only use the shared HTTP client.",
@@ -112,14 +113,14 @@ class Reminder(unittest.TestCase):
         self.assertIn("<nsit add scope=", r)
         self.assertIn("| why:", r)
         self.assertIn("</nsit>", r)
-        # lean to keeping when unsure (the person's call, 7 Dec), but a plain request gets no tag
+        # lean to keeping when unsure, but a plain request gets no tag
         self.assertIn("unsure whether that's lasting, keep it", r)
         self.assertIn("A plain request with no correction or preference gets no tag.", r)
-        self.assertNotIn("\n", r)  # one line (§5)
+        self.assertNotIn("\n", r)  # one line
 
     def test_a_kind_of_work_in_any_folder_takes_a_task_cue_not_star(self):
-        """Job 3 d (7 Dec): "whenever you write an export … in any folder" was tagged scope="*" with no cue, so the
-        rule's text went into project.md, which loads in every session (the person's call: "yes task wording")."""
+        """Job 3 d: "whenever you write an export … in any folder" was tagged scope="*" with no cue, so the rule's
+        text went into project.md, which loads in every session."""
         r = nominate.REMINDER
         self.assertIn("or * if it applies to every change.", r)
         self.assertIn("even when that work can happen in any folder: * is only for a rule about every change.", r)
@@ -130,7 +131,7 @@ class Reminder(unittest.TestCase):
             self.assertNotIn(word, nominate.REMINDER)
 
     def test_reminder_asks_for_a_guard_only_when_the_words_forbid_files_or_a_command(self):
-        # Haiku's job 1 b (7 Dec): a guard asked for on a how-to rule blocked correct work in the next session.
+        # a guard asked for on a how-to rule can block correct work in the next session
         forbidding = "No, please take that back out and don't change anything in shop/platform/."
         r = nominate.reminder(forbidding)
         self.assertEqual(r, nominate.REMINDER + " " + nominate.GUARD_ASK)
@@ -148,7 +149,7 @@ class Reminder(unittest.TestCase):
 
 
 class Forbids(unittest.TestCase):
-    """The person's words forbid changing files or running a command (§12, the person's call, 7 Dec)."""
+    """The user's words forbid changing files or running a command (DECISIONS, "Failures, lessons and blocks")."""
 
     def test_forbidding_words(self):
         for prompt in (
@@ -168,9 +169,9 @@ class Forbids(unittest.TestCase):
                 self.assertTrue(nominate.forbids(prompt))
 
     def test_write_create_and_add_forbid_too(self):
-        """The person's call (8 Dec): writing, creating or adding files is changing them, in the active and the
-        passive, so these rules get their guard. Only when files, a folder, a path or "by hand" follows within a
-        few words (narrowed, 8 Dec): those verbs alone are how-tos ("stop adding comments")."""
+        """Writing, creating or adding files is changing them, in the active and the passive, so these rules get
+        their guard. Only when files, a folder, a path or "by hand" follows within a few words: those verbs alone
+        are how-tos ("stop adding comments")."""
         for prompt in (
             "never write files under prisma/migrations by hand",
             "do not write migration files by hand",
@@ -186,7 +187,7 @@ class Forbids(unittest.TestCase):
                 self.assertTrue(nominate.forbids(prompt))
 
     def test_write_create_and_add_alone_forbid_nothing(self):
-        """How-tos with those verbs and nothing about files after them (narrowed, 8 Dec)."""
+        """How-tos with those verbs and nothing about files after them."""
         for prompt in (
             "stop adding print statements everywhere",
             "don't write such deep nesting, return early",
@@ -212,7 +213,7 @@ class Forbids(unittest.TestCase):
             "One thing about packages/cli's commands: no console.log or console.error in them.",
             "No, not the root npm test for cli changes. For anything in packages/cli, run npm run quick-check instead.",
             "Always use retryFetch instead of fetch.",
-            # tool swaps and plain statements (review, 7 Dec): a bare `not` or `can't` forbids nothing
+            # tool swaps and plain statements: a bare `not` or `can't` forbids nothing
             "Use pnpm install, not npm install, in this repo.",
             "Build with `yarn build`, not `npm run build`.",
             "don't use npm install here, use pnpm install",

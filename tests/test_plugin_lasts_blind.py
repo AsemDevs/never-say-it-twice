@@ -1,10 +1,9 @@
-"""The duration word list's reach (`nominate._LASTS`, DECISIONS §9: the ask for `until` and `anchor`) on the blind
-sets the other word lists were measured on: the held-out set (30 prompts), the fresh set (80) and the forbids set
-(40). None of them was written with a rule that ends, so every hit there is a false one: the reminder then also
-asks for an end the prompt never gave. The ask is short and says "if", so a false hit costs a longer reminder, not
-a wrong rule. The list was written before it was run on these sets (the person's call, 7 Dec: "yes measure lasts
-words, on the existing blind set"). These tests pin the measured result.
-`python3 tests/test_plugin_lasts_blind.py report` prints every hit.
+"""The duration word list's reach (`nominate._LASTS`, DECISIONS, "When a rule ends": the ask for `until` and
+`anchor`) on the blind sets the other word lists were measured on: the held-out set (30 prompts), the fresh set
+(80) and the forbids set (40). None of them was written with a rule that ends, so every hit there is a false one:
+the reminder then also asks for an end the prompt never gave. The ask is short and says "if", so a false hit costs a
+longer reminder, not a wrong rule. The list was written before it was run on these sets. These tests pin the
+measured result. `python3 tests/test_plugin_lasts_blind.py report` prints every hit.
 """
 
 import sys
@@ -31,7 +30,7 @@ def asked(prompts):
     return [p for p in prompts if nominate.LASTS_ASK in nominate.reminder(p)]
 
 
-# Measured once on 7 Dec 2026: 3 of 150. One is a rule that does end ("… stays exactly as is until the rewrite
+# Measured once: 3 of 150. One is a rule that does end ("… stays exactly as is until the rewrite
 # ships"), so it was right to ask; the other two are tasks, one with "for now" about the task's scope and one with
 # "temporary" as a plain adjective. The sets hold no other rule that ends, so this measures false hits only, never
 # how many real ends the list catches.

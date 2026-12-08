@@ -1,12 +1,13 @@
-"""Parse `<nsit add ...>rule | why: reason</nsit>` tags from Claude's final reply (DECISIONS §4).
+"""Parse `<nsit add ...>rule | why: reason</nsit>` tags from Claude's final reply (DECISIONS, How Claude hands a rule
+over).
 
 Only the tags that close the reply count: one after another at its very end, with nothing but whitespace between
 them. A tag earlier in the reply (quoted from a file, inside a code fence, followed by more text) is refused, so
-text Claude merely shows can't plant a rule. It knows `add`; `replace="rN"`, an add that ends rule rN (job 5), and `apart="rN"`, an add that is a different rule
-from rN though the two read as contradicting (job 5); and
-`guard`, which gives a rule kept without a guard its guard (§12), optionally with `check="…"` (job 5); `end="rN"`,
-also written `remove` or `retire`. An add may also come in two shapes Haiku writes (§4): a why inside the opening tag,
-and the rule text as a `rule="…"` attribute. An add may leave out the word `add` when its first attribute is scope,
+text Claude merely shows can't plant a rule. It knows `add`; `replace="rN"`, an add that ends rule rN, and
+`apart="rN"`, an add that is a different rule from rN though the two read as contradicting; and `guard`, which gives a
+rule kept without a guard its guard, optionally with `check="…"`; `end="rN"`, also written `remove` or `retire`. An
+add may also come in two shapes some models write: a why inside the opening tag, and the rule text as a `rule="…"`
+attribute. An add may leave out the word `add` when its first attribute is scope,
 task, moment or rule, and may be written `<nsit-add`. Any other `<nsit` opening in the closing block is refused with
 its form, so it is told back, never unseen (DECISIONS, "No nsit tag is unseen").
 The hook fills in the source, never Claude.
@@ -16,53 +17,53 @@ import re
 
 from . import scrub
 
-# An add may leave out the word `add` when its first attribute is scope, task, moment or rule: the final set's
-# job3-scope d run 2 wrote `<nsit task="…">`, the plugin saw no tag and nothing was kept; and `add` may be joined on
-# (`<nsit-add`, `<nsit_add`). The person's call, 8 Dec: "no nsit tag may be unseen … kept if it is clear"; how is mine.
+# An add may leave out the word `add` when its first attribute is scope, task, moment or rule (a model may write
+# `<nsit task="…">`, and without this no tag would be seen and nothing kept); and `add` may be joined on
+# (`<nsit-add`, `<nsit_add`). No nsit tag may go unseen, and one is kept when its meaning is clear.
 _ADD = r"(?:add\b|(?=(?:scope|task|moment|rule)\s*=))"
 _OPEN = r"<nsit(?:\s+|[-_:](?=add\b))"
 # every opening of an nsit tag, known or not: what isn't a well-formed tag is told back with its form, never unseen
 _START = re.compile(r"<nsit(?=[\s>/:_-]|$)", re.IGNORECASE)
-# the openings read before 8 Dec: a broken one of these is told about wherever it is, as before; any other opening
-# only in the closing block, so `<nsit>` in prose or a code block earlier in the reply stays plain text (review)
+# the long-standing openings: a broken one of these is told about wherever it is; any other opening only in the
+# closing block, so `<nsit>` in prose or a code block earlier in the reply stays plain text
 _OLD_START = re.compile(r"<nsit\s+(?:add\b|(?=(?:scope|task|moment)\s*=)|guard\s*=|end\s*=|replace\s*=)", re.IGNORECASE)
 _VERB = re.compile(r"<nsit[\s:_-]*(\w*)", re.IGNORECASE)
 _ENDS = ("end", "remove", "retire")
 ADD_FORM = '<nsit add scope="…">the rule | why: the reason</nsit>'
 _HAS_ADD = re.compile(r"<nsit[\s:_-]+add\b", re.IGNORECASE)
 END_FORM = '<nsit end="rN"></nsit>'
-# `<nsit add …>` or `<nsit replace="r4" …>` (job 5: an add that retires the rule it replaces, §4). Two shapes Haiku
-# writes are kept too (the person's call, 8 Dec): a why inside the opening tag, before it closes (`| why: …` or
+# `<nsit add …>` or `<nsit replace="r4" …>` (an add that retires the rule it replaces). Two shapes some models
+# write are kept too: a why inside the opening tag, before it closes (`| why: …` or
 # `| why="…"`, group 2 or 3/4), and the rule text as a `rule="…"` attribute. Group 5, the body, is None when the tag
 # ends the reply unclosed; parse_every keeps that only when the rule text is in `rule="…"`.
 _TAG = re.compile(
     _OPEN + r"""(?:""" + _ADD + r"""|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)"""
     # the colon form runs straight to the `>`, and the unclosed form ends at the `>` with only whitespace after it, so
-    # the match never takes the reply's trailing whitespace (review) and never backtracks a whitespace run twice
+    # the match never takes the reply's trailing whitespace and never backtracks a whitespace run twice
     r"""(?:\s*\|\s*why\s*(?::([^<>"]*)|=\s*(?:"([^"]*)"|'([^']*)')\s*)|\s*)"""
     r""">(?:(.*?)</nsit>|(?=\s*\Z))""",
     re.DOTALL | re.IGNORECASE,
 )
-# `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (§12, the backstop's ask).
-# A file guard may carry `check="print("` (job 5): then only an edit that adds that text breaks it.
+# `<nsit guard="r5">Edit(shop/platform/**)</nsit>`: a guard for a rule kept without one (the backstop's ask).
+# A file guard may carry `check="print("`: then only an edit that adds that text breaks it.
 _GUARD_TAG = re.compile(
     r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')(?:\s+check\s*=\s*(?:"([^"]*)"|'([^']*)'))?\s*>(.*?)</nsit>""",
     re.DOTALL | re.IGNORECASE,
 )
-# `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored. `remove="r5"` and `retire="r5"`
-# mean the same (the person's call, 8 Dec)
+# `<nsit end="r5"></nsit>`: the rule ended (DECISIONS, When a rule ends); any words inside are ignored. `remove="r5"`
+# and `retire="r5"` mean the same
 _END_TAG = re.compile(
     r"""<nsit\s+(?:end|remove|retire)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
 )
-# Haiku's commonest mistake (final set, 8 Dec): the why inside the opening tag and no rule text anywhere. Its retry
-# repeated it when told only "no closing </nsit>", so the reason names the mistake and where the rule text goes (the
-# person's call, 8 Dec). It never quotes the tag's own words.
+# A common mistake from smaller models: the why inside the opening tag and no rule text anywhere. A retry repeats it
+# when told only "no closing </nsit>", so the reason names the mistake and where the rule text goes. It never quotes
+# the tag's own words.
 WHY_IN_OPENING_TAG = (
     "malformed tag: the why is inside the opening tag and there is no rule text; close the opening tag with > right "
     "after its attributes, then write the rule, then | why: and the reason, then </nsit>. The form is "
     '<nsit add scope="…">the rule | why: the reason</nsit>'
 )
-# the same mistake in a replace tag is shown the replace form (the person's call, 8 Dec: "yes replace form")
+# the same mistake in a replace tag is shown the replace form
 WHY_IN_OPENING_TAG_REPLACE = WHY_IN_OPENING_TAG.replace('<nsit add scope="…">', '<nsit replace="rN" scope="…">')
 # the opening of an add whose attributes are followed straight by `| why:` or `| why=`
 _WHY_OPENING = re.compile(
@@ -73,13 +74,13 @@ _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
-# one space inside a folder or file name is fine (`Assets/My Scripts/**`, the person, 8 Dec); never at a name's
+# one space inside a folder or file name is fine (`Assets/My Scripts/**`); never at a name's
 # start or end, never two, never a tab or a newline
 _GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+(?: [^\s\"'\\`<>|]+)*$")
 _EDGE_SPACE = re.compile(r"(?:^|[/{,]) | (?:$|[/},])")
 _ROOTED = re.compile(r"(?:^|[{,])/")
 _EVERYWHERE = ("*", "**")
-# A task rule's cue words (job 3): a few short words or phrases naming the kind of work, matched in the prompt.
+# A task rule's cue words: a few short words or phrases naming the kind of work, matched in the prompt.
 _CUE = re.compile(r"^[a-z0-9][a-z0-9 _-]{0,39}$")
 MAX_CUES = 8
 MAX_CUE_WORD = 20
@@ -88,8 +89,8 @@ MAX_CUE_WORD = 20
 def cues(task):
     """The cue words of a `task` attribute (comma-separated), lower case, or None when it holds none or any is
     unusable: longer than 40 characters, any word in it longer than 20, holding anything but letters, digits, spaces,
-    `_` and `-`, or anything the scrubber would drop (§15). The scrub runs on the cue as written, in upper case and in
-    the lower case form that is stored: some key shapes match only one case (`AKIA…`, `dapi…`)."""
+    `_` and `-`, or anything the scrubber would drop (DECISIONS, Secrets). The scrub runs on the cue as written, in
+    upper case and in the lower case form that is stored: some key shapes match only one case (`AKIA…`, `dapi…`)."""
     if not isinstance(task, str):
         return None
     raw = [" ".join(w.split()) for w in task.split(",") if w.strip()]
@@ -126,8 +127,9 @@ def cue_in(cue, text):
 
 
 def moment(value):
-    """A `moment` attribute (job 3) in its one form: "start", "stop", or a command pattern `Bash(git commit*)`; None
-    when it's none of those, or when the scrubber would change it as written, in upper or in lower case (§15)."""
+    """A `moment` attribute in its one form: "start", "stop", or a command pattern `Bash(git commit*)`; None when
+    it's none of those, or when the scrubber would change it as written, in upper or in lower case (DECISIONS,
+    Secrets)."""
     from . import guards  # guards imports this module
 
     if not isinstance(value, str) or len(value) > 200:
@@ -204,10 +206,10 @@ def _closing_tags(reply):
         if end is None:
             close = _CLOSE.search(reply, start)
             # an unclosed one that looks like a tag (nothing after it but attributes, or a `| why` after its `>`) runs
-            # to the end of the reply: it closes the reply too, so a good tag before it isn't refused as not at the end
-            # (the person's call, 8 Dec). Any other ends at its `>`, so `an <nsit> rule if you like` stays prose.
+            # to the end of the reply: it closes the reply too, so a good tag before it isn't refused as not at the end.
+            # Any other ends at its `>`, so `an <nsit> rule if you like` stays prose.
             # It must also sit on the reply's last line: an example followed by more lines of prose, or a code block
-            # that closes after it, is never the reply's closing tag (landing review, 8 Dec)
+            # that closes after it, is never the reply's closing tag
             gt = reply.find(">", start)
             last_line = "\n" not in reply[start:boundary]
             looks = last_line and (gt < 0 or _WHY_MARK.search(reply, gt, boundary))
@@ -303,11 +305,11 @@ def parse_every(reply):
             continue
         pairs = _ATTR.findall(m.group(1))
         attrs = {k.lower(): a or b for k, a, b in pairs}  # unmatched quote style is ""
-        if [k.lower() for k, _, _ in pairs].count("rule") > 1:  # review: a repeated rule="…" kept the last one
+        if [k.lower() for k, _, _ in pairs].count("rule") > 1:  # a repeated rule="…" is refused
             rejects.append({"tag": raw, "reason": "two rule texts or two whys: give each once"})
             continue
         body = m.group(5)
-        if body is None and "rule" not in attrs:  # an unclosed tag counts only for Haiku's rule="…" shape
+        if body is None and "rule" not in attrs:  # an unclosed tag counts only in the rule="…" shape
             rejects.append({"tag": raw, "reason": _malformed(reply, start)})
             continue
         parts = _WHY.split(body or "", maxsplit=1)
@@ -324,7 +326,7 @@ def parse_every(reply):
         task = cues(attrs.get("task")) if "task" in attrs else None
         when = moment(attrs.get("moment")) if "moment" in attrs else None
         # a task or moment rule applies to its kind of work wherever it lands. An empty scope="" next to it means the
-        # same: on Haiku, job 3 b's good task rule came as task="…" scope="" and was lost (the person's call, 7 Dec)
+        # same: a good task rule may come as task="…" scope="", and would otherwise be lost
         if (task or when) and not (attrs.get("scope") or "").strip():
             attrs["scope"] = "*"
         scope = valid_scope(attrs.get("scope"))
@@ -351,7 +353,7 @@ def parse_every(reply):
                 reason = WHY_IN_OPENING_TAG_REPLACE if replace is not None else WHY_IN_OPENING_TAG
         elif not why:
             reason = "no why"
-        # a tag without the word add is shown its form (the person's call, 8 Dec)
+        # a tag without the word add is shown its form
         if reason and replace is None and ADD_FORM not in reason and not _HAS_ADD.match(raw):
             reason += f"; the form is {ADD_FORM}"
         if reason:

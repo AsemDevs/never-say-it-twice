@@ -1,6 +1,6 @@
-"""Nomination (DECISIONS §5, §11): the hook adds the reminder to every prompt; a cheap word list spots a possible
-correction or lasting preference, which marks the turn nominated, so the Stop hook may insist. Claude decides. Also
-the excerpt (§6): the part of the prompt quoted as the rule's source.
+"""Nomination (DECISIONS, Who decides what's worth keeping; Spotting a correction): the hook adds the reminder to
+every prompt; a cheap word list spots a possible correction or lasting preference, which marks the turn nominated, so
+the Stop hook may insist. Claude decides. Also the excerpt: the part of the prompt quoted as the rule's source.
 """
 
 import re
@@ -9,13 +9,13 @@ from . import scrub
 
 EXCERPT_MAX = 200
 
-# §11's words plus general correction and preference markers (DECISIONS "Slice 1's build"), widened on 7 Dec from a
-# fresh blind set's dev half (DECISIONS, Word list, "Widened"): undoing what was just done, leaving something alone,
-# one thing only, what "you" just did, apostrophe-less negations and "ugh".
+# The correction words (DECISIONS, Spotting a correction) plus general correction and preference markers, widened
+# (DECISIONS, Word list) with: undoing what was just done, leaving something alone, one thing only, what "you" just
+# did, apostrophe-less negations and "ugh".
 _WORDS = re.compile(
     r"\b(?:no|not|never|always|instead|actually|stop|until|because|should|must|prefer|preferred"
     r"|wrong|avoid|dont|do not|we use|rather than|from now on|going forward|make sure|remember"
-    r"|whenever|every time|each time|have to"  # the person's call, 7 Dec: job 3's task-type remarks and c's
+    r"|whenever|every time|each time|have to"  # remarks about a kind of task
     r"|(?:revert|undo|restore) (?:that|this|it|them)|bring (?:\w+ )?back|put (?:\S+ ){1,4}back"
     r"|leave (?:\S+ ){1,4}alone|off limits|only use|we only|stick (?:to|with)|ugh"
     r"|you (?:just )?(?:removed|deleted|changed|used|added|broke|renamed|moved|imported|rewrote|reformatted"
@@ -26,11 +26,11 @@ _WORDS = re.compile(
 )
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+|\n+")
 
-# The person's own words forbid changing files or running a command (§12, the person's call, 7 Dec): only then is a
-# guard asked for or kept. A negation a few words before a verb of changing or running ("don't change anything in",
-# "we never edit", "do not ever run"), or a phrase that rules a place out ("leave X alone", "off limits").
+# The person's own words forbid changing files or running a command: only then is a guard asked for or kept. A
+# negation a few words before a verb of changing or running ("don't change anything in", "we never edit", "do not
+# ever run"), or a phrase that rules a place out ("leave X alone", "off limits").
 # No bare `not` or `can't`: they forbid nothing in "use pnpm install, not npm install" (a tool swap, which gets no
-# guard), "I can't run the tests here" or "not staged for commit" (review, 7 Dec).
+# guard), "I can't run the tests here" or "not staged for commit".
 _NEG = (
     r"(?:don['’]?t|do not|never|stop|nobody|no one|shouldn['’]?t|should not|mustn['’]?t|must not|avoid"
     r"|rather you (?:didn['’]?t|did not|not|never)|(?:we|you) (?:can['’]?t|cannot|can not|couldn['’]?t|could not))"
@@ -40,9 +40,9 @@ _VERB = (
     r"|run(?:s|ning)?|execut(?:e|es|ed|ing)|commit(?:s|ted|ting)?|push(?:es|ed|ing)?|install(?:s|ed|ing)?"
     r"|deploy(?:s|ed|ing)?|overwrit(?:e|es|ing|ten))"
 )
-# Writing, creating or adding files changes them too, active and passive (the person's call, 8 Dec), but only with
-# files, a folder, a path or "by hand" in the next few words: alone they are how-tos ("stop adding comments",
-# "stop writing long functions", "don't add new dependencies"), narrowed the same day.
+# Writing, creating or adding files changes them too, active and passive, but only with files, a folder, a path or
+# "by hand" in the next few words: alone they are how-tos ("stop adding comments", "stop writing long functions",
+# "don't add new dependencies").
 _MAKE = r"(?:(?:re)?writ(?:e|es|ing|ten)|(?:re)?wrote|creat(?:e|es|ed|ing)|add(?:s|ed|ing)?)"
 _FILES = r"(?:files?|folders?|dir(?:s|ectory|ectories)?|by hand)\b|\S*/|\S*\w\.\w"
 _FORBIDS = re.compile(
@@ -63,8 +63,8 @@ _TAG_FORM = (
     'session start), moment="stop" (before you finish a turn that changed files) or moment="Bash(the command*)" '
     "(before that command) in place of scope. The tag only records the rule; it doesn't change the task."
 )
-# "When unsure, keep it" (the person's call, 7 Dec): on Haiku, "…use gateway.dispatch for that one instead" got no
-# tag in 2 of 5 runs, read as a one-off. A plain request with nothing to correct still gets none.
+# When unsure, keep it: otherwise a correction such as "…use gateway.dispatch for that one instead" can be read as a
+# one-off and get no tag. A plain request with nothing to correct still gets none.
 _LEAN = (
     "If it corrects how something is done and you're unsure whether that's lasting, keep it: a kept rule can be "
     "dropped later, a lost one has to be said again. A plain request with no correction or preference gets no tag."
@@ -81,8 +81,8 @@ GUARD_ASK = (
 )
 
 
-# Job 2 (§9, §10): words about how long something holds bring the ask for `until` and `anchor`. Only then, so the
-# reminder every other job measured stays as it was.
+# Words about how long something holds bring the ask for `until` and `anchor` (DECISIONS, When a rule ends). Only
+# then, so the reminder for every other prompt stays as it was.
 _LASTS = re.compile(
     r"\b(?:until|till|while|for now|for the time being|as long as|once|in the meantime|temporar(?:y|ily))\b",
     re.IGNORECASE,
@@ -101,7 +101,7 @@ def lasts(prompt):
 
 
 def no_end_ask(rid, dropped=None):
-    """The Stop hook's one ask (the person's call, 8 Dec) when a rule was kept with no until or anchor from a
+    """The Stop hook's one ask when a rule was kept with no until or anchor from a
     message that said how long it holds: nothing would ever end it. `dropped` is why its anchor was left off."""
     why = f" Its anchor was left off: {dropped}." if dropped else ""
     return (
@@ -114,11 +114,9 @@ def no_end_ask(rid, dropped=None):
 
 
 def wide_scope_ask(rid, glob, base, touched, untouched):
-    """The Stop hook's one ask (the person's call, 8 Dec) when folder rule `rid` was kept for `glob`, whose fixed
-    folder `base` holds this session's changed files only in its subfolders `touched`, and also holds `untouched`.
-    It offers a narrower folder, a task rule for words that name a kind of work (the person's call, 8 Dec: "add the
-    task option to the wide scope ask", after job 3 scope b kept the folder in all 3 full-set runs), or the whole
-    folder."""
+    """The Stop hook's one ask when folder rule `rid` was kept for `glob`, whose fixed folder `base` holds this
+    session's changed files only in its subfolders `touched`, and also holds `untouched`. It offers a narrower
+    folder, a task rule for words that name a kind of work, or the whole folder."""
 
     def names(dirs):
         shown = ", ".join(f"`{base}/{d}/`" for d in dirs[:3])
@@ -145,8 +143,8 @@ def forbids(prompt):
     return bool(prompt) and bool(_FORBIDS.search(prompt))
 
 
-# Job 2 (§9, review): how to end a kept rule when the person says it no longer applies. Rule ids are hidden when the
-# rule files load (§8), so this says where to read one. Only when a rule has been kept, so a fresh project's
+# How to end a kept rule when the person says it no longer applies. Rule ids are hidden when the rule files load,
+# so this says where to read one. Only when a rule has been kept, so a fresh project's
 # reminder stays as it was.
 END_ASK = (
     "If instead it says a rule kept earlier no longer applies, read that rule's id from the <!-- nsit:rN --> line "
@@ -163,9 +161,9 @@ def reminder(prompt, has_rules=False):
     return text + " " + END_ASK if has_rules else text
 
 
-# The Stop hook's asks for a tag it couldn't read or keep (the person's call, 8 Dec); the reminder is unchanged.
+# The Stop hook's asks for a tag it couldn't read or keep; the reminder is unchanged.
 RETRY = "If you still mean it, end this reply with it again, fixed; if not, say so in one line."
-# Job 2 b, final set (7 Dec): a tag written before the turn's tool calls was never read, and nothing said so.
+# Without this ask, a tag written before the turn's tool calls was never read, and nothing said so.
 MISPLACED_ASK = (
     "never-say-it-twice: your reply kept no rule: a tag of yours was not at the end of the reply, and only the tags "
     f"that close your last message, after your last tool call, are read. {RETRY}"
@@ -173,7 +171,7 @@ MISPLACED_ASK = (
 
 
 def no_tag_ask(with_guard, refused=None):
-    """The Stop backstop's ask (§5) when a nominated turn ended with no tag kept: the reminder again, with the
+    """The Stop backstop's ask when a nominated turn ended with no tag kept: the reminder again, with the
     guard ask when the turn's words forbid something, and the refused tag's reason when there was one."""
     why = f"Your tag was refused ({refused}). " if refused else ""
     guard = " " + GUARD_ASK if with_guard else ""

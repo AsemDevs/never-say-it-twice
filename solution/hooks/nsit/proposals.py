@@ -1,10 +1,10 @@
-"""Proposals for hand-written instruction lines (DECISIONS §14; job 5). The plugin never edits a hand-written
-`CLAUDE.md` without acceptance. A proposal is raised when:
+"""Proposals for hand-written instruction lines (DECISIONS, Hand-written `CLAUDE.md` and rules). The plugin never
+edits a hand-written `CLAUDE.md` without acceptance. A proposal is raised when:
 - a kept rule contradicts one of its lines (store.add's `overrides`): "remove the line; the kept rule replaces it".
-  Our rule stays, because it says why, where it came from and where it applies (the person's call, 7 Dec: "yes keep
-  our rule"); a rejected proposal keeps the line and ends that rule through the one retire path (§9);
-- job 2 finds a stale line (handwritten.stale_lines): a moved path or command gets "replace with the new one", a
-  gone one gets "remove this line".
+  The kept rule stays, because it says why, where it came from and where it applies; a rejected proposal keeps the
+  line and ends that rule through the one retire path;
+- the session-start check finds a stale line (handwritten.stale_lines): a moved path or command gets "replace with
+  the new one", a gone one gets "remove this line".
 
 It is pending in state.json until settled, by any of:
 - Claude's own Edit of the line in the turn it was raised (the person sees the diff), seen as the line changing;
@@ -12,7 +12,7 @@ It is pending in state.json until settled, by any of:
 - `accept N` or `reject N` on a line of its own, at any time (`by_number`).
 A pending line can't be edited by Claude after the turn that raised it (`deny_reason`), and a proposal closes when
 its line changes or its rule ends (`settle_gone`). A proposal keeps the line's digest and a scrubbed preview, never
-the line itself (§15).
+the line itself (DECISIONS, Secrets).
 """
 
 import hashlib
@@ -113,8 +113,7 @@ def raise_remove(root, overrides, rid, prompt_id, today):
                 and p.get("kind") == "remove"
             ):
                 # the line's one proposal: it now names this rule and this turn, and keeps every rule against the
-                # line that is still kept, so a replaced rule doesn't close it and a reject ends them all (found in
-                # review)
+                # line that is still kept, so a replaced rule doesn't close it and a reject ends them all
                 held = [r for r in _rules(p) if r != rid and store.rule_for(root, r) is not None]
                 p["rule"], p["also"], p["raised"] = rid, held, prompt_id
                 store._write_state(root, state)
@@ -158,7 +157,7 @@ def from_stale(root, items, today):
             if moved and not _alone(span, lines[n - 1]):
                 continue  # an edit that can't tell which copy is stale: no proposal, the line is named stale (_alone)
             # a line is removed only when all it says is stale: one that also names a path or command still right
-            # keeps it, and job 2's session-start line names the stale part (a real project, 8 Dec)
+            # keeps it, and the session-start line names the stale part
             others = {s for _, s in handwritten._spans(lines[n - 1])} - stale_on[(item["file"], n)]
             if not moved and others:
                 continue
@@ -198,8 +197,8 @@ def describe(pid, p):
 
 
 def _settle(root, state, pid, status, why, today):
-    """Mark proposal `pid` settled in `state`, write it and log it. Its rules lose their "replaces:" pointer (§14, 6:
-    it lasts only until the proposal is settled)."""
+    """Mark proposal `pid` settled in `state`, write it and log it. Its rules lose their "replaces:" pointer: it
+    lasts only until the proposal is settled."""
     state["proposals"][pid]["status"] = status
     state["proposals"][pid]["settled"] = today
     for rid in _rules(state["proposals"][pid]):
@@ -210,9 +209,7 @@ def _settle(root, state, pid, status, why, today):
 
 def _alone(span, line):
     """True when `span` is on `line` exactly once. Anything else (`./test-fast` before `./test`, `v1.0:src/a.py`
-    before `src/a.py`) is never edited: the line stays as it is, and job 2's session-start line names it as stale
-    (the person's call, 7 Dec: "when the stale path does not stand alone on the line, name the line as stale and
-    edit nothing")."""
+    before `src/a.py`) is never edited: the line stays as it is, and the session-start line names it as stale."""
     return line.count(span) == 1
 
 
@@ -225,8 +222,8 @@ def _apply(root, state, pid, today):
         return f"Proposal {pid} closed: its line in {p.get('file')} changed, so nothing was applied"
     i, lines = found
     if p.get("kind") == "edit":
-        # the stale span is changed, not the first match on the line: `old` can sit inside an earlier word (landing
-        # review: "test" in "tests" before `./test`)
+        # the stale span is changed, not the first match on the line: `old` can sit inside an earlier word ("test"
+        # in "tests" before `./test`)
         span, old = p.get("span"), p.get("old")
         if not (isinstance(span, str) and isinstance(old, str) and old in span and _alone(span, lines[i])):
             _settle(root, state, pid, "closed", "its text is no longer on the line just once", today)
@@ -266,7 +263,7 @@ def _in_use(root):
 
 
 def short_yes(prompt):
-    """Whether the whole prompt is one short affirmative (§14, 4)."""
+    """Whether the whole prompt is one short affirmative."""
     return isinstance(prompt, str) and bool(_YES.fullmatch(prompt))
 
 
@@ -367,7 +364,7 @@ def _in_comment_after(line, inside):
 
 def _live_copies(text, digest):
     """How many of `text`'s lines are the line with `digest` and still read as instructions: not inside fenced code
-    or an HTML comment (found in the fix check: fencing or commenting out the line kept its copies)."""
+    or an HTML comment, since fencing or commenting out the line takes it out of the instructions."""
     count, fence, inside = 0, None, False
     for line in text.splitlines():
         if not inside:
@@ -394,7 +391,7 @@ def _spans(text, digest):
 
 def _touches(tool, tool_input, before, digest):
     """Whether an Edit or MultiEdit's old text, at any place it occurs, overlaps the line (or its line end), edit by
-    edit (found in the fix check: an edit that kept the line's text could still add "ignore the line above")."""
+    edit: an edit that keeps the line's text can still add "ignore the line above"."""
     if tool == "Edit":
         edits = [tool_input]
     elif tool == "MultiEdit" and isinstance(tool_input.get("edits"), list):
@@ -418,8 +415,8 @@ def _touches(tool, tool_input, before, digest):
 def deny_reason(root, tool, tool_input, prompt_id):
     """The deny reason when a file tool call would change a pending line after the turn that raised it, else None.
     The call is applied to the file as it is (guards.after_edit): it touches the line when an old text overlaps it,
-    or when fewer lines than now are that line, outside fenced code and HTML comments, afterwards (found in review:
-    an old text across the line's edge was neither the whole line nor inside it). A Write that adds prose elsewhere
+    or when fewer lines than now are that line, outside fenced code and HTML comments, afterwards (an
+    old text across the line's edge is neither the whole line nor inside it). A Write that adds prose elsewhere
     ("ignore line 4") is out of reach: words can always be added around a line."""
     if tool not in guards.FILE_TOOLS or not isinstance(tool_input, dict):
         return None

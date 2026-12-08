@@ -1,10 +1,10 @@
-"""Guards (DECISIONS §12, §13): a kept rule's `guard`, in permission-rule form, and whether a tool call breaks it.
+"""Guards (DECISIONS, Failures, lessons and blocks; Override): a kept rule's `guard`, in permission-rule form, and
+whether a tool call breaks it.
 
 - `Bash(npm test*)`: a command guard. Each simple command in the call is matched on its own, `*` matching anything.
 - `Edit(shop/platform/**)`: a path guard. Edit, Write, MultiEdit and NotebookEdit all mean "any file-changing tool",
   so `Edit(...)` also catches a Write of a new file. The glob is project-relative, matched as `paths:` globs are.
-  A path guard doesn't look at Bash: a Bash call that changes a guarded file gets through (the person's call,
-  DECISIONS "Slice 2's build").
+  A path guard doesn't look at Bash: a Bash call that changes a guarded file gets through.
 
 The script matches guards itself: hook `if` filters are fixed in hooks.json and can't change as rules are learned.
 Best-effort against a call built to dodge them (`sh -c`, a subshell, other capitals): those take intent, and blocks
@@ -19,17 +19,17 @@ from . import scrub, tags
 
 FILE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 _TOOLS = {t.lower(): t for t in ("Bash",) + FILE_TOOLS}
-# the tool name in any case: `edit(vendor/**)` is plainly meant (the person's guard unit, 8 Dec)
+# the tool name in any case: `edit(vendor/**)` is plainly meant
 _GUARD = re.compile(r"\s*(Bash|Edit|Write|MultiEdit|NotebookEdit)\((.*)\)\s*", re.DOTALL | re.IGNORECASE)
 # where one form ends and the next begins, in a guard that lists them: `Edit(vendor/**), Write(vendor/**)`
 _NEXT = re.compile(r"\)\s*,?\s*(?=(?:Bash|Edit|Write|MultiEdit|NotebookEdit|Read)\()", re.IGNORECASE)
 # any other list, whatever joins it (`;`, `and`, `|`) or whatever tool it names: kept as one glob or command, it
-# matched nothing (landing review, guard unit)
+# would match nothing
 _JOINED = re.compile(
     r"\)[^()]*?\b(?:Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|LS|WebFetch|WebSearch|Task|Agent|Skill)\(",
     re.IGNORECASE,
 )
-# why a guard is refused, told back once (the person's guard unit, 8 Dec)
+# why a guard is refused, told back once
 FORM = "a guard is one Edit(glob of the files) or Bash(the command *)"
 ONE = "one guard per rule: list file tools only on one glob, and cover two folders with one glob, Edit({a,b}/**)"
 PLACE = "the glob must be relative to the project, with no //, ~ or .., and not every file"
@@ -66,7 +66,7 @@ def _parse(guard):
     if not m:
         return None, FORM
     tool, pattern = _TOOLS[m.group(1).lower()], m.group(2).strip()
-    # a list, whatever its first tool: kept as one command pattern it matched nothing (review, guard unit)
+    # a list, whatever its first tool: kept as one command pattern it would match nothing
     if _NEXT.search(pattern):
         forms = _NEXT.split(guard.strip())
         each = [_parse(f + ")" if i < len(forms) - 1 else f) for i, f in enumerate(forms)]
@@ -80,8 +80,8 @@ def _parse(guard):
         if pattern.endswith(":*"):  # the legacy form: `Bash(npm test:*)` is `Bash(npm test *)` (permissions doc)
             pattern = pattern[:-2].rstrip() + " *"
         return (("bash", pattern), None) if pattern.replace("*", "").strip() else (None, EVERY)
-    # `/home/u/proj/vendor/**`, a path from the filesystem root, would lose its `/` below and match nothing
-    # (landing review, guard unit): a first folder that is there at the filesystem root means a path from it
+    # `/home/u/proj/vendor/**`, a path from the filesystem root, would lose its `/` below and match nothing:
+    # a first folder that is there at the filesystem root means a path from it
     first = pattern[1:].split("/")[0] if pattern.startswith("/") and not pattern.startswith("//") else ""
     if first not in ("", ".", "..") and not re.search(r"[*?\[\]{}]", first) and os.path.isdir("/" + first):
         return None, ABSOLUTE
@@ -100,7 +100,7 @@ def _folder_form(pattern):
         pattern = pattern[1:]
     while pattern.startswith("./"):
         pattern = pattern[2:]
-    if pattern.rstrip("/") == ".":  # the whole project, which as `./**` matched no file (review, guard unit)
+    if pattern.rstrip("/") == ".":  # the whole project, which as `./**` would match no file
         return ""
     folder = pattern.endswith("/")
     pattern = pattern.rstrip("/")
@@ -110,7 +110,7 @@ def _folder_form(pattern):
 
 
 def override(rid):
-    """The line every block and every told break ends with: how the person lets one use through (§13)."""
+    """The line every block and every told break ends with: how the person lets one use through."""
     return f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
 
 
@@ -122,7 +122,7 @@ def text(parsed):
 
 def clean(guard):
     """The guard to keep, in its one form, or None when it isn't usable. A path guard is checked as a glob is (no bare
-    pass, §15 (c)), so a path is never redacted out of it; a command guard gets the full scrub. A guard the scrubber
+    pass), so a path is never redacted out of it; a command guard gets the full scrub. A guard the scrubber
     would change is refused, never kept: `app/[redacted]/**` would match nothing and block nothing, unseen (a project
     `.env` value such as `DB_PASSWORD=admin` does this to `Edit(app/admin)`), and the no-guard ask then fires."""
     parsed = parse(guard)
@@ -250,10 +250,10 @@ def after_edit(tool_name, tool_input, before):
 
 
 def adds_text(tool_name, tool_input, root, literal):
-    """Whether a file tool call leaves its file holding more of `literal` than before: a check guard's break (job 5,
-    the second correction). Edit and MultiEdit are applied to the file as it is, Write compares the new content; a
-    NotebookEdit counts when its new source holds the text. A file that can't be read, or one over 2 MB, counts as
-    empty, so the call is judged on what it writes."""
+    """Whether a file tool call leaves its file holding more of `literal` than before: a check guard's break. Edit
+    and MultiEdit are applied to the file as it is, Write compares the new content; a NotebookEdit counts when its
+    new source holds the text. A file that can't be read, or one over 2 MB, counts as empty, so the call is judged
+    on what it writes."""
     if not isinstance(tool_input, dict) or not isinstance(literal, str) or not literal:
         return False
     path = tool_input.get("file_path") or tool_input.get("notebook_path")
@@ -286,12 +286,12 @@ def _project_path(name, root):
 
 
 def names_command_or_path(rule, root, path=None):
-    """Whether a rule's text names a command or a path, so a guard should be asked for (§12):
+    """Whether a rule's text names a command or a path, so a guard should be asked for:
     - backticked text whose first word is a program on `path` (PATH when None) or starts with `./`, or that is a
       path in the project;
     - a word with a `/` or a `.` that is a path in the project (_project_path).
-    Mine, narrowing §12's "looks like a path": a dotted code name (`gateway.dispatch`) or a word like `and/or`
-    isn't one, so only what is there in the project counts."""
+    This narrows "looks like a path" (DECISIONS, Failures, lessons and blocks): a dotted code name
+    (`gateway.dispatch`) or a word like `and/or` isn't one, so only what is there in the project counts."""
     for span in _TICKED.findall(rule or ""):
         words = span.split()
         first = words[0] if words else ""

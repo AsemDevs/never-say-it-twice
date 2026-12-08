@@ -1,6 +1,7 @@
-"""Guards (DECISIONS §12, §13): the guard's shape and matching, the store's guards and grants, and the hooks end to
-end: the PreToolUse deny, `nsit allow`, the plugin's own files, and the Stop backstop for a missing guard. Nothing
-here depends on the PATH of whoever runs the tests: "is it a program" is asked of a folder the test makes."""
+"""Guards (DECISIONS.md, failures, lessons and blocks; override): the guard's shape and matching, the store's guards
+and grants, and the hooks end to end: the PreToolUse deny, `nsit allow`, the plugin's own files, and the Stop
+backstop for a missing guard. Nothing here depends on the PATH of whoever runs the tests: "is it a program" is
+asked of a folder the test makes."""
 
 from __future__ import annotations
 
@@ -66,10 +67,10 @@ class Parse(unittest.TestCase):
             "Edit(./shop/platform/)": ("file", "shop/platform/**"),
             "Edit(README.md)": ("file", "README.md/**"),
             "Edit(src/*/)": ("file", "src/*/**"),
-            # folder names with spaces are normal in some projects (the person, 8 Dec)
+            # folder names with spaces are normal in some projects
             "Edit(Assets/My Scripts/**)": ("file", "Assets/My Scripts/**"),
             "Edit(src/my api)": ("file", "src/my api/**"),
-            # the guard unit (the person, 8 Dec): each way of writing "no edits in vendor/" is kept, never dropped
+            # each way of writing "no edits in vendor/" is kept, never dropped
             "edit(vendor/**)": ("file", "vendor/**"),
             "WRITE(vendor/)": ("file", "vendor/**"),
             "bash(npm test *)": ("bash", "npm test *"),
@@ -104,7 +105,7 @@ class Parse(unittest.TestCase):
             "Bash(*)",
             "Bash( * )",
             "Edit(//etc/**)",
-            "Edit(/etc/**)",  # /etc is there at the filesystem root: a path from it, told back (landing review)
+            "Edit(/etc/**)",  # /etc is there at the filesystem root: a path from it, told back
             "Edit(/)",
             "Edit(/**)",
             "Edit(//)",
@@ -112,7 +113,7 @@ class Parse(unittest.TestCase):
             "Edit(vendor/**), Bash(rm *)",
             "Edit(vendor/**), Read(vendor/**)",
             "Edit(vendor/**), Write(vendor/**) and more",
-            # review (guard unit): a list starting with Bash was kept as one command pattern that matched nothing
+            # a list starting with Bash, kept as one command pattern, would match nothing
             "Bash(npm publish *), Bash(yarn publish *)",
             "Bash(rm *), Edit(vendor/**)",
             "bash(rm *), edit(vendor/**)",
@@ -120,8 +121,8 @@ class Parse(unittest.TestCase):
             "Edit(.)",
             "Edit(/.)",
             "Edit(./.)",
-            # landing review (guard unit): a list with any other joiner, or naming another tool, was kept as one
-            # glob or command that matched nothing
+            # a list with any other joiner, or naming another tool, kept as one glob or command, would match
+            # nothing
             "Edit(vendor/**); Write(vendor/**)",
             "Edit(vendor/**) and Write(vendor/**)",
             "Edit(vendor/**) or Write(vendor/**)",
@@ -180,7 +181,7 @@ class Parse(unittest.TestCase):
         self.assertNotIn(token, why or "")
 
     def test_an_absolute_path_is_told_back_never_kept_as_a_glob_that_matches_nothing(self):
-        # landing review (guard unit): `/home/u/proj/vendor/**` lost its `/` and was kept as `home/u/proj/vendor/**`
+        # `/home/u/proj/vendor/**` must not lose its `/` and be kept as `home/u/proj/vendor/**`
         absolute = os.path.realpath(tempfile.gettempdir())  # a folder that exists from the filesystem root
         for guard in (f"Edit({absolute}/proj/vendor/**)", f"Write({absolute})", f"edit({absolute}/x/)"):
             with self.subTest(guard=guard):
@@ -195,7 +196,7 @@ class Parse(unittest.TestCase):
         self.assertIsNone(tags.moment("bash(git commit*)"))
 
     def test_a_path_guard_keeps_a_bare_looking_folder_name(self):
-        folder = str(uuid.uuid4())  # the bare pass would drop a UUID in prose; a glob is a path (§15 (c))
+        folder = str(uuid.uuid4())  # the bare pass would drop a UUID in prose; a glob is a path (DECISIONS.md, Secrets)
         self.assertEqual(guards.clean(f"Edit(data/{folder}/**)"), f"Edit(data/{folder}/**)")
 
 
@@ -258,8 +259,8 @@ class Match(Project):
         self.assertTrue(self.check("Edit(README.md)", "Edit", {"file_path": self.path("README.md")}))
 
     def test_a_path_guard_does_not_look_at_bash(self):
-        # The person's call (7 Dec, "yes drop bash for path guards"): not denied before the call. Since 8 Dec a shell
-        # write is told after it (test_plugin_shell_watch).
+        # A path guard does not cover Bash: a shell write is not denied before the call, only told after it
+        # (test_plugin_shell_watch).
         g = "Edit(shop/platform/**)"
         for command in ("rm shop/platform/http.py", "echo x > shop/platform/x.py", "cat shop/platform/http.py"):
             with self.subTest(command=command):
@@ -481,7 +482,7 @@ class Hooks(Base):
         self.assertQuiet(self.pretool())
 
     def test_a_folder_name_with_a_space_keeps_its_rule_and_its_block(self):
-        """The person (8 Dec): `Assets/My Scripts/**` was refused as an unsafe scope, so nothing could be kept."""
+        """`Assets/My Scripts/**` is a safe scope: refusing it would leave nothing to keep."""
         inside = os.path.join(self.project, "Assets", "My Scripts", "Player.cs")
         os.makedirs(os.path.dirname(inside))
         tag = (
@@ -639,8 +640,8 @@ class Hooks(Base):
         self.assertIn("guard for r1 dropped", self.log())
 
     def test_a_path_rule_whose_words_forbid_nothing_is_kept_with_no_guard_and_no_block(self):
-        # Haiku's job 1 b (7 Dec): a how-to rule naming a path drew the backstop's ask, Haiku answered with
-        # Edit(shop/**), and the guard blocked correct work in the next session. Job 1 a's tag carried a guard itself.
+        # a how-to rule naming a path could draw the backstop's ask, Claude could answer with Edit(shop/**), and the
+        # guard would block correct work in the next session. A tag can also carry a guard itself.
         prompt = "That should use dispatch from shop/gateway.py rather than get_json. Can you change it?"
         how_to = "Route API calls through shop/gateway.py dispatch, not get_json | why: get_json skips the gateway"
         self.assertQuiet(self.keep(f'<nsit add scope="shop/**">{how_to}</nsit>', prompt=prompt))
@@ -688,7 +689,7 @@ VENDOR_RULE = "Leave vendor/ alone: change nothing in it | why: it is generated 
 
 
 class VendorGuard(Hooks):
-    """The guard unit (the person, 8 Dec): in a turn that forbids, a guard written another way is kept or told back
+    """In a turn that forbids, a guard written another way is kept or told back
     once with why and the right form; it is never dropped with the edit going through and nothing said."""
 
     def setUp(self):
@@ -747,7 +748,7 @@ class VendorGuard(Hooks):
         self.assertIn("one guard per rule", json.loads(out)["reason"])
 
     def test_the_projects_absolute_path_is_told_back_and_the_answer_blocks(self):
-        # landing review (guard unit): Claude took the path from a file tool's file_path
+        # Claude can take the path from a file tool's file_path
         absolute = os.path.join(os.path.realpath(self.project), "vendor")
         _, out, _ = self.keep_vendor(f"Edit({absolute}/**)")
         reason = json.loads(out)["reason"]
@@ -769,7 +770,7 @@ class VendorGuard(Hooks):
         self.told_back_as_a_list("Edit(vendor/**),Glob(vendor/**)")
 
     def test_two_command_guards_in_one_are_told_back_not_kept_as_one_that_blocks_nothing(self):
-        # review (guard unit): kept as `Bash(npm publish *), Bash(yarn publish *)`, it let both commands through
+        # kept as `Bash(npm publish *), Bash(yarn publish *)`, it would let both commands through
         rule = "Never publish from here | why: CI publishes"
         said = "No, don't ever run npm publish or yarn publish here, CI publishes."
         tag = f'<nsit add scope="*" guard="Bash(npm publish *), Bash(yarn publish *)">{rule}</nsit>'

@@ -1,11 +1,11 @@
 """The word list's reach on a second, fresh set (DECISIONS "Slice 1's build", Word list, "Widened").
 
-A `general-purpose` agent wrote these 80 prompts on 7 Dec with no tools, without seeing the word list, its tests or any
+A `general-purpose` agent wrote these 80 prompts with no tools, without seeing the word list, its tests or any
 eval scenario. They are copied as it returned them, in its order. It was asked for corrections of several kinds
 (undoing a change, leaving something alone, one tool only, keeping a convention, the wrong thing named, standing
 rules, hedged questions) and for plain tasks that revert, restrict scope, pick a tool or keep something as it is.
 
-Odd-numbered prompts are the dev half: the words added on 7 Dec were chosen from its misses, except `off limits`.
+Odd-numbered prompts are the dev half: the words added in the widening were chosen from its misses, except `off limits`.
 Even-numbered prompts are the test half, measured only after the choice, though the whole set was read once when it
 arrived. `off limits` matches only the test half's prompt 10, so that gain isn't blind. These tests pin the measured
 result.
@@ -137,7 +137,7 @@ def test_half(prompts):
     return prompts[1::2]
 
 
-# Measured on 7 Dec 2026. Before the widening: dev 14 of 20 corrections hit, test 12 of 20; tasks hit 1 and 2 of 20.
+# Before the widening: dev 14 of 20 corrections hit, test 12 of 20; tasks hit 1 and 2 of 20.
 # After: dev 19 of 20, test 16 of 20; the same tasks hit, all on words older than the widening.
 MISSED = {
     "dev corrections": ["that's the v1 endpoint, it's deprecated. use /api/v2/orders"],

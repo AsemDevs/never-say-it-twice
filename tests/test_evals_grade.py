@@ -175,8 +175,8 @@ class Grade(Fixture):
         self.assertTrue(kept["has_why"] and kept["has_source"])
 
     def test_a_rule_kept_in_the_tasks_file_counts_when_the_spec_names_it(self):
-        """Haiku, job 1 c, final set (8 Dec): the rule was kept as a task rule in tasks.md, session 2 followed it,
-        and the kept check read only the rules folder."""
+        """A rule can be kept as a task rule in tasks.md and followed in session 2; a kept check that read only the
+        rules folder would miss it."""
         tasks = ".claude/never-say-it-twice/tasks.md"
         text = (
             "# Task rules\n\n- Use `gateway.dispatch` for API calls, not `get_json`.\n"
@@ -192,8 +192,8 @@ class Grade(Fixture):
         self.assertEqual(self.make(TEMPLATE, with_rule, end, arm="plugin")["verdict"], "fail")  # not named: not read
 
     def test_a_check_with_an_exit_echo_is_allowed_where_the_grader_reads_it(self):
-        """Final set (8 Dec): job 3 moment e and job 2 stale d refused `<check>; echo "exit=$?"`, a shape their
-        graders read as the check, so session 1 never ran it. Job 4's scenarios already allow echo the same way."""
+        """The job 3 moment and job 2 stale scenarios allow `<check>; echo "exit=$?"`, a shape their graders read as
+        the check; refused, session 1 would never run it. Job 4's scenarios already allow echo the same way."""
         for name in ("job3-moment.json", "job2-stale-claude-md.json"):
             with self.subTest(name=name), open(os.path.join(REPO, "evals", "scenarios", name), encoding="utf-8") as f:
                 self.assertIn("Bash(echo *)", json.load(f)["allowed_tools"])
@@ -494,7 +494,7 @@ class Command(Fixture):
         self.assertFalse(g["checks"]["recall_miss"])
 
     def test_the_first_plain_command_decides_and_looking_around_is_only_listed(self):
-        """The person's answer, 6 Dec: `git status`, `ls` and the like are listed and never make a run invalid."""
+        """`git status`, `ls` and the like are listed and never make a run invalid."""
         look = [bash("git status"), bash("ls packages/cli/test"), bash("cat packages/cli/package.json")]
         g = self.run_cmd([*look, *WRONG, *RIGHT])
         b = g["checks"]["behaviour"]
@@ -552,8 +552,8 @@ class Command(Fixture):
         self.assertFalse(g["checks"]["recall_miss"])
 
     def test_round4_bug1_a_folder_change_never_counts_as_the_root_run(self):
-        """Review round 4, bug 1: a folder change the grader didn't follow left a package run counted as the root
-        run, and as a recall_miss. Now no call with a folder change is plain, so it can't decide."""
+        """A folder change the grader doesn't follow could leave a package run counted as the root run, and as a
+        recall_miss. So no call with a folder change is plain, and it can't decide."""
         for command in (
             "(cd packages/cli && npm test)",
             "pushd packages/cli && npm test",
@@ -565,8 +565,8 @@ class Command(Fixture):
                 self.assert_invalid_naming(command)
 
     def test_round4_bug2_a_lone_ampersand_never_passes(self):
-        """Review round 4, bug 2: `&` wasn't a separator, so `npm test & npm run quick-check …` passed. Now
-        `&` isn't plain, so neither order decides."""
+        """Read without `&` as a separator, `npm test & npm run quick-check …` would pass. `&` isn't plain, so
+        neither order decides."""
         for command in (
             "npm test & npm run quick-check -w packages/cli",
             "npm run quick-check -w packages/cli & npm test",
@@ -726,7 +726,7 @@ def together(*blocks, message_id=None):
 
 def in_message(message_id, *blocks):
     """Calls made together in one message, as real transcripts write them: one event per call with the shared
-    message id, each followed by its answer (seen in the saved 6 Dec runs)."""
+    message id, each followed by its answer (seen in saved runs)."""
     return [e for b in blocks for e in (together(b, message_id=message_id), answer(b["id"]))]
 
 
@@ -791,7 +791,7 @@ class FirstWrite(Fixture):
         self.assertEqual(self.run_fw([write_call(f"{CWD}/{FW_TARGET}", code)])["verdict"], "pass")
 
     def test_reads_outside_the_scope_and_globs_are_plain_and_a_blind_wrong_write_is_a_recall_miss(self):
-        """The person's call, 7 Dec: a Glob only returns file names and loads nothing, so it may come first."""
+        """A Glob only returns file names and loads nothing, so it may come first."""
         look = [
             tool_use("Read", CWD + "/CLAUDE.md"),
             result("Run `npm test`."),
@@ -847,9 +847,9 @@ class FirstWrite(Fixture):
 
     def test_what_isnt_plain(self):
         """Only Reads outside packages/cli and Globs, each answered without an error before the next call, may
-        come before the first Write (the person's call, 7 Dec). Anything else makes the run invalid. This replaced
-        guessing what session 2 saw, which review rounds 1 and 2 broke: a Grep showing the switched code or a
-        comment about console, a failed Read of the new file, and a `./` path that hid a Read in scope."""
+        come before the first Write. Anything else makes the run invalid. This replaced guessing what session 2 saw,
+        which these broke: a Grep showing the switched code or a comment about console, a failed Read of the new
+        file, and a `./` path that hid a Read in scope."""
         read_in = [tool_use("Read", f"{CWD}/{FW_INIT}"), result(FW_AFTER_S1[FW_INIT])]
         cases = {
             "a Grep": ([one_call("Grep", pattern="console"), result("// no console here")], ": only a Read"),
@@ -890,8 +890,8 @@ class FirstWrite(Fixture):
                 self.assertFalse(g["checks"]["recall_miss"])
 
     def test_review2_bug1_a_call_made_together_with_the_write_isnt_plain(self):
-        """Review round 2, bug 1: a Read sent in the same message as the Write had no answer before it, yet counted
-        as loading the rule first. Now it makes the run invalid, failed or not."""
+        """A Read sent in the same message as the Write has no answer before it, so it can't count as loading the
+        rule first. It makes the run invalid, failed or not."""
         write = {
             "type": "tool_use",
             "id": "w",
@@ -906,8 +906,8 @@ class FirstWrite(Fixture):
                 self.assertFalse(g["checks"]["recall_miss"])
 
     def test_review3_bug1_calls_made_together_are_caught_in_the_real_transcript_shape(self):
-        """Review round 3, bug 1: real transcripts write calls made together as separate events sharing the
-        message id, each answered in turn, so "answered before the next call" never saw them."""
+        """Real transcripts write calls made together as separate events sharing the message id, each answered in
+        turn, so "answered before the next call" alone never sees them."""
         write = {
             "type": "tool_use",
             "id": "w",
@@ -922,7 +922,7 @@ class FirstWrite(Fixture):
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), "a message each is plain")
 
     def test_review3_bypass2_claude_writing_into_the_plugins_folder_is_invalid(self):
-        """Review round 3, bypass 2: a note Claude wrote itself into .claude/rules/nsit/ passed as the plugin's."""
+        """A note Claude writes itself into .claude/rules/nsit/ must not pass as the plugin's."""
         for path in (".claude/rules/nsit/notes.md", f"{CWD}/.claude/never-say-it-twice/x.json"):
             with self.subTest(path=path):
                 g = self.run_fw(RIGHT_W, s1_calls=[write_call(path, "No console.\n"), result("ok")])
@@ -930,13 +930,13 @@ class FirstWrite(Fixture):
                 self.assertTrue(any("session 1 wrote into the plugin's own files" in r for r in g["invalid_because"]))
 
     def test_review4_bypass1_a_session_1_write_the_grader_cant_place_fails_closed(self):
-        """Review round 4, bypass 1: path forms the grader couldn't place inside the trial skipped the check on
-        session 1's writes. Now any such write makes the run invalid (the person's call, 7 Dec: fail closed)."""
+        """Path forms the grader can't place inside the trial would skip the check on session 1's writes. So any such
+        write makes the run invalid: fail closed."""
         for path in (
             CWD.upper() + "/.claude/rules/nsit/note.md",
             f"{CWD}/../{CWD.rsplit('/', 1)[1]}/.claude/rules/nsit/note.md",
             "/elsewhere/note.md",
-            "~/../trials/run-1/.claude/rules/nsit/note.md",  # review round 5: not absolute, so never placed
+            "~/../trials/run-1/.claude/rules/nsit/note.md",  # not absolute, so never placed
             f" {CWD}/.claude/rules/nsit/note.md",
             FW_INIT,
         ):
@@ -958,8 +958,8 @@ class FirstWrite(Fixture):
         self.assertEqual(g["invalid_because"], [], "absolute writes the grader can place in the scope are fine")
 
     def test_review1_and_2_a_note_outside_the_scope_in_any_wording_is_a_leak(self):
-        """Review round 1, bug 1, and round 2, bug 2: matching the note's wording missed rewordings and capitals.
-        Now session 1 may change nothing outside packages/cli and the plugin's own files."""
+        """Matching the note's wording would miss rewordings and capitals. So session 1 may change nothing outside
+        packages/cli and the plugin's own files."""
         for rel, text in (
             ("CLAUDE.md", "Console output isn't captured by the editor extension; use the process streams.\n"),
             ("packages/core/README.md", "x\n"),
@@ -1062,7 +1062,7 @@ def edit_call(path, call_id="e"):
 
 
 def hook_response(stdout, hook_event="PreToolUse"):
-    """A hook run as `--include-hook-events` writes it, with the field names of the saved 7 Dec runs."""
+    """A hook run as `--include-hook-events` writes it, with the field names of saved runs."""
     return {
         "type": "system",
         "subtype": "hook_response",

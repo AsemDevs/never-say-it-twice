@@ -1,6 +1,6 @@
 """The project walk (expiry.Files): its time budget is its only limit, and a walk that runs out of time is logged
-as checks skipped (the person, 8 Dec: a project with 24,000 files, most in `.next` and `vendor`, had a stale
-CLAUDE.md line go unflagged because of a 20,000 file cap, while the walk itself took about 0.02 s)."""
+as checks skipped (a real project with 24,000 files, most in `.next` and `vendor`, had a stale CLAUDE.md line
+go unflagged because of a 20,000 file cap, while the walk itself took about 0.02 s)."""
 
 import io
 import json
@@ -28,7 +28,7 @@ class Walk(unittest.TestCase):
             f.write(text)
 
     def build_folders(self):
-        """The person's shape: most files in a build folder and a vendor folder, and folders the walk reaches after
+        """That project's shape: most files in a build folder and a vendor folder, and folders the walk reaches after
         them (the old cap was checked as each folder was entered)."""
         for folder, count in ((".next/cache", MANY // 2), ("vendor/lib", MANY - MANY // 2 - 1), ("vendor/zz", 1)):
             os.makedirs(os.path.join(self.root, folder))

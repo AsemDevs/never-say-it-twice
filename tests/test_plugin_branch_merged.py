@@ -1,7 +1,7 @@
 """`branch-merged:<name>` ends a rule by itself when main holds the branch's own work, by a fast-forward or a merge
-commit (the person's call, 7 Dec, replacing "yes A"). A branch with no commits of its own never counts; the plugin
-asks only when it can't tell. The proof of a branch's own work is a commit that only the branch reaches, recorded
-while the branch is seen outside main (DECISIONS §9)."""
+commit. A branch with no commits of its own never counts; the plugin asks only when it can't tell. The proof of a
+branch's own work is a commit that only the branch reaches, recorded while the branch is seen outside main (DECISIONS,
+"When a rule ends")."""
 
 import os
 
@@ -52,7 +52,7 @@ class Merged(Repo):
         self.assertEqual(reason, "branch `new-orders` is merged into main")
 
     def test_the_reason_names_the_branch_it_was_merged_into(self):
-        """A real project (8 Dec): the reason said main on a repo whose branch is master."""
+        """The reason must not say main on a repo whose branch is master."""
         self.repo(base="master")
         self.checkout("new-orders", new=True)
         self.commit("b.txt", "two\n")
@@ -62,7 +62,7 @@ class Merged(Repo):
         self.assertEqual(self.check(self.observe(record)), ("met", "branch `new-orders` is merged into master"))
 
     def test_a_main_branch_name_that_could_break_the_reason_is_not_written(self):
-        """Slice 3's landing review (8 Dec): a remote's default branch name went into the reason unchecked."""
+        """A remote's default branch name must not go into the reason unchecked."""
         record = self.own_work()
         tip = git(self.root, "rev-parse", "new-orders").strip()
         git(self.root, "update-ref", "refs/remotes/origin/we`ird", tip)
@@ -127,14 +127,14 @@ class NeverCounts(Repo):
         self.assertEqual(self.check(self.observe(record))[0], "not met")
 
     def test_merged_into_what_is_checked_out_is_not_main(self):
-        # review of job 2: HEAD counted as a target, so a stacked branch merged into the one above it read as merged
+        # if HEAD counted as a target, a stacked branch merged into the one above it would read as merged
         record = self.own_work()
         self.checkout("stack", new=True)
         self.merge("new-orders")
         self.assertEqual(self.check(self.observe(record))[0], "not met")
 
     def test_a_branch_cut_from_another_branch_with_no_commits_never_ends_by_itself(self):
-        # review of job 2: a base outside main; when the base lands in main the branch has no work of its own there
+        # a base outside main; when the base lands in main the branch has no work of its own there
         self.repo()
         self.checkout("develop", new=True)
         self.commit("d.txt", "develop's work\n")
@@ -158,7 +158,7 @@ class NeverCounts(Repo):
         self.assertEqual(self.check(self.observe(record))[0], "ask")
 
     def test_a_catch_up_merge_and_a_fast_forward_dont_end_an_untouched_branch(self):
-        # review of job 2: main fast-forwarded through a branch that had merged main in
+        # main fast-forwarded through a branch that had merged main in
         self.repo()
         git(self.root, "branch", "new-orders")
         record = self.observe()
@@ -174,10 +174,10 @@ class NeverCounts(Repo):
 
 
 class ReviewFindings(Repo):
-    """The review's findings, each pinned."""
+    """Edge cases, each pinned."""
 
     def test_a_branch_cut_from_a_teammates_namesake_has_no_proof(self):
-        # bypass: `*/new-orders` also matched origin/alice/new-orders, so alice's commit read as this branch's work
+        # `*/new-orders` also matches origin/alice/new-orders, so alice's commit must not read as this branch's work
         self.repo()
         self.checkout("alice", new=True)
         self.commit("b.txt", "alice's work\n")
@@ -191,7 +191,7 @@ class ReviewFindings(Repo):
         self.assertNotEqual(self.check(self.observe(record))[0], "met")
 
     def test_a_branch_named_with_its_remote_ends_once_merged(self):
-        # bug: the tracked ref itself was never left out, so no proof was ever found
+        # the tracked ref itself is left out, or no proof is ever found
         self.repo()
         self.checkout("feat", new=True)
         self.commit("b.txt", "two\n")
@@ -205,7 +205,7 @@ class ReviewFindings(Repo):
         self.assertEqual(self.check(record, until="branch-merged:origin/feat")[0], "met")
 
     def test_a_catch_up_merge_is_not_work_of_its_own(self):
-        # note: a fresh branch that merged main in with --no-ff, then main fast-forwarded to it
+        # a fresh branch that merged main in with --no-ff, then main fast-forwarded to it
         self.repo()
         git(self.root, "branch", "new-orders")
         record = self.observe()
@@ -219,7 +219,7 @@ class ReviewFindings(Repo):
         self.assertNotEqual(self.check(self.observe(record))[0], "met")
 
     def test_the_store_keeps_only_a_branch_record(self):
-        # note: the store never trusts its caller
+        # the store never trusts its caller
         root = self.root
         store.write_file(os.path.join(root, store.STATE_FILE), '{"rules": {"r1": {"until": "x"}}}\n')
         ok = {"seen": "a" * 40, "proof": None, "outside": False}
@@ -250,7 +250,7 @@ class CantTell(Repo):
         self.assertEqual(self.check(self.observe(record))[0], "ask")
 
     def test_a_branch_gone_whose_proof_commit_isnt_in_this_clone_is_asked_about(self):
-        # landing review: a record shared through a committed .claude/, or a proof commit pruned after `branch -D`,
+        # a record shared through a committed .claude/, or a proof commit pruned after `branch -D`,
         # names a commit this clone lacks; git can tell it isn't in main, so the rule is asked about, never silent
         record = self.own_work()
         git(self.root, "branch", "-D", "new-orders")

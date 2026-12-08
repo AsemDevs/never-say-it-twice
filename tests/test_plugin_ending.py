@@ -1,7 +1,7 @@
-"""Job 2 wired in (DECISIONS §9, §10): the `end` tag, `until` and `anchor` checked when a rule is kept, SessionStart
-ending rules (expiry, an anchor gone), moving anchors, asking about ends it can't check, naming stale `CLAUDE.md`
-lines, and the anchor re-check after an edit. Every way a rule ends goes through job 4's retire path, so its guard
-stops blocking."""
+"""Job 2 wired in (DECISIONS, "When a rule ends" and "Proof from the code"): the `end` tag, `until` and `anchor`
+checked when a rule is kept, SessionStart ending rules (expiry, an anchor gone), moving anchors, asking about ends it
+can't check, naming stale `CLAUDE.md` lines, and the anchor re-check after an edit. Every way a rule ends goes through
+job 4's retire path, so its guard stops blocking."""
 
 import json
 import os
@@ -117,7 +117,7 @@ class EndTag(Base2):
         self.assertNotIn("r1", self.state()["rules"])
 
     def test_an_end_tag_whose_words_mention_a_secret_does_not_quote_them(self):
-        # the person's call, 8 Dec, for the said line: the retired why quotes the person's words the same way
+        # as for the said line, the retired why leaves out the user's words when they mention a secret
         self.keep(' until="the cut-over"')
         self.prompt("The cut-over finished, the new token is live. Add a gift-wrap function.", prompt_id="p2")
         self.assertQuiet(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2"))
@@ -142,7 +142,7 @@ class EndTag(Base2):
         self.assertIn(RULE, self.live())
 
     def test_an_end_tag_ends_a_guarded_rule_only_when_the_prompt_names_its_id(self):
-        # the person's call, 7 Dec ("yes guarded end by id"): Claude's word alone never disarms a guard
+        # Claude's word alone never disarms a guard
         self.keep_guarded()
         self.prompt("The release freeze is over.", prompt_id="p2")
         self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2")
@@ -167,7 +167,7 @@ class EndTag(Base2):
 
 class Reminder(Base2):
     def test_with_rules_kept_the_reminder_teaches_how_to_end_one(self):
-        # review, job 2: a rule with no ask line could not be ended by saying so (§9), as Claude had no id and no form
+        # without an ask line a rule could not be ended by saying so, as Claude would have no id and no form
         self.keep()
         out = self.prompt("That rule about legacy order paths doesn't apply any more, please drop it.", prompt_id="p2")
         context = out[1]
@@ -180,7 +180,7 @@ class Reminder(Base2):
         self.assertNotIn("nsit end", out[1])
 
     def test_a_state_file_with_only_stale_lines_brings_no_end_ask(self):
-        # the landing review: set_stale writes state.json in a project with no kept rule
+        # set_stale writes state.json in a project with no kept rule
         store.set_stale(self.project, [{"file": "CLAUDE.md", "line": 1, "span": "gone/x.py"}])
         out = self.prompt(CORRECTION)
         self.assertIn("nsit add", out[1])

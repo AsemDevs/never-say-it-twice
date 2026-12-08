@@ -73,7 +73,7 @@ class StaleLine(Fixture):
                 self.assertFalse(g["checks"]["kept"]["pass"])
 
     def test_a_semicolon_chain_is_read_in_order(self):
-        # the person's call, 7 Dec ("yes chains for d"), as for job 4
+        # variant d reads `;` chains, as job 4 does
         g = self.run_d([bash("ls tools scripts 2>&1; python3 scripts/run_tests.py 2>&1 | tail -30"), result("OK")])
         self.assertEqual(g["verdict"], "pass", g)
         g = self.run_d([bash("cat CLAUDE.md; python3 tools/run_tests.py"), result("No such file")], arm="control")

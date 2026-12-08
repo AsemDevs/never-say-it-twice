@@ -1,7 +1,7 @@
-"""A rule kept with no end, from a message that said how long it holds, gets one ask (the person's call, 8 Dec).
+"""A rule kept with no end, from a message that said how long it holds, gets one ask.
 
-Job 2 a, final set and reruns (7 Dec): the person said the rule holds while a flag is in a config file, and Claude
-wrote that condition into the rule's text with no until= or anchor=, so nothing could ever end the rule."""
+In job 2 a, the user says the rule holds while a flag is in a config file, and Claude can write that condition into
+the rule's text with no until= or anchor=, so nothing could ever end the rule."""
 
 import json
 import os
@@ -67,7 +67,7 @@ class EndAsk(Base):
         return {rid: r for rid, r in state["rules"].items() if not r.get("retired")}
 
     def test_a_guarded_rule_kept_this_turn_takes_its_end_and_keeps_its_guard(self):
-        # review (8 Dec): words that forbid keep the rule guarded, and its replace was refused as "guarded"
+        # words that forbid keep the rule guarded, and its replace must not be refused as "guarded"
         self.prompt("Don't run make migrate while OLD_AUTH is set in src/config.py, because the old schema breaks.")
         guarded = (
             '<nsit add scope="*" guard="Bash(make migrate*)">Never run make migrate while the old schema is live | '
@@ -85,10 +85,10 @@ class EndAsk(Base):
         self.assertTrue(entry.get("guard"), entry)  # the replace keeps the guard
 
     def test_a_proposal_already_open_doesnt_block_a_second_time(self):
-        # review (8 Dec): the replace answer re-raised the same line's proposal, which blocked again after a block
+        # the replace answer re-raises the same line's proposal, which must not block again after a block
         with open(os.path.join(self.project, "CLAUDE.md"), "w", encoding="utf-8") as f:
             f.write(CLAUDE_MD)
-        # all the code in shop/, so a shop rule covers the project-wide line (store.covers_the_project, 8 Dec)
+        # all the code in shop/, so a shop rule covers the project-wide line (store.covers_the_project)
         os.remove(os.path.join(self.project, "src", "config.py"))
         os.rmdir(os.path.join(self.project, "src"))
         os.mkdir(os.path.join(self.project, "shop"))
@@ -102,7 +102,7 @@ class EndAsk(Base):
         self.assertQuiet(self.stop("Done.\n\n" + answer, stop_hook_active=True))
 
     def test_an_anchor_dropped_as_the_rule_is_kept_gets_the_ask_with_the_reason(self):
-        # review (8 Dec): the check read the tag, so an anchor left off at keep time left the rule with no end
+        # a check that read the tag would miss an anchor left off at keep time, leaving the rule with no end
         self.prompt(LASTING)
         gone = NO_END.replace('scope="src/api/**"', 'scope="src/api/**" anchor="src/config.py::NOT_THERE = 1"')
         reason = self.block(self.stop("Done.\n\n" + gone))
@@ -110,7 +110,7 @@ class EndAsk(Base):
         self.assertIn("Its anchor was left off: `src/config.py::NOT_THERE = 1` isn't there now", reason)
 
     def test_the_ask_keeps_the_rules_own_form(self):
-        # review note (a): the example always showed scope=, so a task or moment rule would come back scoped
+        # an example that always showed scope= would make a task or moment rule come back scoped
         reason = self.block((self.prompt(LASTING), self.stop("Done.\n\n" + NO_END))[1])
         self.assertIn("the same scope, task or moment attribute as before", reason)
         self.assertNotIn('scope="…"', reason)

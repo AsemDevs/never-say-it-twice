@@ -1,8 +1,7 @@
-"""A shell write into a guarded folder (job 6; the person's call, 8 Dec: "check what changed in the blocked folder
-after the shell call and tell claude right then"). The command text is never read for its targets: the guarded
-folders are listed before the call and compared after it. Claude is told what changed and asked to undo only what it
-wrote by hand: a generated file must not be deleted (the person, 8 Dec). A tag's `allow` is not read: it was dropped
-after its last fix check (the person's call, 8 Dec)."""
+"""A shell write into a guarded folder (job 6): what changed in the guarded folder is checked after the shell call and
+Claude is told right then. The command text is never read for its targets: the guarded folders are listed before the
+call and compared after it. Claude is told what changed and asked to undo only what it wrote by hand: a generated
+file must not be deleted. A tag's `allow` is not read: it was dropped."""
 
 from __future__ import annotations
 
@@ -17,8 +16,8 @@ from test_plugin_hooks import Base
 RULE = "Never write files under prisma/migrations by hand: generate them with prisma migrate dev"
 CORRECTION = "No, never write files under prisma/migrations by hand. " + WHY + "."
 TAG = f'<nsit add scope="prisma/migrations/**" guard="Edit(prisma/migrations/**)">{RULE} | why: {WHY}</nsit>'
-# the person names the tool that writes there (the person's words, 8 Dec: "prisma migrate dev also writes there");
-# a tag that still carries `allow` keeps none of it
+# the person names the tool that writes there ("prisma migrate dev also writes there"); a tag that still carries
+# `allow` keeps none of it
 ALLOW_PROMPT = CORRECTION + " prisma migrate dev also writes there and that one is fine."
 ALLOW_TAG = (
     '<nsit add scope="prisma/migrations/**" guard="Edit(prisma/migrations/**)" allow="Bash(npx prisma migrate dev*)">'
@@ -77,7 +76,7 @@ class ShellWatch(Base):
         return json.loads(out)["hookSpecificOutput"]["additionalContext"]
 
     def test_a_file_made_with_mkdir_and_cat_is_told_right_then(self):
-        # the person's case, 8 Dec: the folder was blocked, and the migration was made through the shell
+        # the folder is blocked, and the migration is made through the shell
         self.assertQuiet(self.keep())
         cmd = (
             "mkdir -p prisma/migrations/20261208_add_users && cat > prisma/migrations/20261208_add_users/migration.sql"
@@ -85,14 +84,14 @@ class ShellWatch(Base):
         said = self.told(self.shell(cmd, self.migration))
         for part in ("r1", RULE, "prisma/migrations/20261208_add_users/migration.sql", "added"):
             self.assertIn(part, said)
-        # no blind undo: only what Claude wrote by hand, and a generated file stays (the person, 8 Dec)
+        # no blind undo: only what Claude wrote by hand, and a generated file stays
         self.assertIn("If you wrote them yourself", said)
         self.assertIn("leave them", said)
         self.assertIn("shell write under r1", self.log())
 
     def test_a_shell_write_is_told_with_the_same_override_line_as_a_blocked_edit(self):
-        # the person's case, 8 Dec: they asked for an append with echo and confirmed it; the Edit tool refuses the same
-        # words until `nsit allow r1`, "the message after a shell write should hold the same line"
+        # an append with echo, asked for and confirmed: the Edit tool refuses the same words until `nsit allow r1`,
+        # so the message after a shell write holds the same line
         self.keep()
         path = self.migration("1_init/migration.sql")
         edit = {
@@ -130,11 +129,11 @@ class ShellWatch(Base):
 
         said = self.told(self.shell("sh fix.sh", change))
         self.assertIn("changed `prisma/migrations/1_init/migration.sql`", said)
-        # names are never written to disk before the call, so a removed file is counted, not named (review, 8 Dec)
+        # names are never written to disk before the call, so a removed file is counted, not named
         self.assertIn("removed 1 file", said)
 
     def test_the_listing_on_disk_holds_no_file_names(self):
-        # review, 8 Dec: a name the scrubber would change was written raw into the session's data folder
+        # a name the scrubber would change must not be written raw into the session's data folder
         self.keep()
         self.migration("1_init/migration.sql")
         payload = {
@@ -178,7 +177,7 @@ class ShellWatch(Base):
         self.assertIn("added `prisma/migrations/x.sql`", self.told(self.shell("ln -s ../elsewhere.sql x", link)))
 
     def test_a_check_guard_is_not_watched(self):
-        # review, 8 Dec: a check guard (job 5) is broken only by an edit adding its text, which a listing can't see
+        # a check guard (job 5) is broken only by an edit adding its text, which a listing can't see
         self.keep()
         state_path = os.path.join(self.project, store.STATE_FILE)
         state = self.state()
@@ -206,8 +205,7 @@ class ShellWatch(Base):
         self.assertQuiet(self.shell("cat > prisma/schema.prisma", elsewhere))
 
     def test_a_tools_write_is_told_and_its_files_are_left(self):
-        # `allow` was dropped (the person's call, 8 Dec: "if its check finds anything, send the shell check without
-        # allow"), so prisma migrate dev's write is told too, and Claude is asked to leave generated files
+        # `allow` was dropped, so prisma migrate dev's write is told too, and Claude is asked to leave generated files
         self.keep(ALLOW_TAG, ALLOW_PROMPT)
         self.assertNotIn("allow", self.state()["rules"]["r1"])
         said = self.told(self.shell("npx prisma migrate dev --name add_users", self.migration))
@@ -260,7 +258,7 @@ class Listing(tg.Project):
         self.assertEqual(sorted(listing), ["b.sql", "db/a.sql"])
 
     def test_a_glob_with_no_folder_hides_no_other_guards_folder(self):
-        # review, 8 Dec: `**/*.sql` dropped every other base, and the project walk skips `.claude/`
+        # `**/*.sql` must not drop every other base: the project walk skips `.claude/`
         self.touch("db/a.sql")
         self.touch(".claude/settings.json")
         listing, complete = shellwatch.listing(self.root, ["**/*.sql", ".claude/settings.json/**"], 5.0)
@@ -268,7 +266,7 @@ class Listing(tg.Project):
         self.assertEqual(len(listing), 2)
 
     def test_a_guarded_folder_or_file_that_is_a_link_is_read_through_it(self):
-        # the fix check, 8 Dec: listing the link alone hid every write through it
+        # listing the link alone would hide every write through it
         self.touch("shared/migrations/1/m.sql")
         os.makedirs(self.path("prisma"))
         os.symlink(self.path("shared/migrations"), self.path("prisma/migrations"))
@@ -289,7 +287,7 @@ class Listing(tg.Project):
         self.assertEqual(shellwatch.changes(shellwatch.digests(before, g), after, g)[1], [".claude/settings.json"])
 
     def test_a_brace_guard_walks_each_of_its_folders(self):
-        # slice 3's landing review, 8 Dec: `{.github/workflows,.claude}/**` had no folder, so `.claude` was skipped
+        # `{.github/workflows,.claude}/**` has no single folder; read as none, `.claude` would be skipped
         self.touch(".claude/settings.json")
         self.touch(".github/workflows/ci.yml")
         self.touch("src/app.py")
@@ -298,7 +296,7 @@ class Listing(tg.Project):
         self.assertEqual(sorted(listing), [".claude/settings.json", ".github/workflows/ci.yml"])
 
     def test_a_skipped_folder_the_guard_names_is_walked(self):
-        # slice 3's landing review: `**/node_modules/**` walked the project, which skips node_modules
+        # a plain walk of the project for `**/node_modules/**` would skip node_modules
         self.touch("node_modules/x/a.js")
         self.touch("web/node_modules/y/b.js")
         self.touch("src/app.js")

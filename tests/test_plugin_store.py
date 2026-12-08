@@ -1,4 +1,5 @@
-"""The rule store: §8 rule files, ids, raw state.json (§7), exact-duplicate refusal, safe text, secrets."""
+"""The rule store: rule files (DECISIONS, "Rule format"), ids, raw state.json (DECISIONS, "One place for each fact"),
+exact-duplicate refusal, safe text, secrets."""
 
 from __future__ import annotations
 
@@ -277,7 +278,7 @@ class Refusals(Base):
         self.assertFalse(os.path.exists(os.path.join(self.root, ".claude/rules/nsit")))
 
     def test_a_scope_with_a_space_in_a_folder_name_is_kept(self):
-        """The person (8 Dec): `src/my api/**` was refused as an unsafe scope."""
+        """`src/my api/**` must not be refused as an unsafe scope."""
         [r] = store.add(self.root, [item(scope=["src/my api/**"])], TODAY)
         self.assertTrue(r["ok"], r)
 
@@ -350,8 +351,8 @@ class SourceName(Base):
                 self.assertIn("(you, 2026-12-06)", self.source(who))
 
     def test_words_that_mention_a_secret_are_not_quoted(self):
-        # the person's call, 8 Dec: "when my words mention a password, token, key or secret, don't quote them in the
-        # said line at all, keep who and when"; then "send the said line change alone … with no value cutting"
+        # when the user's words mention a password, token, key or secret, the said line doesn't quote them at all,
+        # but keeps who and when; no value is cut out of the words instead
         for said in [
             "the staging password is hunter2, always export it as DB_PASS",
             "the token is kept in the keychain",

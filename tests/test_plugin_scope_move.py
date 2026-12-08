@@ -1,7 +1,7 @@
-"""The scope moves with the anchor (DECISIONS §10): when a rule's anchor is found in another file, the new place
-joins the rule's `paths:` scope. An old glob leaves it only when it matches no file on disk any more, so a wrong
-move (the first file holding the literal may be a caller, a test or a comment) only widens where the rule loads,
-never drops it from where it still applies."""
+"""The scope moves with the anchor (DECISIONS, "Proof from the code"): when a rule's anchor is found in another
+file, the new place joins the rule's `paths:` scope. An old glob leaves it only when it matches no file on disk any
+more, so a wrong move (the first file holding the literal may be a caller, a test or a comment) only widens where
+the rule loads, never drops it from where it still applies."""
 
 import os
 import unittest
@@ -61,7 +61,7 @@ class MovedScope(unittest.TestCase):
         )
 
     def test_a_namesake_in_another_folder_adds_the_file_only(self):
-        # review: a file name that repeats (index.ts, config.py) isn't a renamed folder
+        # a file name that repeats (index.ts, config.py) isn't a renamed folder
         on_disk = ["src/api/other.ts"]
         self.assertEqual(
             moved(["src/api/**"], "src/api/index.ts", "src/index.ts", on_disk), ["src/api/**", "src/index.ts"]
@@ -103,7 +103,7 @@ class MovedScope(unittest.TestCase):
     def test_a_new_path_that_isnt_a_safe_glob_keeps_the_scope(self):
         self.assertIsNone(moved(["src/api/**"], "src/api/client.ts", "../outside/client.ts"))
 
-    # The landing review's two bugs: each left a rule loading nowhere near its code.
+    # Two ways a move could leave a rule loading nowhere near its code.
     def test_a_folder_anchor_keeps_the_scope(self):
         # `src/api/**` matched the folder `src/api` itself, and the scope became the bare path `lib/api`
         self.assertIsNone(moved(["src/api/**"], "src/api", "lib/api"))
@@ -182,7 +182,7 @@ class ScopeMoves(Base2):
         self.assertEqual(self.state()["rules"]["r1"]["file"], rel)
 
     def test_a_moved_folder_anchor_leaves_the_rule_where_it_was(self):
-        # the landing review: an anchor with no `::` can be a folder
+        # an anchor with no `::` can be a folder
         self.write("src/api/v1/client.ts", "export function retryFetch() {}\n")
         self.prompt(PROMPT)
         self.stop(

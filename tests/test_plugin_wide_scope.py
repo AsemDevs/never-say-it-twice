@@ -1,9 +1,9 @@
-"""A folder rule kept wider than the session's work gets one ask (the person's call, 8 Dec).
+"""A folder rule kept wider than the session's work gets one ask.
 
-Job 3, final set and reruns (8 Dec): in 7 runs the person's remark named one part of a folder, the session changed
-files only in that subfolder, and Claude kept the rule for the whole parent folder, which also covers sibling folders
-the remark never named. The sign the Stop hook can read: the scope's fixed folder holds every file the session changed
-only inside its subfolders, and has other subfolders the session didn't touch."""
+In job 3, the user's remark can name one part of a folder, the session change files only in that subfolder, and
+Claude keep the rule for the whole parent folder, which also covers sibling folders the remark never named. The
+sign the Stop hook can read: the scope's fixed folder holds every file the session changed only inside its
+subfolders, and has other subfolders the session didn't touch."""
 
 import json
 import os
@@ -74,9 +74,8 @@ class WideScope(Base):
         self.assertEqual(entry["scope"], ["app/payments/**"])
 
     def test_the_ask_offers_the_task_form_for_a_kind_of_work(self):
-        # Job 3 scope b, full set on 893e5bc: all 3 runs answered "a kind of work, not a folder" and kept the folder
-        # rule, since the ask offered only a narrower folder or the whole one (the person's call, 8 Dec: "add the task
-        # option to the wide scope ask")
+        # Job 3 scope b: Claude can answer "a kind of work, not a folder" and still keep the folder rule when the ask
+        # offers only a narrower folder or the whole one, so the ask offers the task form too
         reason = self.keep("app/**", "app/payments/charge.py")
         self.assertIn('<nsit replace="r1" task="', reason)
         self.assertIn("kind of work", reason)
@@ -138,7 +137,7 @@ class WideScope(Base):
         self.assertNotIn(odd, self.log())
 
     def test_the_end_ask_alone_goes_out_for_a_rule_that_gets_both(self):
-        """Review, 8 Dec: two replace asks for one rule in one block; answering both lost one of them silently."""
+        """Two replace asks for one rule in one block: answering both would lose one of them silently."""
         lasting = CORRECTION + " That holds until the bank migration ships."
         self.edit("app/payments/charge.py")
         self.prompt(lasting)
@@ -147,7 +146,7 @@ class WideScope(Base):
         self.assertNotIn("rule r1 was kept for `app/**`", reason)
 
     def test_a_fixed_folder_two_levels_deep_is_asked_about(self):
-        """Review, 8 Dec: the whole base was checked as one folder name, so `src/books/**` never fired."""
+        """Checking the whole base as one folder name would mean `src/books/**` never fires."""
         for rel in ("src/books/sales/x.py", "src/books/reports/y.py"):
             os.makedirs(os.path.dirname(os.path.join(self.project, rel)), exist_ok=True)
             with open(os.path.join(self.project, rel), "w", encoding="utf-8") as f:
@@ -157,21 +156,21 @@ class WideScope(Base):
         self.assertIn("`src/books/reports/`", reason)
 
     def test_only_a_whole_folder_glob_is_asked_about(self):
-        """Review, 8 Dec: a glob with more after the wildcard was offered as folder/** and lost that part."""
+        """A glob with more after the wildcard, offered as folder/**, would lose that part."""
         for scope in ("app/**/*.py", "app/*/handlers/**", "app/*"):
             with self.subTest(scope=scope):
                 self.setUp()
                 self.assertIsNone(self.keep(scope, "app/payments/charge.py"))
 
     def test_no_ask_for_a_rule_with_an_end_or_an_anchor(self):
-        """Review, 8 Dec: a replace takes its end only from the new tag, so the answer would drop it."""
+        """A replace takes its end only from the new tag, so the answer would drop it."""
         for extra in (' until="the bank migration ships"', ' anchor="app/util.py::x = 1"'):
             with self.subTest(extra=extra):
                 self.setUp()
                 self.assertIsNone(self.keep("app/**", "app/payments/charge.py", extra=extra))
 
     def test_no_ask_for_a_guarded_rule(self):
-        """Review, 8 Dec: a replace keeps the old guard as it was, so a narrowed rule would still block wide."""
+        """A replace keeps the old guard as it was, so a narrowed rule would still block wide."""
         self.edit("app/payments/charge.py")
         self.prompt("Don't edit the generated files in app, because they're rebuilt on deploy.")
         guarded = tag("app/**", ' guard="Edit(app/**/generated/**)"')
@@ -179,7 +178,7 @@ class WideScope(Base):
         self.assertNotIn("was kept for `app/**`", reason or "")
 
     def test_no_ask_for_a_rule_with_several_globs(self):
-        """Review, 8 Dec: the narrowed scope dropped the other globs."""
+        """A narrowed scope would drop the other globs."""
         os.makedirs(os.path.join(self.project, "lib"))
         self.assertIsNone(self.keep("app/**, lib/**", "app/payments/charge.py"))
 
@@ -190,7 +189,7 @@ class WideScope(Base):
             self.assertNotIn("ghp_", f.read())
 
     def test_a_full_list_is_never_taken_as_the_whole_work(self):
-        """Review, 8 Dec: after the cap, a later file outside the subfolder couldn't stop the ask."""
+        """After the cap, a later file outside the subfolder must still stop the ask."""
         os.makedirs(os.path.join(self.data, "sessions"), exist_ok=True)
         full = [f"app/payments/f{i}.py" for i in range(500)]
         with open(os.path.join(self.data, "sessions", "s1.touched.json"), "w", encoding="utf-8") as f:

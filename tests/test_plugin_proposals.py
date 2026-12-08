@@ -1,6 +1,7 @@
-"""Proposals for hand-written lines (DECISIONS §14; job 5): raised when a kept rule contradicts a CLAUDE.md line, or
-from job 2's stale lines; shown, then applied by a short yes right after, `accept N`, or Claude's own Edit in the
-turn it was raised; `reject N` keeps the line and ends the rule that contradicted it."""
+"""Proposals for hand-written lines (DECISIONS, "Hand-written CLAUDE.md and rules"; job 5): raised when a kept rule
+contradicts a CLAUDE.md line, or from job 2's stale lines; shown, then applied by a short yes right after,
+`accept N`, or Claude's own Edit in the turn it was raised; `reject N` keeps the line and ends the rule that
+contradicted it."""
 
 import json
 import os
@@ -66,8 +67,8 @@ class Raise(Project):
         )
 
     def test_a_replace_while_it_is_pending_moves_it_to_the_new_rule_and_turn(self):
-        # found in review: the reused proposal stayed tied to the retired rule and its turn, so it closed as "rule r1
-        # has ended" and the new rule's contradiction was left with no proposal
+        # a reused proposal left tied to the retired rule and its turn would close as "rule r1 has ended" and leave
+        # the new rule's contradiction with no proposal
         self.raise_one("p1")
         [r2] = store.add(
             self.root,
@@ -226,8 +227,8 @@ class Deny(Project):
         self.assertIsNone(proposals.deny_reason(self.root, "Edit", other, "p2"))
 
     def test_an_edit_across_the_line_s_edge_is_denied_too(self):
-        # found in review: an old text holding the end of the line before (or the start of the next) and part of
-        # the pending line was neither the whole line nor inside it, so it went through
+        # an old text holding the end of the line before (or the start of the next) and part of the pending line is
+        # neither the whole line nor inside it, so it could go through
         self.write("CLAUDE.md", CLAUDE_MD + "- Keep it short.\n")
         self.raise_one("p1")
         for old, new in (
@@ -253,8 +254,8 @@ class Deny(Project):
         )
 
     def test_keeping_the_line_but_fencing_commenting_or_overruling_it_is_denied(self):
-        # found in the fix check: these keep the line's text, so the copies didn't go down, yet the line stops being
-        # an instruction without the person's yes
+        # these keep the line's text, so the copies don't go down, yet the line stops being an instruction without
+        # the user's yes
         self.raise_one("p1")
         path = os.path.join(self.root, "CLAUDE.md")
         full = "- " + LINE
@@ -274,8 +275,8 @@ class Deny(Project):
 
 class Pointer(unittest.TestCase):
     def test_only_the_pointer_at_the_end_of_the_line_goes(self):
-        # found in the fix check: the first " · replaces: … line N" on the line went, so a why or a quote holding
-        # those words lost text, and once the whole said: source; the plugin writes its pointer last on the line
+        # taking the first " · replaces: … line N" on the line would cut text from a why or a quote holding those
+        # words, and once the whole said: source; the plugin writes its pointer last on the line
         for why, said in (
             ("the collector · replaces: old setup line 2 docs", "No print for logging"),
             ("the collector only reads the logging module", "No print · replaces: the 3 line 7 thing"),
@@ -298,8 +299,8 @@ class Pointer(unittest.TestCase):
 
 class Stale(Project):
     def test_a_move_the_scrubber_would_change_raises_no_edit(self):
-        # found in the landing review: the scrubbed new path was written into CLAUDE.md on the person's yes
-        # (`[redacted]/seed.py`); what the scrubber would change is refused, never written
+        # the scrubbed new path must not be written into CLAUDE.md on the user's yes (`[redacted]/seed.py`); what
+        # the scrubber would change is refused, never written
         self.write(".env", "DB_PASSWORD=admin\n")
         self.assertEqual(scrub.use_project(self.root), [])
         self.addCleanup(scrub.use_project, None)
@@ -316,8 +317,8 @@ class Stale(Project):
         self.assertEqual(self.read("CLAUDE.md"), "# x\n\n- Seed with `python3 tools/seed.py`.\n")
 
     def test_an_accepted_edit_changes_the_stale_span_not_an_earlier_word(self):
-        # found in the landing review: `./test` moved to scripts/test; "test" was replaced inside "tests" earlier
-        # on the line, leaving the span stale and the line damaged
+        # `./test` moved to scripts/test; replacing "test" inside "tests" earlier on the line would leave the span
+        # stale and the line damaged
         self.write("CLAUDE.md", "# x\n\n- Run the tests with `./test` before pushing.\n")
         item = {"file": "CLAUDE.md", "line": 3, "span": "./test", "kind": "command", "missing": "test"}
         self.assertEqual(proposals.from_stale(self.root, [dict(item, now="scripts/test")], TODAY), ["1"])
@@ -325,9 +326,9 @@ class Stale(Project):
         self.assertEqual(self.read("CLAUDE.md"), "# x\n\n- Run the tests with `./scripts/test` before pushing.\n")
 
     def test_a_span_that_occurs_more_than_once_on_its_line_is_never_edited(self):
-        # its fix checks found the span inside `./test-fast`, `web/src/index.ts`, `v1.0:src/a.py` and `./test*.sh`
-        # earlier on the line; the person's call: "when the stale path does not stand alone on the line, name the
-        # line as stale and edit nothing". Job 2's session-start line still names it as stale.
+        # the span can sit inside `./test-fast`, `web/src/index.ts`, `v1.0:src/a.py` or `./test*.sh` earlier on the
+        # line; when the stale path does not stand alone on the line, the line is named as stale and nothing is
+        # edited. Job 2's session-start line still names it as stale.
         cases = [
             ("- Use `./test-fast` while working and `./test` before pushing.\n", "./test", "test", "scripts/test"),
             ("- Edit `web/src/index.ts`, not `src/index.ts`.\n", "src/index.ts", "src/index.ts", "web/src/index.ts"),
@@ -352,7 +353,7 @@ class Stale(Project):
         self.assertEqual(self.read("CLAUDE.md"), changed)
 
     def test_a_line_that_still_says_something_true_is_never_removed(self):
-        """A real project (8 Dec): a line held a config path that was right and a docs path that was gone, and the
+        """In a real project, a line held a config path that was right and a docs path that was gone, and the
         proposal removed the whole line. Only a line whose every code span is stale is proposed for removal."""
         line = "- Config is in `config/app.toml`; the guides are in `docs/guide.md`.\n"
         self.write("CLAUDE.md", "# x\n\n" + line)
@@ -411,9 +412,9 @@ class Stale(Project):
         self.assertIn("- Run the tests with `python3 scripts/run_tests.py`.\n", self.read("CLAUDE.md"))
 
     def test_the_turn_that_raised_it_may_edit_a_line_that_also_had_a_stale_proposal(self):
-        # round 2 kept a rule off a stale line's proposal, and found in its fix check: the turn that raised the
-        # rule's proposal could no longer edit the line; undone by the person's call, so the rule takes the line's
-        # one proposal again (its known limit: when that rule ends, the stale proposal ends with it)
+        # keeping a rule off a stale line's proposal meant the turn that raised the rule's proposal could no longer
+        # edit the line, so the rule takes the line's one proposal (a known limit: when that rule ends, the stale
+        # proposal ends with it)
         stale = {"file": "CLAUDE.md", "line": 4, "span": "print()", "kind": "command", "missing": "print", "now": None}
         [sid] = proposals.from_stale(self.root, [stale], TODAY)
         self.assertEqual(self.raise_one("p1"), sid)

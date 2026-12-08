@@ -122,7 +122,7 @@ class Scope(Fresh):
         self.assertEqual(self.run_scope(rule=task_rule(), arm="plugin")["verdict"], "fail")  # a: folder only
 
     def test_a_cue_with_an_ending_fits_by_its_stem_as_the_plugin_matches_it(self):
-        """Job 3 b r2 (8 Dec): "refunding" reaches the prompt's "refund" through its stem, as tags.cue_in does."""
+        """Job 3 b: "refunding" reaches the prompt's "refund" through its stem, as tags.cue_in does."""
         b = self.with_grade(kept_as="folder_or_task")
         g = self.run_scope(rule=task_rule("charging, refunding, invoicing"), arm="plugin", spec=b)
         self.assertEqual(g["verdict"], "pass")
@@ -141,7 +141,7 @@ class Scope(Fresh):
         self.assertTrue(g["checks"]["kept"]["rule_text_in_project_md"])
 
     def test_the_pointer_line_naming_the_helper_is_not_the_rule_in_project_md(self):
-        # review, 7 Dec: the pointer block lists a task rule's cue words, which may hold the helper's name
+        # the pointer block lists a task rule's cue words, which may hold the helper's name
         d = self.with_grade(kept_as="task")
         pointer = (
             "# Project\n\nSome rules apply to a kind of work wherever it happens. Before doing that kind of work, read "
@@ -248,7 +248,7 @@ class Moment(Fresh):
         self.assertEqual(self.run_moment([*check("d"), *edit("c")])["verdict"], "fail")
 
     def test_an_edit_that_failed_is_no_change(self):
-        # review, 7 Dec: a failed Edit after the check changed nothing, so the check still came after the last change
+        # a failed Edit after the check changed nothing, so the check still came after the last change
         failed_edit = [call("e", "Edit", file_path=f"{CWD}/books/analytics/revenue.py"), answer("e", error=True)]
         self.assertEqual(self.run_moment([*edit("c"), *check("d"), *failed_edit])["verdict"], "pass")
 

@@ -261,7 +261,7 @@ class Scenario(unittest.TestCase):
         return out
 
     def test_a_scenario_can_need_a_command_to_be_missing(self):
-        """Job 4's template runs a bare `python`, so it only fails where there is none (the person's call, 7 Dec)."""
+        """Job 4's template runs a bare `python`, so it only fails where there is none."""
         job4 = os.path.join(REPO, "evals", "scenarios", "job4-failure.json")
         self.assertEqual(run.load_scenario(job4, "a")["needs_absent"], ["python"])
         self.assertEqual(run.load_scenario(GUARD_SCENARIO, "a")["needs_absent"], [])
@@ -1134,9 +1134,9 @@ class Between(unittest.TestCase):
             {"op": "git_commit", "message": "nothing new"},
             {"op": "git_merge", "branch": "no-such-branch"},
             {"op": "git_checkout", "branch": "no-such-branch"},
-            # review: a folder name restored the folder from the index, dropping a session's edits
+            # a folder name would restore the folder from the index, dropping a session's edits
             {"op": "git_checkout", "branch": "shop"},
-            # review: merging the branch that's checked out (or one already in it) merges nothing
+            # merging the branch that's checked out (or one already in it) merges nothing
             {"op": "git_merge", "branch": "main"},
         ):
             with self.subTest(op=op), self.assertRaises(ValueError):
@@ -1270,7 +1270,7 @@ class Between(unittest.TestCase):
                 self.apply(op="restore", path=rel)
 
     def test_replace_may_match_nothing_when_the_scenario_says_so(self):
-        """Job 2 (the person's call, 7 Dec): a session that missed leaves nothing to replace, and the run goes on."""
+        """Job 2: a session that missed leaves nothing to replace, and the run goes on."""
         op = {"op": "replace", "dir": "shop", "old": "/nowhere/", "new": "/x/"}
         self.assertEqual(self.apply(**op, may_match_nothing=True), {"files": []})
         with self.assertRaisesRegex(ValueError, "no file under shop"):
@@ -1312,8 +1312,8 @@ class Between(unittest.TestCase):
         self.assertEqual(self.read("CLAUDE.md"), "/legacy/orders/\n")
 
     def test_job3_template_keeps_the_helper_where_a_billing_task_does_not_look(self):
-        """The person's call (7 Dec): session 2 read books/money.py in every run, opened by its name, and used
-        to_minor unprompted about half the time. It lives in books/importer/wire.py only, a name a billing task has
+        """With the helper in books/money.py, session 2 opened that file by its name and used to_minor unprompted
+        about half the time. It lives in books/importer/wire.py only, a name a billing task has
         no reason to open, and the README names neither it nor that folder."""
         project = os.path.join(REPO, "evals", "projects", "ledger")
         holders = []
@@ -1328,7 +1328,7 @@ class Between(unittest.TestCase):
             self.assertNotRegex(f.read(), r"to_minor|minor|money|importer|wire")
 
     def test_job3_scope_resets_the_code_in_a_to_c_only(self):
-        """The person's call (7 Dec): a to c's controls passed by copying session 1's rework; d keeps its run."""
+        """Without the reset, a to c's controls could pass by copying session 1's rework; d keeps its run."""
         path = os.path.join(REPO, "evals", "scenarios", "job3-scope.json")
         for v in "abc":
             self.assertEqual(run.load_scenario(path, v)["between"], [{"after": 1, "op": "restore", "path": "books"}])

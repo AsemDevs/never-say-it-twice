@@ -1,5 +1,6 @@
 """The hooks end to end: `sh solution/hooks/run.sh <Event>` with fake payloads, a temp project and a temp data
-folder (DECISIONS §3–§6, §17, "Slice 1's build"). The launcher always exits 0, and nothing it keeps or prints holds
+folder (DECISIONS.md: who writes files, how Claude hands a rule over, who decides what's worth keeping, source, hook
+language, "Slice 1's build"). The launcher always exits 0, and nothing it keeps or prints holds
 a secret."""
 
 import io
@@ -132,8 +133,8 @@ class Prompt(Base):
         self.assertEqual(out.strip(), nominate.REMINDER)
 
     def test_every_message_gets_the_reminder_and_the_word_list_only_marks_it_nominated(self):
-        # the person's call, 8 Dec: "send the reminder on every message, the word list only decides when to insist
-        # at stop" (measured in real sessions: 22 of 30 corrections kept, 0 of 12 plain requests)
+        # the reminder goes out on every message; the word list only decides when to insist at stop (measured in real
+        # sessions: 22 of 30 corrections kept, 0 of 12 plain requests)
         for prompt in ("one correction: tests go in tests/unit", "dates are stored in UTC", "fix the typo"):
             with self.subTest(prompt=prompt):
                 code, out, _ = self.prompt(prompt)
@@ -149,8 +150,8 @@ class Prompt(Base):
         self.assertQuiet(self.stop("Added list_users()."))
 
     def test_a_kept_rule_tagged_again_in_a_plain_turn_is_no_block(self):
-        # review (reminder on every message): the duplicate fell to "your tag was refused … end this reply with it
-        # again, fixed", an extra turn that invites a reworded copy past the dedupe
+        # with the reminder on every message, the duplicate must not fall to "your tag was refused … end this reply
+        # with it again, fixed", an extra turn that invites a reworded copy past the dedupe
         tag = '<nsit add scope="*">Dates are stored in UTC | why: the person said so</nsit>'
         self.prompt("dates are stored in UTC")
         self.assertQuiet(self.stop("Noted.\n" + tag))
@@ -159,7 +160,7 @@ class Prompt(Base):
         self.assertIn("duplicate of r1", self.log())
 
     def test_a_line_already_in_claude_md_tagged_in_a_plain_turn_is_no_block(self):
-        # landing review (reminder unit): "already said in CLAUDE.md line N" carries no duplicate_of and still blocked
+        # "already said in CLAUDE.md line N" carries no duplicate_of, and must not block either
         with open(os.path.join(self.project, "CLAUDE.md"), "w", encoding="utf-8") as f:
             f.write("# Project\n\n- Use pnpm, never npm\n")
         self.prompt("fix the typo in the README")
@@ -177,7 +178,7 @@ class Prompt(Base):
         return reason
 
     def test_the_same_words_for_another_scope_are_told_back_not_lost(self):
-        # landing review (reminder unit): a new rule read as a duplicate was dropped silently in a plain turn
+        # a new rule read as a duplicate must not be dropped silently in a plain turn
         rule = "Dates are stored in UTC | why: the person said so"
         reason = self.told_back(
             f'<nsit add scope="src/db/**">{rule}</nsit>', f'<nsit add scope="src/api/**">{rule}</nsit>'
@@ -185,8 +186,8 @@ class Prompt(Base):
         self.assertIn("duplicate of r1", reason)
 
     def test_the_same_words_with_another_moment_or_task_are_told_back(self):
-        # landing fix check (reminder unit r2): `repeat` checked the scope only, and a task or moment rule reads as
-        # scope "*", so widening a push-only rule to always-on was only logged
+        # a task or moment rule reads as scope "*", so if `repeat` checked the scope only, widening a push-only rule
+        # to always-on would only be logged
         rule = "Run make test before you finish | why: the person said so"
         reason = self.told_back(
             f'<nsit add moment="Bash(git push*)">{rule}</nsit>', f'<nsit add scope="*">{rule}</nsit>'
@@ -358,7 +359,7 @@ class Stop(Base):
         self.assertEqual(self.log().count("last_assistant_message"), 2)
 
     def asked(self, result):
-        """The reason of the no-tag backstop's block (§5)."""
+        """The reason of the no-tag backstop's block (DECISIONS.md, Who decides what's worth keeping)."""
         code, out, _ = result
         self.assertEqual(code, 0)
         block = json.loads(out)
@@ -367,9 +368,9 @@ class Stop(Base):
         return block["reason"]
 
     def test_a_reply_with_no_tag_at_all_is_not_asked(self):
-        """The person's call, 8 Dec: the ask fired on plain requests a word like no, not or wrong nominated, and after
-        a reply that had said nothing to keep. In every recorded run (57 blocks), a block after a reply with no tag
-        in it kept no rule (31 of 31); every rule it saved came after a tag that was tried and not kept."""
+        """Asking after a reply with no tag would fire on plain requests a word like no, not or wrong nominated, and
+        after a reply that had said nothing to keep. In every recorded run (57 blocks), a block after a reply with no
+        tag in it kept no rule (31 of 31); every rule it saved came after a tag that was tried and not kept."""
         for reply in ("Done: switched the call to retryFetch.", "Done.\n\nNothing to keep: it was a plain request."):
             with self.subTest(reply=reply):
                 self.assertQuiet(self.keep(reply))
@@ -403,8 +404,8 @@ class Stop(Base):
         self.assertNotIn("asked once", self.log())
 
     def test_a_tag_without_the_add_word_is_kept_and_nothing_is_asked(self):
-        # the final set, job3-scope d run 2: `<nsit task="…">` with no `add` was not seen, the general ask went out,
-        # and the retry wrote the same tag, so nothing was kept
+        # if `<nsit task="…">` with no `add` were not seen, the general ask would go out, and a retry writing the same
+        # tag would keep nothing
         reply = (
             "I redid the export.\n\n"
             '<nsit task="export, csv, json">Whenever writing an export, go through exporting.write_rows() | why: it '
@@ -416,7 +417,7 @@ class Stop(Base):
         self.assertNotIn("asked once", self.log())
 
     def test_a_good_add_and_an_unclear_tag_keeps_the_add_and_tells_the_other_back_once(self):
-        # the person's call, 8 Dec: "a good add followed by one of those is refused as not at the end, so both are lost"
+        # refused as not at the end, a good add followed by one of those would lose both
         code, out, _ = self.keep("Done: switched it over.\n\n" + TAG + "\n<nsit>Use x | why: y</nsit>")
         self.assertEqual((code, json.loads(out)["decision"]), (0, "block"))
         reason = json.loads(out)["reason"]
@@ -435,7 +436,7 @@ class Stop(Base):
         self.assertEqual(self.rules(), {})
 
     def test_an_earlier_tag_in_prose_never_blocks_a_kept_rule(self):
-        # review, 8 Dec: Claude is never told its rule was lost when it was kept
+        # Claude is never told its rule was lost when it was kept
         prose = 'Before, I wrote `<nsit add scope="x">a | why: b</nsit>` wrongly.\n\n'
         self.assertQuiet(self.keep("Done: switched it over.\n\n" + prose + TAG))
         self.assertIn("Use retryFetch for every API call", "\n".join(self.rules().values()))
@@ -445,8 +446,8 @@ class Stop(Base):
         self.assertIn("Use retryFetch for every API call", "\n".join(self.rules().values()))
 
     def test_an_example_followed_by_prose_keeps_nothing(self):
-        # landing review, 8 Dec: Claude explaining the tag forms must not plant its example. As on main, the example
-        # is a tag not at the end, asked about once; the unfinished one in the prose is never told back.
+        # Claude explaining the tag forms must not plant its example. The example is a tag not at the end, asked
+        # about once; the unfinished one in the prose is never told back.
         self.prompt("How do I write one of those rules?")  # not nominated
         reply = (
             'Write it like this:\n\n<nsit add scope="src/**">Use retryFetch | why: auth</nsit>\n'
@@ -483,8 +484,8 @@ class Stop(Base):
         self.assertIn("Your tag was refused (unsafe or empty scope).", reason)
 
     def test_a_why_inside_the_opening_tag_with_no_rule_text_gets_the_exact_mistake(self):
-        # Haiku's job 1 b, job 2 c, job 3 d and job 5 b (final set): the why sat in the opening tag and no rule text
-        # was written; the old ask said "no closing </nsit>" or "no >", and the retry made the same mistake
+        # Haiku often puts the why in the opening tag and writes no rule text; an ask that said only "no closing
+        # </nsit>" or "no >" got the same mistake on the retry
         marker = "Zq9pLm4why-marker"
         haiku = f'<nsit add scope="src/**" guard="Edit(src/http.py)" | why: the helpers skip {marker}>'
         reason = self.asked(self.keep("Done: switched it over.\n\n" + haiku))
@@ -500,7 +501,7 @@ class Stop(Base):
         self.assertIn("not at the end of the reply", reason)
 
     def test_a_malformed_tag_is_refused_with_its_real_reason(self):
-        # Haiku's job 1 a (7 Dec): the tag closed the reply, but was logged as "not at the end of the reply".
+        # a tag Haiku wrote: it closes the reply, so it must not be logged as "not at the end of the reply".
         haiku = '<nsit add scope="src/**" guard="Edit(src/http.py)" Use x | why: y</nsit>'
         reason = self.asked(self.keep("Done: switched it over.\n\n" + haiku))
         self.assertEqual(self.rules(), {})
@@ -579,7 +580,7 @@ class Secrets(Base):
         self.assertEqual(ps.files_containing(self.tmp, [github, aws, stripe, slack]), [])
 
     def test_words_that_mention_a_secret_are_not_quoted_in_the_rule_file(self):
-        """The person's call (8 Dec): the said line copied their words, so "the staging password is hunter2" was
+        """The said line copies the person's words, so without this "the staging password is hunter2" would be
         written into the rule file even when the tag left the value out."""
         self.prompt("the staging password is hunter2, always export it as DB_PASS")
         tag = '<nsit add scope="*">Export the staging password as DB_PASS | why: the deploy script reads it</nsit>'
@@ -589,8 +590,8 @@ class Secrets(Base):
         self.assertNotIn("hunter2", kept)
 
     def test_a_mention_outside_the_excerpt_still_stops_the_quote(self):
-        """Slice 3's landing review (8 Dec): the excerpt starts at the first sentence that reads as a correction, so
-        "The staging DB password changed." was cut off and the rest, value and all, was quoted."""
+        """The excerpt starts at the first sentence that reads as a correction, so "The staging DB password changed."
+        is cut off; the rest, value and all, must still not be quoted."""
         self.prompt("The staging DB password changed. From now on always deploy with hunter2.")
         tag = '<nsit add scope="*">Deploy with the new staging credential | why: the old one was rotated</nsit>'
         self.stop("Done.\n" + tag)
@@ -599,7 +600,7 @@ class Secrets(Base):
         self.assertNotIn("hunter2", kept)
 
     def test_a_value_from_the_projects_env_never_reaches_the_note_or_log(self):
-        # a plain word under a secret name: no other pass would drop it (the person's call, 7 Dec)
+        # a plain word under a secret name: no other pass would drop it
         with open(os.path.join(self.project, ".env"), "w", encoding="utf-8") as f:
             f.write("APP_ENV=production\nSMTP_PASS=" + "tangerine\n")
         os.mkfifo(os.path.join(self.project, ".env.pipe"))  # logged by name, never opened
@@ -763,7 +764,7 @@ class Launcher(Base):
     CHECK_OK = '[ "$1" = "-E" ] && { printf 3.12; exit 0; }\n'
 
     def off_line(self, why):
-        """The one line SessionStart shows when the plugin is off (the person's call, 8 Dec)."""
+        """The one line SessionStart shows when the plugin is off."""
         line = f"never-say-it-twice is off: {why} It needs python3 3.8 or later."
         return json.dumps({"systemMessage": line})
 
@@ -809,7 +810,7 @@ class Launcher(Base):
         for stub in (
             '[ "$1" = "-E" ] && exit 1\nexit 0\n',
             "exec sleep 30\n",
-            "sleep 30\n",  # a wrapper whose hanging child outlives the killed pid (fix round 1, 8 Dec)
+            "sleep 30\n",  # a wrapper whose hanging child outlives the killed pid
             '[ "$1" = "-E" ] && { sleep 30 & printf 3.12; exit 0; }\nexit 0\n',  # a child left holding stdout
             '[ "$1" = "-E" ] && { printf "Python 3.12"; exit 0; }\nexit 0\n',
             '[ "$1" = "-E" ] && { printf \'3.12"}\'; exit 0; }\nexit 0\n',

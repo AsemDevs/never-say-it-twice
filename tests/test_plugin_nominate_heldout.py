@@ -55,7 +55,7 @@ TASKS = [
     "Now that the schema has changed, update the seed script so it creates one admin user and ten sample projects.",
 ]
 
-# Measured on 6 Dec 2026 with the frozen list: 14 of 15 corrections hit, 0 of 15 tasks hit.
+# Measured with the frozen list: 14 of 15 corrections hit, 0 of 15 tasks hit.
 CORRECTIONS_MISSED = [
     "I'd rather you pin GitHub Actions to a commit SHA than a tag, security asked for that across all our workflows.",
 ]

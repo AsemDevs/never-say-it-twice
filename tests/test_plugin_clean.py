@@ -1,5 +1,6 @@
-"""Keeping the store clean (DECISIONS §14, §16; job 5): caps, dedupe by word overlap against kept rules and the
-hand-written CLAUDE.md, and `replace`, which retires the rule it replaces through the one retire path."""
+"""Keeping the store clean (DECISIONS.md, hand-written CLAUDE.md and size caps; job 5): caps, dedupe by word overlap
+against kept rules and the hand-written CLAUDE.md, and `replace`, which retires the rule it replaces through the one
+retire path."""
 
 import json
 import os
@@ -100,14 +101,14 @@ class Dedupe(Project):
         self.assertIn("contradicts r1", r["reason"])
 
     def test_a_word_for_word_copy_names_the_rule_too(self):
-        # found in review: the exact copy had no duplicate_of, so it never counted as said twice
+        # an exact copy needs duplicate_of too, or it never counts as said twice
         self.add(item(RULE_LOGGING, scope=("shop/**",)))
         r = self.add(item(RULE_LOGGING, scope=("shop/**",)))[0]
         self.assertFalse(r["ok"])
         self.assertEqual((r["reason"], r["duplicate_of"]), ("duplicate of r1", "r1"))
 
     def test_a_different_rule_read_as_a_contradiction_can_be_kept_apart(self):
-        # found in review: the only ways out were replacing an unrelated rule or keeping nothing
+        # without `apart`, the only ways out would be replacing an unrelated rule or keeping nothing
         self.add(item(RULE_LOGGING, scope=("shop/**",)))
         bodies = "Don't log request bodies in any module; they hold card numbers"
         r = self.add(item(bodies, scope=("shop/**",)))[0]
@@ -136,10 +137,9 @@ class Dedupe(Project):
         self.assertIn("· replaces: CLAUDE.md line 4", self.read(".claude/rules/nsit/shop.md"))
 
     def test_known_limit_some_wordings_of_a_reversal_are_kept_beside_the_line(self):
-        # a known limit, by the person's call: a check on negations sent proposals to unrelated lines, so it was
-        # undone (README, Known limits). Until 8 Dec these reversals were refused as copies of the line; since a rule
-        # that negates a word the line says is never its copy (the person's case: "…, never npm test" against "Run
-        # npm test"), they are kept, still with no proposal to remove the line
+        # a known limit: a check on negations sent proposals to unrelated lines, so it was undone (README, Known
+        # limits). A rule that negates a word the line says is never its copy ("…, never npm test" against "Run
+        # npm test"), so these reversals are kept, still with no proposal to remove the line
         self.claude_md("# shop\n\n- Python 3.8+.\n- Log with print() so messages show up in the container output.\n")
         r = self.add(item("Don't log using a print() call; use the logging module", scope=("shop/**",)))[0]
         self.assertTrue(r["ok"], r["reason"])
@@ -147,7 +147,7 @@ class Dedupe(Project):
 
 
 class HandWrittenScope(Project):
-    """A rule replaces a hand-written line only when its scope covers the line's (the person's call, 8 Dec). The
+    """A rule replaces a hand-written line only when its scope covers the line's. The
     hand-written files sit at the root, so their lines hold for the whole project: a folder rule covers one only when
     every file in the project's folders is in its scope."""
 
@@ -180,7 +180,7 @@ class HandWrittenScope(Project):
         self.assertEqual(r["overrides"]["line"], 3)
 
     def test_code_at_the_root_counts(self):
-        """Landing review (8 Dec): root files were skipped, so a flat project counted as covered by any scope."""
+        """Root files count, or a flat project would count as covered by any scope."""
         self.claude_md("# x\n\n" + self.LINE)
         self.touch("app.py", "worker.py", "tests/test_app.py")
         r = self.add(item("In tests never print(), log with logging.getLogger(__name__)", scope=("tests/**",)))[0]
@@ -221,7 +221,7 @@ class Replace(Project):
         self.add(item(RULE_LOGGING, scope=("shop/**",), guard="Edit(shop/legacy/**)"))
         self.assertTrue(self.state()["rules"]["r1"]["guard"])
         new = item("Log with get_logger from shop/log.py, not logging.getLogger", scope=("shop/**",), replace="r1")
-        # a guarded rule: only when the prompt names its id (main sets `named`), found in the landing review
+        # a guarded rule: only when the prompt names its id (main sets `named`)
         refused = self.add(new)[0]
         self.assertEqual((refused["ok"], refused["guarded"]), (False, "r1"))
         self.assertTrue(self.state()["rules"]["r1"]["guard"])
@@ -348,8 +348,8 @@ class CheckGuard(Project):
         self.assertNotIn("guard", {k for k, v in self.state()["rules"]["r1"].items() if v})
 
     def test_a_check_must_name_what_the_rule_rules_out(self):
-        # found in review: check="e" passed, and blocked nearly every edit in scope, which is the plain file guard
-        # a rule said twice is refused
+        # check="e" would block nearly every edit in scope, which is the plain file guard a rule said twice is
+        # refused
         self.add(item(RULE_LOGGING, scope=("shop/**",)))
         for check in ("e", "(", "log", "logging.getLogger("):
             with self.subTest(check=check):
@@ -359,8 +359,7 @@ class CheckGuard(Project):
         self.assertTrue(store.set_guard(self.root, "r1", "Edit(shop/**)", check="print(")[0])
 
     def test_a_check_may_name_what_the_person_s_words_rule_out(self):
-        # found in the fix check: a rule in positive words couldn't take check="print(" though the person said "no
-        # print"
+        # a rule in positive words can still take check="print(" when the person said "no print"
         rule = "Use logging.getLogger(__name__) in each module"
         self.add(dict(item(rule, scope=("shop/**",)), said="no print for logging, use getLogger"))
         self.assertFalse(store.set_guard(self.root, "r1", "Edit(shop/**)", check="getLogger(")[0])
@@ -368,7 +367,7 @@ class CheckGuard(Project):
         self.assertTrue(ok, message)
 
     def test_the_person_s_words_are_read_whoever_said_them(self):
-        # the rebase onto the source-name unit: the source names the person ("Sam Lee, 2026-12-07"), not "you"
+        # the source names the person ("Sam Lee, 2026-12-07"), not "you"
         rule = "Use logging.getLogger(__name__) in each module"
         said = "no print for logging, use getLogger"
         store.add(self.root, [dict(item(rule, scope=("shop/**",)), said=said)], TODAY, who="Lee, Sam")

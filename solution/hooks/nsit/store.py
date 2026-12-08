@@ -1,14 +1,14 @@
-"""The rule store (DECISIONS §1, §7, §8): rule files in `.claude/rules/nsit/`, machine fields in
-`.claude/never-say-it-twice/state.json`. Only hook scripts write here (§3).
+"""The rule store (DECISIONS, Where rules live; One place for each fact; Rule format): rule files in
+`.claude/rules/nsit/`, machine fields in `.claude/never-say-it-twice/state.json`. Only hook scripts write here.
 
-`add` keeps the store small (§16, job 5): it refuses a rule over the size caps, a duplicate by word overlap
-(dedupe.py) of a kept rule whose scope meets it or of a hand-written CLAUDE.md line, and a contradiction of a kept
-rule unless the item `replace`s it; a contradiction of a hand-written line is kept and named, for a proposal
-(proposals.py). A `replace` retires the rule it replaces. `until` and `anchor` are stored raw (scrubbed) and unused
-until a later slice needs them. `guard` is checked (guards.clean) and read by the PreToolUse hook (§12); `set_guard`
-fills a missing one, and one-use grants (`nsit allow rN`, §13) are kept in state.json and logged in log.md.
+`add` keeps the store small (DECISIONS, Keeping it small): it refuses a rule over the size caps, a duplicate by word
+overlap (dedupe.py) of a kept rule whose scope meets it or of a hand-written CLAUDE.md line, and a contradiction of a
+kept rule unless the item `replace`s it; a contradiction of a hand-written line is kept and named, for a proposal
+(proposals.py). A `replace` retires the rule it replaces. `until` and `anchor` are stored raw (scrubbed); expiry.py
+checks them at session start. `guard` is checked (guards.clean) and read by the PreToolUse hook; `set_guard`
+fills a missing one, and one-use grants (`nsit allow rN`) are kept in state.json and logged in log.md.
 A rule learned from a failure carries its `lesson` (the failed and the working command), and its source line is
-written from it (§6, §12). `retire` is the one way a rule ends (§9): the rule moves to retired.md with why and
+written from it. `retire` is the one way a rule ends: the rule moves to retired.md with why and
 when, and its state goes in the same write, so nothing it blocked stays blocked.
 """
 
@@ -32,7 +32,7 @@ LOG_MD = STATE_DIR + "/log.md"
 RETIRED_MD = STATE_DIR + "/retired.md"
 LOCK_FILE = STATE_DIR + "/.lock"
 PROJECT_FILE = "project.md"
-# Task rules (job 3): for a kind of work wherever it lands. Outside .claude/rules/, so nothing loads them at launch;
+# Task rules: for a kind of work wherever it lands. Outside .claude/rules/, so nothing loads them at launch;
 # UserPromptSubmit brings one in when the prompt holds a cue word, and project.md's pointer names the task and file.
 TASKS_FILE = STATE_DIR + "/tasks.md"
 KEPT_BY = "Kept by never-say-it-twice."
@@ -43,14 +43,14 @@ TASKS_HEADER = (
     + "\n\n"
 )
 _APPLIES = "  applies when: "
-# Moment rules (job 3) share tasks.md: `start` (session start), `stop` (before a turn that changed files ends) or a
+# Moment rules share tasks.md: `start` (session start), `stop` (before a turn that changed files ends) or a
 # command pattern (before the first matching call of a session).
 _AT = "  applies at: "
 RETIRED_HEADER = (
     "# Retired rules\nRules that ended, with why and when. Nothing here is loaded or enforced. " + KEPT_BY + "\n\n"
 )
 LESSON_SOURCE = "learned from a failure:"
-# Size caps (§16): a rule is at most two lines, its text and its why each at most MAX_TEXT characters; an area file
+# Size caps: a rule is at most two lines, its text and its why each at most MAX_TEXT characters; an area file
 # holds MAX_AREA rules, project.md MAX_PROJECT, and the store MAX_ALL (task rules count toward that one only).
 MAX_TEXT = 200
 MAX_PROJECT = 10
@@ -59,11 +59,10 @@ MAX_ALL = 60
 
 _ID = re.compile(r"<!-- nsit:(r(\d+)) -->")
 _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
-# the sources only the hook writes (§6): `said:` and the lesson's
+# the sources only the hook writes: `said:` and the lesson's
 _SOURCE = re.compile(r"\b(said|learned from a failure)\s*:", re.IGNORECASE)
 _WHY_END = re.compile(r" · (?:said|learned from a failure):")
-# Words that mention a password, token, key or secret are not quoted at all; who and when stay (the person's call,
-# 8 Dec: "don't quote them in the said line at all, keep who and when").
+# Words that mention a password, token, key or secret are not quoted at all; who and when stay.
 NOT_QUOTED = "[not quoted: it mentions a secret]"
 _SAID = re.compile(r' · said: (?:"(.*)"|' + re.escape(NOT_QUOTED) + r") \([^()]*, \d{4}-\d{2}-\d{2}\)")  # (who, date)
 
@@ -111,7 +110,7 @@ def _one_line(text):
 
 
 def _claude_text(text):
-    """Text Claude wrote (rule, why): one line, and unable to pose as the source, which only the hook writes (§6)."""
+    """Text Claude wrote (rule, why): one line, and unable to pose as the source, which only the hook writes."""
     return _SOURCE.sub(lambda m: m.group(1) + " -", _one_line(text))
 
 
@@ -120,7 +119,7 @@ _WHO_MAX = 60
 
 def _who(name):
     """Who said it, for the source line: the git user name as one plain line that can't end the source's
-    parentheses, start another field or pose as a source (§6), at most 60 characters; "you" when nothing is left."""
+    parentheses, start another field or pose as a source, at most 60 characters; "you" when nothing is left."""
     if not isinstance(name, str):
         return "you"
     name = _claude_text(name)  # scrubbed first, while a `password: …` still reads as one
@@ -231,7 +230,7 @@ def rule_files(root):
 
 
 def task_rules(root):
-    """[{"id", "text", "why", "cues", "moment"}] for every rule in tasks.md, read from the file (the `.md` wins, §7),
+    """[{"id", "text", "why", "cues", "moment"}] for every rule in tasks.md, read from the file (the `.md` wins),
     so a rule deleted by hand brings nothing in and blocks nothing. Cue words and the moment are checked again as
     they are read: the file can be edited by hand. A rule with neither usable cue words nor a usable moment is
     skipped."""
@@ -273,7 +272,7 @@ def _task_pointer(root):
 
 def _pointer(rules_dir):
     """project.md's generated block: one line per scoped rule file on disk, naming the files it covers and saying
-    to read it first (the recall fix, DECISIONS "Build slices"). A scoped file loads only on a Read, Edit or Write
+    to read it first. A scoped file loads only on a Read, Edit or Write
     of a match; project.md loads at launch, so this is what's there before Claude touches anything in scope. The
     lines are `* ` bullets: a `- ` line is a rule, to the store and the graders. The file is named as it is on
     disk, never scrubbed: the store made the name from a glob it had scrubbed already, and a scrub of the name
@@ -328,7 +327,7 @@ def _existing(root):
 
 
 def live_rules(root):
-    """[{"id", "text", "file", "scope"}] of every kept rule, read from the rule files (the `.md` wins, §7). A task
+    """[{"id", "text", "file", "scope"}] of every kept rule, read from the rule files (the `.md` wins). A task
     or moment rule, and a project.md rule, apply everywhere: scope ["*"]."""
     out = []
     for rel, path in rule_files(root):
@@ -385,11 +384,11 @@ def _counts(path):
 
 
 def covers_the_project(root, globs, files=None):
-    """Whether a rule's scope covers what a hand-written line at the root holds for (the person's call, 8 Dec):
+    """Whether a rule's scope covers what a hand-written line at the root holds for:
     everywhere, or every code file in the project (_counts). `shop/**` covers it when all the code is in shop/;
     `packages/cli/**` doesn't when packages/core is there too, nor `tests/**` when app.py sits at the root.
     `files` is the turn's expiry.Files (one walk, with its deadline and cap); a walk that stopped early or hit an
-    unreadable folder covers nothing (landing review, 8 Dec)."""
+    unreadable folder covers nothing."""
     if globs == ["*"]:
         return True
     paths = (files or expiry.Files(root)).files()
@@ -400,16 +399,16 @@ def covers_the_project(root, globs, files=None):
 
 def _clean_check(text, globs, live, replace, lines, apart=None, root=None, files=None):
     """(reason, fields) from comparing a new rule with the kept rules whose scope meets it (but the one it
-    replaces) and the hand-written lines (§16). A duplicate or a contradiction of a kept rule refuses it, but a
+    replaces) and the hand-written lines. A duplicate or a contradiction of a kept rule refuses it, but a
     contradiction of the rule named `apart` (Claude says it is a different rule that only shares words); a
-    duplicate of a hand-written line refuses it; a contradiction of one keeps it and names the line (§14), but only when its scope covers the line's (covers_the_project): otherwise the
+    duplicate of a hand-written line refuses it; a contradiction of one keeps it and names the line, but only when its scope covers the line's (covers_the_project): otherwise the
     rule is kept beside the line."""
     for r in live:
         if r["id"] == replace or not scopes_overlap(r["scope"], globs):
             continue
         verdict = dedupe.compare(text, r["text"])
         if verdict == "duplicate":
-            # `repeat`: the same words and scope; any other duplicate is told back (landing review, reminder unit)
+            # `repeat`: the same words and scope; any other duplicate is told back
             repeat = normalise(text) == normalise(r["text"]) and sorted(r["scope"]) == sorted(globs)
             return f"duplicate of {r['id']}", {"duplicate_of": r["id"], "repeat": repeat}
         if verdict == "contradicts" and r["id"] != apart:
@@ -473,7 +472,7 @@ def _file_for(rules_dir, globs, globs_by_file):
 
 def _load_state(root):
     """(state, note). A state.json that can't be read is set aside (`_set_aside`) and rebuilt empty: the rule
-    files win (§7), and ids carry on from them. The note says so, for the caller to log."""
+    files win, and ids carry on from them. The note says so, for the caller to log."""
     path = os.path.join(root, STATE_FILE)
     note = None
     try:
@@ -495,7 +494,7 @@ def _load_state(root):
 def add(root, items, today, who=None, files=None):
     """Keep each item (scope list, text, why, said, until, anchor, guard). `who` is the name the source line gives
     for the person who said it (the project's git user name), "you" when it is None. Returns one result per item, in order:
-    {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call (§8).
+    {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call.
     `note` is set on the first result when state.json had to be rebuilt. No items: nothing is read or written.
     `today` must be a YYYY-MM-DD date, or every item is refused: it is written into the rule line as it is."""
     if not items:
@@ -540,14 +539,14 @@ def add(root, items, today, who=None, files=None):
         entry = state["rules"].get(replace) if replace is not None else None
         guarded = isinstance(entry, dict) and guards.parse(entry.get("guard")) is not None
         if reason is None and guarded and it.get("named") is not True:
-            # as for an `end` tag (main._end): Claude's word alone never disarms a guard (landing review)
+            # as for an `end` tag (main._end): Claude's word alone never disarms a guard
             reason = f"{replace} is guarded, and only a prompt that names its id replaces it"
             fields = {"guarded": replace}
         if reason is None and normalise(text) in seen and seen[normalise(text)] != replace:
             copy_of = seen[normalise(text)]
             reason = f"duplicate of {copy_of or 'an existing rule'}"
             fields = {"duplicate_of": copy_of} if copy_of else {}
-            # an exact repeat: the same words, and for a kept rule the same scope (landing review, reminder unit)
+            # an exact repeat: the same words, and for a kept rule the same scope
             same = [r for r in live if r["id"] == copy_of]
             fields["repeat"] = not copy_of or bool(same and sorted(same[0]["scope"]) == sorted(globs))
         if not reason:
@@ -557,7 +556,7 @@ def add(root, items, today, who=None, files=None):
         cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
         if fields.get("repeat") and fields.get("duplicate_of"):
             # a task or moment rule reads as scope "*": a repeat also has the kept rule's task and moment, or widening
-            # a push-only rule to always-on was only logged (landing fix check, reminder unit r2)
+            # a push-only rule to always-on was only logged
             kept_as = state["rules"].get(fields["duplicate_of"])
             kept_as = kept_as if isinstance(kept_as, dict) else {}
             fields["repeat"] = (kept_as.get("task") or None) == (cues or None) and (kept_as.get("moment") or None) == (
@@ -583,7 +582,7 @@ def add(root, items, today, who=None, files=None):
         line = f"  why: {why} · {source}"
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])
-        if fields.get("overrides"):  # §14: until the proposal is settled, the rule says which line it replaces
+        if fields.get("overrides"):  # until the proposal is settled, the rule says which line it replaces
             line += f" · replaces: {fields['overrides']['file']} line {fields['overrides']['line']}"
         applies = f"{_APPLIES}{', '.join(cues)}\n" if task_rule and cues else ""
         applies += f"{_AT}{when}\n" if when else ""
@@ -625,7 +624,7 @@ def add(root, items, today, who=None, files=None):
             write_file(path, text)
     state["next_id"] = next_id
     write_file(os.path.join(root, STATE_FILE), json.dumps(state, indent=2, sort_keys=True) + "\n")
-    for r in results:  # §9: a replaced rule ends through the one retire path, so its guard and moment end with it
+    for r in results:  # a replaced rule ends through the one retire path, so its guard and moment end with it
         if r.get("replaced"):
             with _locked(root):
                 r["retired"] = _retire(root, r["replaced"], f"replaced by {r['id']}", today)[1]
@@ -660,7 +659,7 @@ def lock(path):
 
 def rule_for(root, rid):
     """{"id", "file", "text", "why", "said"} for kept rule `rid`, read from its rule file under `<!-- nsit:rid -->`
-    (the `.md` wins, §7), or None when no rule file holds it. `said` is the person's quoted words, "" for a lesson."""
+    (the `.md` wins), or None when no rule file holds it. `said` is the person's quoted words, "" for a lesson."""
     marker = f"<!-- nsit:{rid} -->"
     for rel, path in rule_files(root):  # task rules too, or a task rule's guard would never block
         bullet = why = said = None
@@ -682,7 +681,7 @@ _REPLACES = re.compile(r" · replaces: [^·\n]*? line \d+(?=\r?\n?$)")
 
 def drop_replaces(root, rid):
     """Take the "· replaces: FILE line N" pointer off kept rule `rid`'s source line, once its proposal is settled:
-    after that it would name whatever line now has that number (found in the landing review). Returns whether a
+    after that it would name whatever line now has that number. Returns whether a
     file changed."""
     marker = f"<!-- nsit:{rid} -->"
     for _, path in rule_files(root):
@@ -732,7 +731,7 @@ MAX_CHECK = 60
 
 def _usable_check(check, parsed):
     """Why a guard's `check` text can't be kept, else None: it needs a file guard, one line of 1 to MAX_CHECK
-    characters, and nothing the scrubber would change in any case (§15)."""
+    characters, and nothing the scrubber would change in any case."""
     if parsed[0] != "file":
         return "a check goes only with a file guard, Edit(glob)"
     if not isinstance(check, str) or not check.strip() or len(check) > MAX_CHECK or "\n" in check or "\r" in check:
@@ -743,7 +742,7 @@ def _usable_check(check, parsed):
 
 
 def guard_check(root, rid):
-    """The `check` text of rule `rid`'s guard (job 5), or None. Raises ValueError as read_state does."""
+    """The `check` text of rule `rid`'s guard, or None. Raises ValueError as read_state does."""
     entry = read_state(root).get("rules", {}).get(rid)
     check = entry.get("check") if isinstance(entry, dict) else None
     return check if isinstance(check, str) and check else None
@@ -751,7 +750,7 @@ def guard_check(root, rid):
 
 def set_guard(root, rid, guard, check=None):
     """Give kept rule `rid` a guard, and with a file guard optionally a `check` text: then only an edit that adds
-    that text breaks it (job 5, a second correction of a rule on how code is written). Only a rule without a guard:
+    that text breaks it (for a second correction of a rule on how code is written). Only a rule without a guard:
     a tag never changes or removes a guard, so Claude can't disarm one. Returns (ok, message)."""
     clean = guards.clean(guard)
     if clean is None:
@@ -794,7 +793,7 @@ def set_guard(root, rid, guard, check=None):
 
 
 def _log_md(root, line, today):
-    """Append one scrubbed line to log.md, the person-readable record of grants (§13)."""
+    """Append one scrubbed line to log.md, the person-readable record of grants."""
     path = os.path.join(root, LOG_MD)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     new = not os.path.exists(path)
@@ -811,7 +810,7 @@ def _grants(state):
 
 
 def grant(root, rid, session_id, today):
-    """Record a one-use grant for guarded rule `rid` in this session (`nsit allow rN`, §13). Returns (ok, message)
+    """Record a one-use grant for guarded rule `rid` in this session (`nsit allow rN`). Returns (ok, message)
     for the context line."""
     found = rule_for(root, rid)
     with _locked(root):
@@ -830,7 +829,7 @@ def grant(root, rid, session_id, today):
 def take_grant(root, rid, session_id, what, today, use_id=None):
     """Use up this session's grant for `rid`, if there is one. True when the action may go through. With the call's
     `use_id` (tool_use_id), the allowed run is remembered under `allowed_runs`, so its PostToolUse can tell whether
-    it worked (§13, settle_run)."""
+    it worked (settle_run)."""
     with _locked(root):
         state, _ = _load_state(root)
         grants = _grants(state)
@@ -865,7 +864,7 @@ def lesson(root, rid):
 
 
 def settle_run(root, use_id, session_id, ok, command, today):
-    """The end of a call that `nsit allow` let through (§13). It retires the rule when all of these hold: the call
+    """The end of a call that `nsit allow` let through. It retires the rule when all of these hold: the call
     worked (`ok`); the rule was learned from a failure (a rule that only forbids something isn't proven wrong by the
     thing working); and the call was the guarded command alone, with no pipe, list, redirect or substitution (`make
     test | tail` exits 0 whatever `make test` does). Otherwise the rule stands. Returns a message for the log, or
@@ -944,12 +943,12 @@ def _folder_of(glob):
 
 
 def moved_scope(globs, old, new, on_disk):
-    """A rule's `paths:` after its anchor moved from the file `old` to `new` (§10), or None to leave it as it is.
+    """A rule's `paths:` after its anchor moved from the file `old` to `new`, or None to leave it as it is.
     It stays when the rule applies everywhere, when `new` is in it already, and when no glob covered `old` (the scope
     was never about the anchor's file). Otherwise each glob that covered `old` is joined by one that covers `new`
     (`_renamed`), and leaves only when it matches nothing in `on_disk`, the project's files (None: the walk stopped
     early, so nothing leaves). The first file holding the literal may be a caller, a test or a comment, so a wrong
-    move only widens where the rule loads (*mine*). A result that isn't a safe glob set, or that the scrubber would
+    move only widens where the rule loads. A result that isn't a safe glob set, or that the scrubber would
     change, keeps the scope."""
     if not isinstance(globs, list) or tags.valid_globs(globs) in (None, ["*"]):
         return None
@@ -978,7 +977,7 @@ def moved_scope(globs, old, new, on_disk):
 
 def _move_scope(root, rid, entry, old, new, on_disk):
     """Under the lock: rule `rid`'s block moves to the rule file for its new scope (moved_scope), with its id, and
-    `entry` takes the new scope and file. The scope is read from the file the rule is in (§7: the `.md` wins); a rule
+    `entry` takes the new scope and file. The scope is read from the file the rule is in (the `.md` wins); a rule
     in project.md or tasks.md, or in no file, stays. The new file is written before the old one loses the block, so a
     failure between the two leaves the rule twice, never nowhere. Returns the new scope, or None."""
     found = _find_block(root, rid)
@@ -999,7 +998,7 @@ def _move_scope(root, rid, entry, old, new, on_disk):
 
 
 def move_anchor(root, rid, old, new, on_disk=None):
-    """Point rule `rid`'s anchor at where its code is now (§10), only while it still reads `old` (another hook may
+    """Point rule `rid`'s anchor at where its code is now, only while it still reads `old` (another hook may
     have changed it), and move its `paths:` scope with it (_move_scope). `on_disk` is the project's files, or None
     when they couldn't all be listed. Returns (ok, message, scope): scope is the new `paths:` when it changed."""
     with _locked(root):
@@ -1018,7 +1017,7 @@ def move_anchor(root, rid, old, new, on_disk=None):
 
 def set_branch(root, rid, record):
     """Keep rule `rid`'s branch record (expiry.observe_branch: commit ids and a flag, from local git, never text
-    from Claude), checked here too: the store never trusts its caller (review). Returns the line for the log."""
+    from Claude), checked here too: the store never trusts its caller. Returns the line for the log."""
     if expiry.branch_record(record) is None:
         return f"{rid}: not a branch record; not kept"
     with _locked(root):
@@ -1032,8 +1031,8 @@ def set_branch(root, rid, record):
 
 
 def set_stale(root, items):
-    """Keep this session start's stale hand-written lines (job 2) in state.json, replacing the last list, for job 5
-    to turn into proposals. A project with neither a list nor a state.json gets none written."""
+    """Keep this session start's stale hand-written lines in state.json, replacing the last list, to be
+    turned into proposals. A project with neither a list nor a state.json gets none written."""
     path = os.path.join(root, STATE_FILE)
     if not items and not os.path.isfile(path):
         return
@@ -1046,7 +1045,7 @@ def set_stale(root, items):
 
 
 def retire(root, rid, why, today):
-    """End rule `rid` (§9): its bullet leaves its rule file for retired.md, with why and when, and its state goes
+    """End rule `rid`: its bullet leaves its rule file for retired.md, with why and when, and its state goes
     (_retire). Returns (ok, message): ok is False when no rule file held it, and its state goes all the same."""
     with _locked(root):
         return _retire(root, rid, why, today)

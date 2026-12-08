@@ -1,5 +1,6 @@
-"""Job 2's checks of when a rule ends (DECISIONS §9, §10): `until` conditions from the fixed list, checked with local
-git and the file system, and anchors found, moved or gone. Nothing here writes: expiry.py only decides."""
+"""Job 2's checks of when a rule ends (DECISIONS, "When a rule ends" and "Proof from the code"): `until` conditions
+from the fixed list, checked with local git and the file system, and anchors found, moved or gone. Nothing here
+writes: expiry.py only decides."""
 
 import os
 import shutil
@@ -274,7 +275,7 @@ class Anchors(Base):
         self.assertEqual(expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("moved", "shop/a.py"))
 
     def test_a_comment_naming_the_literal_counts_as_the_code(self):
-        # a known limit (the person's call, 7 Dec: "yes revert comment check"): telling comments from code without
+        # a known limit: telling comments from code without
         # parsing each language retired rules whose code was still there, so a comment keeps the rule alive instead
         self.write("shop/config.py", "DEBUG = False\n")
         self.write("shop/notes.py", "# legacy route while LEGACY_ORDER_ROUTES is set\n")
@@ -398,8 +399,8 @@ class Review(Base):
 
 
 class ReviewFindings(Base):
-    """The first review's findings, each pinned. Since the person's 7 Dec call (a merge into main ends the rule by
-    itself, `test_plugin_branch_merged.py`), a repo with no main, or a rule with no branch record, is asked about:
+    """Edge cases of `branch-merged`, each pinned. A merge into main ends the rule by itself
+    (`test_plugin_branch_merged.py`); a repo with no main, or a rule with no branch record, is asked about:
     each case here must still never read as met."""
 
     def test_a_stacked_branch_under_head_is_not_merged(self):
@@ -417,7 +418,7 @@ class ReviewFindings(Base):
         self.assertNotEqual(expiry.check_until(self.root, "branch-merged:feature-x", TODAY)[0], "met")
 
     def test_a_branch_with_no_commits_of_its_own_is_not_merged_when_another_branch_merges_main_in(self):
-        # the fix check's case: feature-a sits on main's own line, and feature-b reaches it through a merge
+        # feature-a sits on main's own line, and feature-b reaches it through a merge
         self.repo()
         git(self.root, "branch", "main")
         git(self.root, "checkout", "-q", "-b", "feature-b")
@@ -451,8 +452,8 @@ class ReviewFindings(Base):
         git(self.root, "merge", "-q", "--no-ff", "-m", "merge", "origin/feature-y")
         self.assertEqual(expiry.check_until(self.root, "branch-merged:origin/feature-y", TODAY)[0], "ask")
 
-    # The landing review's cases: a tip reached only through a merge's second parent, before the branch is in
-    # main. Each must never retire the rule; at most the person is asked.
+    # A tip reached only through a merge's second parent, before the branch is in main. Each case must never
+    # retire the rule; at most the user is asked.
     def assert_never_retired(self, name):
         self.assertNotEqual(expiry.check_until(self.root, f"branch-merged:{name}", TODAY)[0], "met")
         rules = {"r1": {"until": f"branch-merged:{name}"}}

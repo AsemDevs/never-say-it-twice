@@ -1,4 +1,5 @@
-"""Write-time dedupe by word overlap (DECISIONS §16; job 5). Words only, no model call (§18).
+"""Write-time dedupe by word overlap (DECISIONS, Keeping it small). Words only, no model call (DECISIONS, Model
+calls and network).
 
 A text becomes two sets of content words: lower case, split at anything but letters and digits (so
 `logging.getLogger(__name__)` is `log`, `getlogger`, `name`), cut to a rough stem, filler dropped. A word right after
@@ -10,7 +11,7 @@ a negation ("never", "not", "instead of", …; the first content word after it) 
   ("never print()" against "Log with print()");
 - **apart**: anything else.
 
-Thresholds are *mine*, pinned in tests/test_plugin_dedupe.py on realistic pairs. Known limits: a negation that
+Thresholds are a design choice, pinned in tests/test_plugin_dedupe.py on realistic pairs. Known limits: a negation that
 reaches further than its first word or the means after it ("never print or log secrets" negates only `print`), and
 two rules on different things that share their words, read wrong. A false duplicate is refused with its id named; a
 false contradiction of a kept rule is refused with the ways out, `replace` or `apart` (store._clean_check).
@@ -76,8 +77,8 @@ def words(text):
     text = text or ""
     negated_at = set()
     for m in _NEGATION.finditer(text):
-        # a few tokens ahead only: listing every token after each negation was quadratic on a pasted log (found in
-        # the landing review); a negation's word is never far from it
+        # a few tokens ahead only: listing every token after each negation was quadratic on a pasted log; a
+        # negation's word is never far from it
         toks = list(itertools.islice(_TOKEN.finditer(text, m.end()), _REACH))
         for i, tok in enumerate(toks):
             if not _content(tok.group(0)):
@@ -129,7 +130,7 @@ def compare(new, old):
     if _own_code(new, wb) and _own_code(old, wa):
         return "apart"
     # one side negates a word the other says, though it also says it itself ("run npm run quick-check, never npm
-    # test" against "run npm test"): not a copy, and too mixed to call a contradiction (the person's case, 8 Dec)
+    # test" against "run npm test"): not a copy, and too mixed to call a contradiction
     if (a[1] & (b[0] - b[1])) or (b[1] & (a[0] - a[1])):
         return "apart"
     if len(shared) / min(len(wa), len(wb)) >= DUPLICATE:
@@ -141,7 +142,7 @@ def against_prompt(prompt, rule):
     """ "restates", "changes" or None: whether a prompt says a kept rule again, or changes it. A prompt holds more
     than its rule, so the share is of the rule's words only. The rule is in Claude's words, often with code the
     person never repeats, so a prompt that only-negates a word the rule only-negates ("never print" twice) restates
-    it too, given the shared words (job 5's b)."""
+    it too, given the shared words."""
     p, r = words(prompt), words(rule)
     wp, wr = p[0] | p[1], r[0] | r[1]
     shared = wp & wr

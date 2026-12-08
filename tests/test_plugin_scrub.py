@@ -1,4 +1,4 @@
-"""The scrubber (DECISIONS §15). Fake secrets are built at runtime in plugin_support."""
+"""The scrubber (DECISIONS.md, Secrets). Fake secrets are built at runtime in plugin_support."""
 
 import os
 import re
@@ -13,8 +13,8 @@ from nsit import scrub
 
 
 class MentionsSecret(unittest.TestCase):
-    """Words that mention a password, token, key or secret are not quoted in the said line (the person's call, 8 Dec).
-    Hiding more costs only a quote; where it can't tell, it hides (the person: "only skip quoting my words")."""
+    """Words that mention a password, token, key or secret are not quoted in the said line. Hiding more costs only a
+    quote; where it can't tell, it hides (only the quote of the person's words is skipped)."""
 
     def test_mentions(self):
         for text in [
@@ -34,7 +34,7 @@ class MentionsSecret(unittest.TestCase):
             "db_pw",
             "dbPass",
             "DB_PWD",
-            # the unit's review, 8 Dec: a key inside a camelCase name, and pass or pw joined without `_`
+            # a key inside a camelCase name, and pass or pw joined without `_`
             "the privateKeyPem is hunter2hunter2",
             "the apiKeyValue is abc123",
             "always export DBPASS=hunter2 before the deploy",
@@ -42,8 +42,8 @@ class MentionsSecret(unittest.TestCase):
             "the DBPass is hunter2",
             "the userPW is hunter2",
             "the dbPassValue is x",
-            # the fix check, 8 Dec: joined by `-` or `.`, standing alone as a name, and pw (the last round: pass, pw
-            # and pwd count anywhere but in the plain English words, the person's call)
+            # joined by `-` or `.`, standing alone as a name, and pw (pass, pw and pwd count anywhere but in the plain
+            # English words)
             "always run it with --db-pass hunter2",
             "db-pass: hunter2",
             "DB-PASS=hunter2",
@@ -80,8 +80,7 @@ class MentionsSecret(unittest.TestCase):
                 self.assertFalse(scrub.mentions_secret(text))
 
     def test_listed_limits_are_still_quoted(self):
-        # the last fix check, 8 Dec; the person's call: "if the check finds anything, send it with those listed as
-        # limits" (DECISIONS §6)
+        # known limits, listed rather than fixed (DECISIONS.md, Source: who said it, when)
         for text in [
             "the staging pass is hunter2",  # a plain word, then a value with no `=` or `:`
             "the db pwd is hunter2",
@@ -101,10 +100,10 @@ class MentionsSecret(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 5.0)
 
 
-# Random tokens (seeded) that survive after an unnamed key like `value:`, out of 500 each. Measured 6 Dec 2026.
+# Random tokens (seeded) that survive after an unnamed key like `value:`, out of 500 each, as measured.
 MISSED_OF_500 = {"alnum-20": 37, "base64-22": 20}
-# Random values (seeded) that survive standing alone in a sentence, out of 500 each. Measured 7 Dec 2026. A base64
-# key holding `/` and a base64url key holding `-` or `_` are never judged: the recorded gap (DECISIONS §15).
+# Random values (seeded) that survive standing alone in a sentence, out of 500 each, as measured. A base64
+# key holding `/` and a base64url key holding `-` or `_` are never judged: the recorded gap (DECISIONS.md, Secrets).
 BARE_MISSED_OF_500 = {
     "alnum-24": 18,
     "alnum-32": 1,
@@ -284,8 +283,8 @@ class Shapes(unittest.TestCase):
                 self.assertEqual(scrub.scrub(before + jwt + " now"), before + scrub.REDACTED + " now")
 
     def test_a_jwt_glued_to_a_word_is_dropped_with_the_word(self):
-        # the match starts where the run of JWT characters starts, so a word joined by `-` or `_` goes too (the
-        # person's call, 7 Dec: a token dropped before must still be dropped; a few extra characters are fine)
+        # the match starts where the run of JWT characters starts, so a word joined by `-` or `_` goes too (a
+        # token dropped before must still be dropped; a few extra characters are fine)
         token, _ = seeded(27)
         jwt = "ey" + "J" + token(20) + "." + "ey" + "J" + token(30) + "." + token(30)
         for before, out in [
@@ -384,8 +383,8 @@ class Shapes(unittest.TestCase):
                 self.assertEqual(scrub.scrub(key + ": " + value), key + ": " + scrub.REDACTED)
 
     def test_a_quoted_secret_key_drops_its_value(self):
-        # JSON and YAML quote the key, so its closing quote sits between the name and the `:` (a leak the Basics
-        # review found). A quoted value goes whole, whatever its length or spaces, up to its closing quote.
+        # JSON and YAML quote the key, so its closing quote sits between the name and the `:`. A quoted value goes
+        # whole, whatever its length or spaces, up to its closing quote.
         value = "Xk9QmLp" + "WzRtBnC"
         r = scrub.REDACTED
         for text, out in [
@@ -399,8 +398,8 @@ class Shapes(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), out)
 
     def test_names_outside_the_known_list_drop_their_value(self):
-        # a key's name is split on `_`, `-` and case changes, and a part that says secret on its own counts (a leak
-        # the Basics review found: the names were a closed list)
+        # a key's name is split on `_`, `-` and case changes, and a part that says secret on its own counts: the names
+        # are not a closed list
         value = "Xk9QmLp" + "WzRtBnC"
         for key in ["DB_PASS", "SMTP_PASS", "MYSQL_PWD", "dbPass", "REDIS_AUTH", "X-Api-Key", "session_cookie", "JWT"]:
             with self.subTest(key=key):
@@ -433,7 +432,7 @@ class Shapes(unittest.TestCase):
         self.assertNotIn(value, scrub.scrub("password: " + value))
 
     def test_a_value_standing_alone_in_prose_is_dropped_whole(self):
-        # job 1 variant c's shape: a token pasted in a sentence, with no `Bearer `, `=` or `:`
+        # a token pasted in a sentence, with no `Bearer `, `=` or `:`
         token, uuid = seeded(7)
         values = [
             token(32),
@@ -613,8 +612,8 @@ class FalsePositives(unittest.TestCase):
 
 
 class CommandLinesAndHeaders(unittest.TestCase):
-    """Secrets on a command line, in an `Authorization` header and short ones after a secret name (DECISIONS §15,
-    the second hardening). Each row: the text, then what is left of it."""
+    """Secrets on a command line, in an `Authorization` header and short ones after a secret name (DECISIONS.md,
+    Secrets). Each row: the text, then what is left of it."""
 
     def assert_rows(self, rows):
         for text, out in rows:
@@ -845,7 +844,7 @@ class CommandLinesAndHeaders(unittest.TestCase):
         )
 
     def test_a_following_login_flag_glued_to_a_continuation_still_drops_its_value(self):
-        # a fix that read `--user\` as the first flag's login hid the real one (found in its fix check, undone)
+        # reading `--user\` as the first flag's login would hide the real one
         r = scrub.REDACTED
         self.assert_rows(
             [
@@ -889,7 +888,7 @@ class CommandLinesAndHeaders(unittest.TestCase):
 
 
 class TwoGapsClosed(unittest.TestCase):
-    """The Finishing list's two scrubber gaps (the person's call, 8 Dec: "close the two scrubber gaps")."""
+    """Two scrubber gaps, closed: a secret after a two-character operator, and a name colon description rule."""
 
     def test_a_secret_after_a_two_character_operator_under_a_secret_name(self):
         r = scrub.REDACTED
@@ -910,7 +909,7 @@ class TwoGapsClosed(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), out)
 
     def test_an_arrow_or_comparison_drops_only_a_quoted_value(self):
-        # the person's call, 8 Dec: code with a parameter named token keeps its text
+        # code with a parameter named token keeps its text
         for text in [
             "tokens.map(token => token.trim())",
             "if (token === storedToken) return next()",
@@ -921,7 +920,7 @@ class TwoGapsClosed(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), text)
 
     def test_a_tight_arrow_or_comparison_still_drops_an_unquoted_value(self):
-        # the fix check's regression (the person's call, 8 Dec: "yes fix the tight operator"): main dropped these
+        # with no space after the operator, the value is still dropped
         r = scrub.REDACTED
         for text, out in [
             ("http GET example.com/v1 api_key==Hq7xZp2Lm9Kv4", "http GET example.com/v1 api_key==" + r),
@@ -931,8 +930,8 @@ class TwoGapsClosed(unittest.TestCase):
             ("password =>Zq8xP4vLmN2rT", "password =>" + r),
             ("password ==Zq8xP4vLmN2rT", "password ==" + r),
             ("PASSWORD==Zq8xP4vLmN2rT", "PASSWORD==" + r),
-            # slice 3's landing review: main read the operator's second character as part of the value, which then
-            # reached 8 characters; a value main dropped is still dropped
+            # short values: read with the operator's second character, they reach 8 characters, and they are still
+            # dropped without it
             (
                 "http POST :8000/login username==admin password==letmein",
                 "http POST :8000/login username==admin password==" + r,
@@ -959,7 +958,7 @@ class TwoGapsClosed(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), out)
 
     def test_name_colon_description_rules_keep_their_text(self):
-        # "Name: description" rules after a secret word keep their text (the person's call, 8 Dec)
+        # "Name: description" rules after a secret word keep their text
         for text in [
             "Password: minimum twelve characters",
             "token: expires hourly",
@@ -1006,10 +1005,10 @@ class TwoGapsClosed(unittest.TestCase):
 
 class KnownGaps(unittest.TestCase):
     """Values the bare pass never judges, because `/`, `.`, `-` or `_` sit inside them as in a path or a name
-    (the person's call, 7 Dec: the scrubber rebuilt narrow). Their measured miss rates are BARE_MISSED_OF_500."""
+    (the scrubber is kept narrow). Their measured miss rates are BARE_MISSED_OF_500."""
 
     def test_a_passphrase_after_a_secret_name_is_kept_whole_or_in_part(self):
-        # the person's call, 8 Dec: the passphrase half was dropped, it stays a known limit (README)
+        # a passphrase is a known limit (README)
         r = scrub.REDACTED
         for text, out in [
             ("password: correct horse battery staple", "password: correct horse battery staple"),
@@ -1027,7 +1026,7 @@ class KnownGaps(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), text)
 
     def test_command_line_shapes_the_word_reading_misses_are_kept(self):
-        # found in the curl word fix's check; listed, not fixed (the person's call, 7 Dec: "yes option A")
+        # listed, not fixed
         for text, secret in [
             ("curl -X POST https://x.example -d '{\n  \"a\": 1\n}' -u admin:hunter2", "hunter2"),  # quoted body
             ("deploy --password '$ecureP4ss'", "$ecureP4ss"),  # single-quoted `$` read as a reference
@@ -1061,8 +1060,8 @@ class KnownGaps(unittest.TestCase):
 
 
 class KeytoolPasswords(unittest.TestCase):
-    """The person's call, 8 Dec: keytool's `-storepass` value was kept whole. Narrowed after the parked first try
-    ("A narrow storepass"): keytool's own password flags only, in any case, as keytool reads them."""
+    """keytool's password flags drop their values: keytool's own password flags only, in any case, as keytool reads
+    them."""
 
     def test_keytool_s_password_flags_drop_their_values(self):
         r = scrub.REDACTED
@@ -1096,7 +1095,7 @@ class KeytoolPasswords(unittest.TestCase):
                     self.assertEqual(got, out)
 
     def test_other_single_dash_flags_and_references_stay(self):
-        # the parked try cut these (its fix check, 8 Dec); they are flags of other tools, or not secrets
+        # a wider reading would cut these; they are flags of other tools, or not secrets
         for text in [
             "keytool -storepass:env KS_PASS",
             "keytool -storepass $KS_PASS",
@@ -1121,7 +1120,7 @@ class KeytoolPasswords(unittest.TestCase):
 
 
 class KnownOverRedaction(unittest.TestCase):
-    """Accepted costs, pinned so a change shows (the person's call, 6 Dec: err on the safe side)."""
+    """Accepted costs, pinned so a change shows (err on the safe side)."""
 
     def test_consonant_heavy_paths_and_identifiers_are_redacted(self):
         for text, kept in [
@@ -1196,7 +1195,7 @@ class KnownOverRedaction(unittest.TestCase):
 
 class Speed(unittest.TestCase):
     """Wall-clock bounds: each is about five times this machine's time or more, so a runner five times slower
-    passes, and stays under the time its slow shape took, so that shape still fails (the person's call, 7 Dec)."""
+    passes, and stays under the time its slow shape took, so that shape still fails."""
 
     def test_a_long_word_full_of_keywords_is_linear(self):
         start = ps.time.monotonic()
@@ -1246,7 +1245,7 @@ class Speed(unittest.TestCase):
         self.assertLess(ps.time.monotonic() - start, 2.5)  # 0.35 s here
 
     def test_a_long_run_of_words_joined_by_dots_or_dashes_is_linear(self):
-        # the credentials-in-a-URL pass scanned from every word start to the end of the run (CI: 2.9 s, 7 Dec)
+        # a credentials-in-a-URL pass that scanned from every word start to the end of the run took 2.9 s on CI
         start = ps.time.monotonic()
         scrub.scrub(("ab12" * 8 + "-") * 3000)
         scrub.scrub("aB3." * 25000)
@@ -1459,7 +1458,7 @@ ENV_TABLE = [
 
 
 class ProjectEnvLeaks(unittest.TestCase):
-    """Three `.env` leaks the person reproduced (8 Dec: "a kept .env value is a zero for the try")."""
+    """Three `.env` leaks, reproduced: a kept `.env` value is a failure."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="nsit-env-")
@@ -1504,7 +1503,7 @@ class ProjectEnvLeaks(unittest.TestCase):
         self.check("connect as app to db.local", "never-there", ["connect as app to db.local"])  # user and host stay
 
     def test_review_round_1_shapes(self):
-        # the review: a glued flag in backticks or brackets, a password in the query string, an unencoded `@`
+        # a glued flag in backticks or brackets, a password in the query string, an unencoded `@`
         value = "Hx4v" + "Tq9z"
         self.write(".env", "DB_PASSWORD=" + value + "\n")
         self.assertEqual(scrub.use_project(self.tmp), [])
@@ -1530,7 +1529,7 @@ class ProjectEnvLeaks(unittest.TestCase):
         self.check("the database password is " + at, at, ["the database password is"])
 
     def test_an_everyday_url_password_goes_from_rule_text_too(self):
-        # accepted cost (the person's call, 8 Dec: "yes drop url passwords")
+        # accepted cost: URL passwords are dropped
         self.write(".env", "AMQP_URL=amqp://guest:" + "guest@localhost:5672\n")
         self.assertEqual(scrub.use_project(self.tmp), [])
         self.assertEqual(scrub.scrub("guest checkout must stay"), scrub.REDACTED + " checkout must stay")
@@ -1586,8 +1585,9 @@ class ProjectEnvLeaks(unittest.TestCase):
 
 
 class ProjectEnv(unittest.TestCase):
-    """The project's own `.env` values (DECISIONS §15): one under a secret-looking name, or one that reads as random,
-    goes wherever it shows up, as an exact, whole match. Plain settings stay, so a rule's wording isn't eaten."""
+    """The project's own `.env` values (DECISIONS.md, Secrets): one under a secret-looking name, or one that reads as
+    random, goes wherever it shows up, as an exact, whole match. Plain settings stay, so a rule's wording isn't
+    eaten."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="nsit-env-")
@@ -1614,8 +1614,8 @@ class ProjectEnv(unittest.TestCase):
                         self.assertIn(k, out)
 
     def test_a_guard_or_scope_holding_a_value_is_refused_never_kept_broken(self):
-        # the landing review: `Edit(app/admin)` was kept as `app/[redacted]/**`, a guard that blocks nothing, and a
-        # scope `db/postgres/**` as one that loads nowhere; neither was reported
+        # kept, `Edit(app/admin)` would become `app/[redacted]/**`, a guard that blocks nothing, and a scope
+        # `db/postgres/**` one that loads nowhere, and neither would be reported
         from nsit import guards, store
 
         self.assertEqual(guards.clean("Edit(app/admin)"), "Edit(app/admin/**)")  # no `.env` yet
@@ -1702,7 +1702,7 @@ class ProjectEnv(unittest.TestCase):
         self.write(".env.example", "EXAMPLE_TOKEN=satsuma1\n")  # placeholders, not the project's secrets
         self.write(".ENV.SAMPLE", "SAMPLE_TOKEN=mandarin\n")
         os.mkdir(os.path.join(self.tmp, "app"))
-        self.write("app/.env", "NESTED_PASS=pomelo12\n")  # subfolders are read too (the person's call, 8 Dec)
+        self.write("app/.env", "NESTED_PASS=pomelo12\n")  # subfolders are read too
         self.assertEqual(scrub.use_project(self.tmp), [])
         out = scrub.scrub("tangerine clementine kumquat9 yuzu4567 satsuma1 mandarin pomelo12")
         self.assertEqual(out, " ".join([scrub.REDACTED] * 4) + " satsuma1 mandarin " + scrub.REDACTED)
