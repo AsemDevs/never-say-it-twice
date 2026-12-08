@@ -119,6 +119,11 @@ def _note_path(session_id, suffix=".json"):
 # this session (each denies once per session).
 CHANGED = ".changed"
 SHOWN = ".moments.json"
+# The project files this session's file tool calls went ahead on, outside .claude/ (the wide-scope ask, 8 Dec).
+TOUCHED = ".touched.json"
+MAX_TOUCHED = 500
+UNKNOWN = "?"  # a changed path not kept: the scrubber would change it, or the list is full
+_FOLDER_NAME = re.compile(r"[\w.-]+")
 
 
 def _prompt_id(payload):
@@ -403,6 +408,59 @@ def _mark_changed(payload, tool, root):
         store.write_file(path, "")
 
 
+def _mark_touched(payload, tool, tool_input, root):
+    """A file tool call that goes ahead adds its project-relative path to this session's list, outside .claude/.
+    Bash calls don't count (as for _mark_changed). A path the scrubber would change is never kept: UNKNOWN stands
+    in for it, as it does for every path after MAX_TOUCHED, and a list holding UNKNOWN never brings the ask."""
+    if tool not in guards.FILE_TOOLS:
+        return
+    rel = guards.project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
+    if not rel or rel == ".claude" or rel.startswith(".claude/"):
+        return
+    path = _note_path(payload.get("session_id"), TOUCHED)
+    touched = _touched(path)
+    entry = rel if scrub.scrub(rel) == rel and len(touched) < MAX_TOUCHED else UNKNOWN
+    if entry not in touched:
+        store.write_file(path, json.dumps(touched + [entry]) + "\n")
+
+
+def _touched(path):
+    """The session's list of changed paths; an unreadable or malformed list reads as empty (no ask, never a guess)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            touched = json.load(f)
+    except (OSError, ValueError):
+        return []
+    return [p for p in touched if isinstance(p, str)] if isinstance(touched, list) else []
+
+
+def _wider(root, globs, touched):
+    """(glob, base, touched subfolders, untouched subfolders) when the rule's one glob is a whole folder, `base/**`,
+    that holds every path in `touched` only inside its subfolders and has other subfolders on disk; else None. Only
+    that shape, so the narrower `base/sub/**` says the same thing for less (review, 8 Dec): a glob with more after
+    its wildcard, several globs, an incomplete list (UNKNOWN) or a folder name that isn't plain letters, digits,
+    `_`, `.` and `-`, or that the scrubber would change, never brings the ask."""
+    if len(globs) != 1 or not touched or UNKNOWN in touched or not globs[0].endswith("/**"):
+        return None
+    glob = globs[0]
+    base = glob[: -len("/**")]
+    if not base or not all(_FOLDER_NAME.fullmatch(n) and scrub.scrub(n) == n for n in base.split("/")):
+        return None
+    rest = [p[len(base) + 1 :] for p in touched if p.startswith(base + "/")]
+    if len(rest) != len(touched) or any("/" not in r for r in rest):
+        return None
+    inside = sorted({r.split("/", 1)[0] for r in rest})
+    folder = os.path.join(root, *base.split("/"))
+    try:
+        kids = {d for d in os.listdir(folder) if not d.startswith(".") and os.path.isdir(os.path.join(folder, d))}
+    except OSError:
+        return None
+    untouched = sorted(kids - set(inside))
+    if untouched and all(_FOLDER_NAME.fullmatch(n) and scrub.scrub(n) == n for n in inside + untouched):
+        return glob, base, inside, untouched
+    return None
+
+
 def _what(tool, tool_input, root):
     """A tool call in a few words, for log.md. Scrubbed before it is cut: a cut can leave too little of a secret
     for the scrubber to recognise."""
@@ -498,6 +556,10 @@ def on_pretool(payload):
         _mark_changed(payload, tool, root)
     except (Skip, OSError) as e:
         log("PreToolUse", f"could not mark the turn as changing files ({e})")
+    try:
+        _mark_touched(payload, tool, tool_input, root)
+    except (Skip, OSError) as e:
+        log("PreToolUse", f"could not note the file this session changed ({e})")
     return None
 
 
@@ -881,6 +943,9 @@ def on_stop(payload, event, kept=None):
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
     unguarded, asks, raised = [], [], []
+    after_block = payload.get("stop_hook_active") is True
+    # only before a block: its answer, in the stop after it, is never asked about again
+    touched = [] if after_block else _touched(_note_path(payload.get("session_id"), TOUCHED))
     kept.extend(r["id"] for r in results if r["ok"])
     for a, item, r, why in zip(adds, items, results, dropped):
         if r["note"]:
@@ -903,9 +968,18 @@ def on_stop(payload, event, kept=None):
             unguarded.append(r["id"])
         # judged on what was kept, so an anchor left off as the rule is kept still gets the ask (review, 8 Dec)
         no_end = not a.get("until") and item.get("anchor") is None and "lesson" not in item
-        if r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True:
+        end_ask = r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True
+        if end_ask:
             log(event, f"rule kept with no end; asked once ({r['id']})")
             asks.append(nominate.no_end_ask(r["id"], next((d for w, d in why if w == "anchor"), None)))
+        # only a plain folder rule: its answer, a replace, takes every other attribute from the new tag alone and
+        # keeps the old guard as it was, and one block never asks for two replaces of one rule (review, 8 Dec)
+        extras = (a.get(k) for k in ("until", "anchor", "task", "moment", "guard", "replace"))
+        plain = not any(extras) and not item.get("guard") and not r.get("guard") and "lesson" not in item
+        wider = _wider(root, a.get("scope") or [], touched) if r["ok"] and plain and not end_ask else None
+        if wider:
+            log(event, f"scope wider than this session's work; asked once ({r['id']})")
+            asks.append(nominate.wide_scope_ask(r["id"], *wider))
         if r["ok"] and r.get("overrides"):  # §14: a hand-written line it contradicts becomes a proposal
             was_open = {p for p, _ in proposals.pending(root)}
             pid = proposals.raise_remove(root, r["overrides"], r["id"], note["prompt_id"], note["date"])

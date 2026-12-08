@@ -113,6 +113,24 @@ def no_end_ask(rid, dropped=None):
     )
 
 
+def wide_scope_ask(rid, glob, base, touched, untouched):
+    """The Stop hook's one ask (the person's call, 8 Dec) when folder rule `rid` was kept for `glob`, whose fixed
+    folder `base` holds this session's changed files only in its subfolders `touched`, and also holds `untouched`."""
+
+    def names(dirs):
+        shown = ", ".join(f"`{base}/{d}/`" for d in dirs[:3])
+        return shown + (f" and {len(dirs) - 3} more" if len(dirs) > 3 else "")
+
+    narrower = ", ".join(f"{base}/{d}/**" for d in touched)
+    return (
+        f"never-say-it-twice: rule {rid} was kept for `{glob}`, but this session changed files only in "
+        f"{names(touched)}; that scope also covers {names(untouched)}. If the person's words name only the part "
+        f'you worked in, end this reply with <nsit replace="{rid}" scope="{narrower}">the rule | why: the reason'
+        f"</nsit>, with the same task attribute as before if it had one. If the rule is meant for all of `{base}/`, "
+        "say so in one line."
+    )
+
+
 def hits(prompt):
     """True when the prompt may hold a correction or a lasting preference."""
     return bool(prompt) and bool(_WORDS.search(prompt))
