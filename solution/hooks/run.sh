@@ -1,11 +1,11 @@
 #!/bin/sh
-# never-say-it-twice launcher (DECISIONS §17): `sh run.sh <Event>`, with the hook's JSON on stdin.
+# never-say-it-twice launcher (DECISIONS, Hook language): `sh run.sh <Event>`, with the hook's JSON on stdin.
 #
 # Checks for a working python3, 3.8 or later, with a timed call that prints its version (macOS has no `timeout`
 # command), then hands stdin to nsit/main.py. A missing, too old, broken or hanging python3 makes the plugin step
-# aside. At session start it then shows one plain line saying the plugin is off and why (the person's call, 8 Dec);
-# the other events stay silent. Whatever happens, this exits 0, so the plugin never blocks a prompt or a stop: the
-# documented exit-0 step-aside (DECISIONS §17).
+# aside. At session start it then shows one plain line saying the plugin is off and why; the other events stay
+# silent. Whatever happens, this exits 0, so the plugin never blocks a prompt or a stop: the documented exit-0
+# step-aside (DECISIONS, Hook language).
 # NSIT_PYTHON_CHECK_SECONDS overrides the check's limit: 1 to 9 seconds, under hooks.json's 10 s timeout.
 # Anything else means the default, 3.
 
@@ -35,7 +35,7 @@ python_version() {
   # Writes python3's `major.minor` to the file $1. -E -s -S rather than -I: Pythons before 3.4 have no -I and would
   # only fail; -S also keeps a sitecustomize's output out. The check never reads the hook's stdin. Its output goes
   # to a file, not a pipe: a python3 wrapper whose hanging child outlives the killed pid would hold a pipe open past
-  # the limit (fix round 1, 8 Dec). The killer's output goes to /dev/null for the same reason.
+  # the limit. The killer's output goes to /dev/null for the same reason.
   python3 -E -s -S -c 'import sys; sys.stdout.write("%d.%d" % sys.version_info[:2])' </dev/null >"$1" 2>/dev/null &
   pid=$!
   ( sleep "$limit"; kill -9 "$pid" ) </dev/null >/dev/null 2>&1 &
