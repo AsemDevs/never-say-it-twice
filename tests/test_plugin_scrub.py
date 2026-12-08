@@ -910,7 +910,8 @@ class TwoGapsClosed(unittest.TestCase):
         started = time.monotonic()
         for unit in ["x := ", "token => ", "password == ", "pass: pass: ", "token==", "a !== "]:
             scrub.scrub(unit * 50000)
-        self.assertLess(time.monotonic() - started, 2.0)
+        # about 7x its local time (0.7 s), as the other speed bounds: Python 3.8 on CI took 2.2 s
+        self.assertLess(time.monotonic() - started, 5.0)
 
 
 class KnownGaps(unittest.TestCase):
