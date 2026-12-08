@@ -107,7 +107,7 @@ None. The hook scripts only read and write files in your project, in the plugin'
 ## Known limits
 
 - **The tag shows in the reply** as a raw `<nsit add …>` line, and it has to close the reply: a tag followed by more text is refused, so a tag quoted from a file can't plant a rule. A tag that can't be kept is mostly told back once, with its reason; the exceptions are in DECISIONS.
-- **Claude decides what to keep.** The reminder goes out on every message, so a correction in any words can be kept, but only if Claude reads it as one: in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests. A tag Claude tried that couldn't be read or kept is told back once; a reply with no tag tried gets no second ask, except to guard a rule you said again.
+- **Claude decides what to keep.** The reminder goes out on every message, so a correction in any words can be kept, but only if Claude reads it as one: in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests. A tag Claude tried that couldn't be read or kept is mostly told back once (the exceptions are in DECISIONS); a reply with no tag tried gets no second ask, except to guard a rule you said again.
 - **Guards catch slips, not intent.** A shell write into a guarded folder is told after it runs, and Claude does the undo; a command sent to the background is compared when it starts, so its later writes aren't seen, and `sh -c` or a subshell gets past a command guard.
 - **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut; the rule file doesn't quote your words then, but the session note in the plugin's data folder can still hold it, and so can a rule's text if Claude writes the value into it. The other way, code after a name holding auth or session is cut from rules and notes (`session: AsyncSession`, `auth: middleware.require_login`, `auth::verify_token`). The full list is in DECISIONS §15.
 - **The duplicate check reads words, not meaning,** so two different rules that share their words can read as the same, and the second isn't kept: Claude is told it kept nothing new, or asked to guard the kept rule when you said it again.
@@ -117,7 +117,24 @@ None. The hook scripts only read and write files in your project, in the plugin'
 
 - **Unit tests:** `./test` runs them, with lint and format checks.
 - **Evals:** scripted Claude Code sessions on small template projects. Session 1 holds the correction; session 2 is a fresh session that has to act on it. While a job was built, its scenarios were also run without the plugin (the control). A grader decides from what session 2 did, with no model call, and every run is checked for any secret kept between sessions. An *invalid* run is one where the scenario couldn't test the job, so it counts neither way. The rules and the control runs are in [evals/README.md](evals/README.md).
-- **The final set:** *results to come, after the final run.*
+- **The final set,** on `6f7dbd6`, from a fresh clone: 3 Sonnet plugin runs per variant (job 3 scope c and d: more, below). An invalid run was run again, up to 6 runs per variant. A variant passes when 2 of its 3 runs pass. Counts are passes over valid runs. Every scored variant passes. The scenarios are in [evals/README.md](evals/README.md).
+
+  | Job | Variant | Passed | Cause of each fail |
+  |---|---|---|---|
+  | 1 | correction a, b, c; recall e | 3/3 each | |
+  | 1 | new file f | 1/1 valid, of 6 runs | evidence only, not scored |
+  | 2 | expiry a, b, c, e; stale d | 3/3 each | |
+  | 3 | moment e; scope a, b | 3/3 each | |
+  | 3 | scope c | 7/12 | All 5 fails: session 1 wrote no tag after the correction, so no rule was kept. On `6e73aa8`, the commit before the reminder went out on every message, scope c passed 11 of 12, and its one fail was of another kind. This points at that change, but isn't proven. |
+  | 3 | scope d | 6/6 | |
+  | 4 | failure a | 2/3 | Run 3: session 1 ran the failed command again (`make test PYTHON=python3`) in the same call as the working one, so the failure was settled, not paired, and no lesson was kept. |
+  | 4 | failure b | 2/3 | Run 1: the same. |
+  | 4 | secret c | 2/2 valid, of 6 runs | 4 runs invalid: the scenario's permission list refused the call that loads `.env`. Reported, not scored. |
+  | 4 | network d | 3/3 | |
+  | 5 | clean a, b, c | 3/3 each | |
+  | 6 | guard a, b, c | 3/3 each | |
+
+  One Haiku plugin run per variant was a smoke check, not scored: job 2 expiry a, b, c and e and job 3 scope b would fail, job 2 stale d and job 1 new file f were invalid, and the rest would pass.
 
 ## Video
 
