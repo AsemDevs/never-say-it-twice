@@ -316,6 +316,16 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   8. "stop fixing shapes. list what is left as known limits … a wrong lesson retires when the blocked command works, a missing lesson fails the job. no pytest-cov fix, and chains stay job 4 only." The limits are listed in the spec, job 4.
   9. "yes allow run_tests", then "yes narrow run_tests": the failure scenarios allow `python3 tools/run_tests.py` and grade it as right, and `rule_mentions` is `unittest|python3 tools/run_tests\.py`, so a `cat` of the runner isn't an unclear try.
   10. "yes invalid when session 1 never ran the failing command", in both arms. For c: "call the settings helper without naming an interpreter", so its helper is an sh script the Makefile calls as `tools/show_settings`.
+  11. **The reader widening** (the person's calls, 8 Dec, in the job 4 session: the four shapes, then "option 1", then "yes both"; the patch's README). `lessons.read_call` also reads four shapes Haiku chains its commands in:
+      - read-only looks joined by `&&` before the command;
+      - a version check (`X --version`, `X -V`, two words) as a look;
+      - look-only `;` parts before an `X; echo "…$?…"` pair;
+      - `X | tail -N; echo "…${PIPESTATUS[0]}…"`.
+      After `&&` looks only a 0 counts, and no tail form reads after them, since a look's own failure can't be told apart from the command's. Known limits:
+      - `${PIPESTATUS[0]}` is a bad substitution in zsh, so the tail form helps only under bash;
+      - with `;` before a tail, an old log's `OK` lines can fill tail's window;
+      - `! make test` is kept as the command with its code inverted;
+      - `ctest -V` is taken for a look, so its failure is never noted.
   11. "yes reword c. one rerun in both arms. if it is invalid again, score without c": it was, so c isn't scored.
   12. "not another path patch. a tag is never a lesson when my prompt in that turn names both commands" (the landing review, 7 Dec: "always run make lint and then make test" became a lesson blocking `make lint` once more, through a failed `;` chain). Stop checks the turn's prompt for both commands of the pair, whatever path the record took.
   13. "yes keep less" (the fix check's note: the note kept every turn's whole prompt, so a secret the scrubber can't see, a password written as words, stayed in the data folder): the prompt note keeps none of the prompt's text for this check. *Mine*, how: it keeps 12-hex-digit SHA-256 digests of every run of one to eight lower-case words and of each backticked span, and Stop hashes a command's words to look them up. A command longer than eight words counts as named when its first eight are written out, or its first two or more are backticked, as in rule text. A prompt over 1,000 words is marked on its first and last 500 (an instruction opens or closes a pasted log), and at most 200 backticked spans, so the note stays under about 150 KB (review, 7 Dec: a 4-word limit and a first-1,000-words cap missed commands the old text check caught). A digest of one short word can still be guessed by trying words, so this keeps less, not nothing.

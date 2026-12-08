@@ -157,6 +157,135 @@ class Pieces(unittest.TestCase):
             with self.subTest(command=command, output=output):
                 self.assertEqual(lessons.read_call(command, output, ok), [])
 
+    def test_the_four_wider_shapes(self):
+        """The person's call, 8 Dec ("yes build the reader widening ... only the four shapes"), from Haiku's own calls in
+        job 4 b, where nothing was read: looks joined by `&&`, a version check as a look, looks before an
+        `X; echo "…$?…"` pair, and `${PIPESTATUS[0]}` after a tail."""
+        made = "python tools/run_tests.py\nmake: python: No such file or directory\nmake: *** [test] Error 1\n"
+        ran = "python3 tools/run_tests.py"
+        unit_ok = ".....\n" + "-" * 70 + "\nRan 5 tests in 0.000s\n\nOK\n"
+        cases = [  # (command, output, the call exited 0, what was read)
+            # 1. looks joined by `&&`, before the command or in a part before it: only a 0 counts (option 1, below)
+            ('cat a && echo ---- && make test; echo "EXIT=$?"', "OK\nEXIT=0", True, [("make test", 0)]),
+            (f'which python3 && python3 --version && {ran}; echo "EXIT=$?"; cat inventory/parser.py', unit_ok
+             + "EXIT=0\nimport re", True, [(ran, 0)]),
+            ("ls tests && make test", "", True, [("make test", 0)]),
+            # but no `| tail` after `&&` looks: a look's lines may fill the window (the person's call, 8 Dec)
+            (f'which python3 && {ran} 2>&1 | tail -n 80; echo "exit=$?"', unit_ok + "exit=0", True, []),
+            ("git status --short && make test 2>&1 | tail -40", unit_ok, True, []),
+            # 2. a version check is a look
+            (f'which python3 && python3 --version; {ran} 2>&1; echo "EXIT: $?"', "/usr/bin/python3\nPython 3.12.1\n"
+             + unit_ok + "EXIT: 0", True, [(ran, 0)]),
+            ("python3 -V; make test", "", False, [("make test", 1)]),
+            ("node --version; npm test", "", False, [("npm test", 1)]),
+            # 3. looks before an exit-echo pair
+            ('cat tools/run_tests.py; echo ---; make test 2>&1; echo "exit=$?"', "x\n---\n" + made + "exit=2", True,
+             [("make test", 2)]),
+            (f'which python3 && python3 --version; cat {ran[8:]}; echo ---; {ran} 2>&1; echo "EXIT: $?"',
+             "python3\nPython 3.12.1\nimport x\n---\n" + unit_ok + "EXIT: 0", True, [(ran, 0)]),
+            ('ls; make test; echo "exit=$?"; ' + ran, "x\nexit=2\nOK", True, [("make test", 2), (ran, 0)]),
+            # 4. ${PIPESTATUS[0]} after a pipe to tail is the command's own code
+            (f'{ran} 2>&1 | tail -80; echo "exit=${{PIPESTATUS[0]}}"', unit_ok + "exit=0", True, [(ran, 0)]),
+            ('make test 2>&1 | tail -60; echo "EXIT: ${PIPESTATUS[0]}"', made + "EXIT: 2", True, [("make test", 2)]),
+            ("pytest -q | tail -5; echo exit=${PIPESTATUS[0]}", "1 failed, 3 passed\nexit=1", True, [("pytest -q", 1)]),
+            # the code wins over the lines tail kept: a run that printed OK and then crashed in teardown
+            ('pytest -q | tail -2; echo "rc=${PIPESTATUS[0]}"', "4 passed\nrc=3", True, [("pytest -q", 3)]),
+        ]  # fmt: skip
+        for command, output, ok, expected in cases:
+            with self.subTest(command=command, ok=ok):
+                self.assertEqual(lessons.read_call(command, output, ok), expected)
+
+    def test_what_the_wider_shapes_still_read_as_nothing(self):
+        made = "make: *** [test] Error 1"
+        for command, output, ok in (
+            # after `&&` looks a non-zero code may be a look's own: only a failure line no look prints makes it the
+            # command's
+            ('ls tests && make test; echo "exit=$?"', "exit=2", True),
+            ('cat missing && make test; echo "exit=$?"', "cat: missing: No such file or directory\nexit=1", True),
+            ('git status && make test; echo "exit=$?"', "fatal: not a git repository\nexit=128", True),
+            ('grep -c x f && make test; echo "exit=$?"', "error: something\nexit=1", True),
+            ("which python3 && python3 tools/run_tests.py", "", False),  # which fails quietly
+            ("which pytest && pytest -q 2>&1 | tail -5", "", False),
+            # anything but a look before `&&` stays out: a cd moves the command, a build or a test may be what failed
+            ('cd sub && make test; echo "exit=$?"', made + "\nexit=2", True),
+            ('make build && make test; echo "exit=$?"', made + "\nexit=2", True),
+            ('source venv/bin/activate && pytest -q; echo "exit=$?"', "1 failed\nexit=1", True),
+            ('[ -f Makefile ] && make test; echo "exit=$?"', made + "\nexit=2", True),
+            ("cat a && make test && echo done", "", True),  # the command isn't the last part
+            ("cat a && echo ---", "", True),  # looks only
+            ("git status && git log --oneline -3", "", True),
+            # a version check is only `X --version` or `X -V`, and never the command itself
+            ("python3 --version", "Python 3.12.1", True),
+            ("python3 -V && python3 -m unittest -v", "", False),
+            # before a pair, only looks: a command there is mixed in, as before
+            ('make lint; make test; echo "exit=$?"', "exit=2", True),
+            ('cat a "b; c"; make test; echo "exit=$?"', "exit=2", True),  # quotes before the pair: unknown splits
+            # ${PIPESTATUS[0]} only after `| tail`, only index 0, and only its one line, last
+            ('make test; echo "exit=${PIPESTATUS[0]}"', "exit=2", True),
+            ('make test | tail -5; echo "exit=${PIPESTATUS[1]}"', "exit=0", True),
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "", True),
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=", True),  # zsh: no PIPESTATUS
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=1\nexit=2", True),
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=2\nmore", True),
+            ('make test | tail -5; echo "${PIPESTATUS[0]}"', "3\n2", True),  # two lines could be the code
+            ('make test | head -5; echo "exit=${PIPESTATUS[0]}"', "exit=2", True),
+            ('cd sub && make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=1", True),  # the cd's code?
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]} $HOME"', "exit=2 /x", True),
+            ('make test | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=2", False),
+        ):
+            with self.subTest(command=command, output=output, ok=ok):
+                self.assertEqual(lessons.read_call(command, output, ok), [])
+
+    def test_after_looks_only_a_zero_counts(self):
+        """The person's call, 8 Dec ("option 1"), after the review and its fix check: after `&&` looks a non-zero code
+        may be a look's own (a `grep -q` fails quietly, a `cat` shows the command's old log), so only a 0, where every
+        part ran, counts. A failure chained after `&&` looks teaches nothing, in every form."""
+        no_tree = "bash: line 1: tree: command not found\nexit=127"
+        no_node = "bash: node: command not found\nexit=127"
+        no_venv = "bash: ./venv/bin/python: No such file or directory\nexit=127"
+        shown_then_failed = "FAILED tests/test_a.py::x\ncat: missing.log: No such file or directory\nexit=1"
+        head_failed = "==> out.txt <==\n2 errors\nhead: nofile: No such file or directory\nexit=1"
+        diff = "-    3 failed\n+    0 failed\nexit=1"
+        both = "make: *** [test] Error 1\ncat: b: No such file or directory\nexit=1"
+        status = 'echo "exit=${PIPESTATUS[0]}"'
+        made = "make: python: No such file or directory\nmake: *** [test] Error 1"
+        no_tree_by_path = "\n/bin/bash: tree: command not found\nexit=127"
+        for command, output in (
+            # the shell's own line about a look it couldn't run: the command never ran
+            ('tree -L 2 && make test; echo "exit=$?"', no_tree),
+            ('node --version && npm test; echo "exit=$?"', no_node),
+            ('./venv/bin/python --version && make test; echo "exit=$?"', no_venv),
+            ("node --version && npm test 2>&1 | tail -5; " + status, no_node),
+            # a look that shows failure-like text and then fails itself
+            ('cat test.log missing.log && make test; echo "exit=$?"', shown_then_failed),
+            ('head -5 out.txt nofile && make test; echo "exit=$?"', head_failed),
+            ('git diff --exit-code && make test; echo "exit=$?"', diff),
+            ("git diff --exit-code && make test | tail -5; " + status, diff),
+            # the command's own failure line, but a look's error line too: the look may be what failed
+            ('cat a b && make test; echo "exit=$?"', both),
+            ('ls && python3 -m unittest; echo "exit=$?"', "FAILED (failures=1)\nexit=1"),
+            # fix check: a look shows the command's own old log, then a later look fails quietly or by path
+            ('tail -5 build.log && grep -q PASS build.log && make test; echo "exit=$?"', made + "\nexit=1"),
+            ("tail -5 build.log && grep -q PASS build.log && make test | tail -5; " + status, made + "\nexit=1"),
+            ('cat build.log && tree && make test; echo "exit=$?"', made + no_tree_by_path),
+            ('cat build.log && false && make test; echo "exit=$?"', made + "\nexit=1"),
+            # even with only the command's own failure lines, after `&&` looks: nothing, in every form
+            ('ls && make test; echo "exit=$?"', made + "\nexit=2"),
+            ("ls && make test 2>&1 | tail -5; " + status, made + "\nexit=2"),
+            ("ls && make test 2>&1 | tail -5", made),
+            ('cat a && echo ---- && cat b && echo ---- && make test; echo "EXIT=$?"', made + "\nEXIT=2"),
+            # final check: a piped look that fails stops the chain, and PIPESTATUS[0] is then the look's first stage
+            ("ls | grep -q Makefile && make test 2>&1 | tail -20; " + status, "exit=0"),
+            ("grep -l x src | grep -q y && make test | tail -5; " + status, "exit=0"),
+            ("cat f | false && make test | tail -5; " + status, "exit=0"),
+            # final check, note 1: a look's old log can fill tail's window, so after `&&` looks no tail form reads
+            ("cat last.log && make test 2>&1 | tail -20", "Ran 3 tests\nOK"),
+            ('cat last.log && make test 2>&1 | tail -20; echo "exit=$?"', "Ran 3 tests\nOK\nexit=0"),
+            ("ls && make test 2>&1 | tail -5; " + status, "Ran 3 tests\nOK\nexit=0"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(lessons.read_call(command, output, True), [])
+
     def test_a_chain_of_readable_calls_is_read_by_its_last_part(self):
         """The person's call, 7 Dec: "read a chain part by part and judge the last part by the end of the output".
         The earlier parts teach nothing (their output is mixed in); a plain last part has the call's exit code; a piped

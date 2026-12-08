@@ -45,6 +45,8 @@ _LOOKS = frozenset(
     }
 )  # fmt: skip
 _GIT_LOOKS = frozenset({"status", "log", "diff", "show", "branch", "rev-parse", "remote"})
+# A version check is a look too: `python3 --version`, `node -V` (the person's call, 8 Dec)
+_VERSION_FLAGS = frozenset({"--version", "-V"})
 # Never the command: setup steps, and words that open or close a compound command
 _NOT_COMMANDS = frozenset(
     {"cd", "export", "set", "source", ".", "for", "while", "until", "if", "then", "else", "elif", "fi", "do", "done"}
@@ -65,6 +67,11 @@ _CALL = re.compile(
     r"(?:\s+2>&1)?(?:\s*\|\s*tail\s+(?:-n\s*|-)(?P<n>[1-9]\d{0,4}))?\s*"
 )
 _TAIL_ECHO = re.compile(r"\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*$")
+# After `X | tail -N`, `; echo "…${PIPESTATUS[0]}…"` shows X's own code, not tail's (the person's call, 8 Dec). In zsh
+# PIPESTATUS is empty, so its line shows no code and the call teaches nothing.
+_PIPESTATUS = "${PIPESTATUS[0]}"
+_STATUS_ARG = r"""(?:"[^"$\n]*\$\{PIPESTATUS\[0\]\}[^"$\n]*"|[^\s"';&|$]*\$\{PIPESTATUS\[0\]\}[^\s"';&|$]*)"""
+_TAIL_STATUS = re.compile(r"\s*;\s*echo\s+(?P<arg>" + _STATUS_ARG + r")\s*$")
 _LOOK_STAGE = re.compile(r"[^;&<>`$(){}\\\n|]+")
 # One `X; echo "exit=$?"` pair, X one simple command: the echo shows X's own exit code
 _PAIR = re.compile(r"\s*(?P<cmd>" + _SIMPLE + r")(?:\s+2>&1)?\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*(?:;|$)")
@@ -100,7 +107,33 @@ def denies(parsed, command):
 
 
 def _look(words):
-    return words[0] in _LOOKS or (words[0] == "git" and len(words) > 1 and words[1] in _GIT_LOOKS)
+    return (
+        words[0] in _LOOKS
+        or (words[0] == "git" and len(words) > 1 and words[1] in _GIT_LOOKS)
+        or (len(words) == 2 and words[1] in _VERSION_FLAGS)
+    )
+
+
+def _looks(text):
+    """Whether `text` is only read-only looks, joined by `&&` or piped to looks (`grep x f | head && ls`)."""
+    if "'" in text or '"' in text:
+        return False
+    for piece in text.split("&&"):
+        for stage in piece.split("|"):
+            if not (_LOOK_STAGE.fullmatch(stage) and stage.split() and _look(stage.split())):
+                return False
+    return True
+
+
+def _after_looks(text):
+    """(the part after leading `look && look &&`, whether there were any) for one `;`-free part. The looks run first, so
+    a non-zero code after them may be a look's own: a `grep -q` fails quietly, a `cat` may show the command's own old
+    log. So after them only a 0, where every part ran, counts (the person's call, 8 Dec: "option 1", after the review
+    and its fix check)."""
+    if "&&" not in text:
+        return text, False
+    head, _, last = text.rpartition("&&")
+    return (last, True) if _looks(head) else (text, False)
 
 
 def _kept(text):
@@ -114,37 +147,68 @@ def _kept(text):
     return " ".join(scrub.scrub(" ".join(words)).replace("`", "").split())[:MAX_COMMAND] or None
 
 
+def _bare(arg):
+    """An echo's argument without its double quotes."""
+    return arg[1:-1] if arg[:1] == '"' else arg
+
+
 def _echo_line(arg):
     """The pattern of the line an exit echo prints, its code as the one group."""
-    shown = arg[1:-1] if arg[:1] == '"' else arg
-    return re.compile(r"\s*" + r"(\d+)".join(re.escape(p) for p in shown.split("$?")) + r"\s*")
+    return re.compile(r"\s*" + r"(\d+)".join(re.escape(p) for p in _bare(arg).split("$?")) + r"\s*")
+
+
+def _pair_at(command, pos):
+    """The `X; echo "…$?…"` pair at `pos` as (match, whether `look && …` came before X), or None. X may follow
+    `look && look &&` (the person's call, 8 Dec)."""
+    m = _PAIR.match(command, pos)
+    if m:
+        return m, False
+    semi = command.find(";", pos)
+    if semi < 0:
+        return None
+    part = command[pos:semi]
+    _, anded = _after_looks(part)
+    if not anded:
+        return None
+    m = _PAIR.match(command, pos + part.rindex("&&") + 2)
+    return (m, True) if m else None
 
 
 def _read_pairs(command, output):
     """(codes, rest, lines after the last echoed line) for a call that starts with `X; echo "…$?…"` pairs: X's code
-    is read from its echo's own line, in order. The output must hold exactly as many lines matching an echo as there
-    are echoes, each with one code, or nothing is trusted: (None, "", []). No pairs: ([], command, output's lines)."""
-    pairs, pos = [], 0
+    is read from its echo's own line, in order. Parts of only read-only looks may come before a pair (the person's
+    call, 8 Dec). The output must hold exactly as many lines matching an echo as there are echoes, each with one code,
+    or nothing is trusted: (None, "", []). After `look &&` only a 0 counts (_after_looks): a non-zero code there means
+    nothing is trusted. No pairs: ([], command, its lines)."""
+    pairs, pos, scan = [], 0, 0
     while True:
-        m = _PAIR.match(command, pos)
-        if not m:
+        found = _pair_at(command, scan)
+        if found:
+            m, anded = found
+            pairs.append((_kept(m.group("cmd")), _echo_line(m.group("arg")), anded))
+            pos = scan = m.end()
+            continue
+        semi = command.find(";", scan)
+        if semi < 0 or not _looks(command[scan:semi]):
             break
-        pairs.append((_kept(m.group("cmd")), _echo_line(m.group("arg"))))
-        pos = m.end()
+        scan = semi + 1  # a part of looks only: read past it, but it isn't taken unless a pair follows
     lines = output.splitlines()
     if not pairs:
         return [], command, lines
-    if sum(1 for x in lines if any(p.fullmatch(x) for _, p in pairs)) != len(pairs):
+    if sum(1 for x in lines if any(p.fullmatch(x) for _, p, _ in pairs)) != len(pairs):
         return None, "", []
     codes, at = [], 0
-    for kept, pattern in pairs:
+    for kept, pattern, anded in pairs:
         hit = None
         while hit is None and at < len(lines):
             hit, at = pattern.fullmatch(lines[at]), at + 1
         if hit is None or len(set(hit.groups())) != 1:
             return None, "", []
+        code = int(hit.group(1))
+        if anded and code:
+            return None, "", []
         if kept:
-            codes.append((kept, int(hit.group(1))))
+            codes.append((kept, code))
     return codes, command[pos:].strip(), lines[at:]
 
 
@@ -156,16 +220,20 @@ def _read_one(text, lines, ok, earlier):
     - `| tail -N`: the pipe exits with tail's code, so the kept lines decide: an error line (_FAILED_OUTPUT) means
       it failed, a clear success line (_PASSED_OUTPUT) and no error line means it worked, and neither teaches
       nothing (the person's call, 7 Dec). `| head` keeps the wrong end of the output and is no shape. A trailing exit echo there is set aside with its line; one showing anything
-      but 0 means more than tail's code is in play (`set -o pipefail` elsewhere), so the call teaches nothing."""
-    echo = _TAIL_ECHO.search(text)
-    body = text[: echo.start()] if echo else text
+      but 0 means more than tail's code is in play (`set -o pipefail` elsewhere), so the call teaches nothing.
+    - `| tail -N; echo "…${PIPESTATUS[0]}…"`: the code on the echo's line, the output's last and only such line, is the
+      command's own (the person's call, 8 Dec); a non-zero one after a cd teaches nothing.
+    - `look && look && X`: the parts before may be looks joined by `&&` too. After them only a worked X counts
+      (_after_looks): a call that failed or a non-zero echoed code teaches nothing, and so does any `| tail -N` form."""
+    status = _TAIL_STATUS.search(text)
+    echo = None if status else _TAIL_ECHO.search(text)
+    body = text[: (status or echo).start()] if status or echo else text
     *before, command = body.split(";")
     if before and ("'" in body or '"' in body):
         return None  # a `;` may sit inside quotes, so where the commands split isn't known
     chained = False
     for b in before:
-        stages = b.split("|")  # a look, and each stage it pipes to, is a look
-        if all(_LOOK_STAGE.fullmatch(s) and s.split() and _look(s.split()) for s in stages):
+        if _looks(b):  # looks, piped to looks or joined by `&&` (the person's call, 8 Dec)
             continue
         # a readable call before the last part teaches nothing: its output is mixed in (the person's call, 7 Dec);
         # a cd in it would move the later parts
@@ -174,10 +242,28 @@ def _read_one(text, lines, ok, earlier):
             return None
         earlier.append(_kept(part.group("cmd")))  # it ran, with a result no one can read (read_call)
         chained = True
+    command, anded = _after_looks(command)
     m = _CALL.fullmatch(command)
     kept = _kept(m.group("cmd")) if m else None
-    if kept is None or (echo and not m.group("n")):
+    if kept is None or ((echo or status) and not m.group("n")):
         return None
+    if anded and (m.group("cd") or m.group("n")):
+        # `look && cd x && …`: no shape. `look && X | tail -N`, in every form: a look's lines may fill tail's window,
+        # and when a piped look fails `${PIPESTATUS[0]}` is the look's first stage, though X never ran (the person's
+        # call, 8 Dec, after the final check)
+        return None
+    if status:  # `X | tail -N; echo "…${PIPESTATUS[0]}…"`: X's own code, from the echo's one line, last
+        pattern = re.compile(
+            r"\s*" + r"(\d+)".join(re.escape(p) for p in _bare(status.group("arg")).split(_PIPESTATUS)) + r"\s*"
+        )
+        hits = [x for x in lines if pattern.fullmatch(x)]
+        last = pattern.fullmatch(lines[-1]) if lines else None
+        if not ok or len(hits) != 1 or last is None or len(set(last.groups())) != 1:
+            return None
+        code = int(last.group(1))
+        if code and m.group("cd"):
+            return None  # the code may be the cd's
+        return kept, code
     if m.group("n"):
         if not ok:
             return None
@@ -200,8 +286,8 @@ def _read_one(text, lines, ok, earlier):
         if _FAILED_OUTPUT.search(shown):
             return None if m.group("cd") else (kept, 1)
         return (kept, 0) if _PASSED_OUTPUT.search(shown) else None
-    if m.group("cd") and not ok:
-        return None
+    if (m.group("cd") or anded) and not ok:
+        return None  # the cd, or a look before `&&`, may be what failed
     return kept, 0 if ok else 1
 
 
