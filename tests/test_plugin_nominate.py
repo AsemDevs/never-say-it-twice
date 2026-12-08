@@ -167,6 +167,36 @@ class Forbids(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertTrue(nominate.forbids(prompt))
 
+    def test_write_create_and_add_forbid_too(self):
+        """The person's call (8 Dec): writing, creating or adding files is changing them, in the active and the
+        passive, so these rules get their guard. Only when files, a folder, a path or "by hand" follows within a
+        few words (narrowed, 8 Dec): those verbs alone are how-tos ("stop adding comments")."""
+        for prompt in (
+            "never write files under prisma/migrations by hand",
+            "do not write migration files by hand",
+            "files under prisma/migrations are never written by hand",
+            "don't create files in src/generated/, the build makes them",
+            "config/ files are never created by hand",
+            "don't add anything to vendor/",
+            "locales are never added to by hand, only synced",
+            "we never rewrite CHANGELOG.md",
+            "don't create a new folder for this",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(nominate.forbids(prompt))
+
+    def test_write_create_and_add_alone_forbid_nothing(self):
+        """How-tos with those verbs and nothing about files after them (narrowed, 8 Dec)."""
+        for prompt in (
+            "stop adding print statements everywhere",
+            "don't write such deep nesting, return early",
+            "never create a class just to hold one function",
+            "don't add new libraries without asking me",
+            "Stop writing long docstrings. One line is enough.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(nominate.forbids(prompt))
+
     def test_how_to_words_forbid_nothing(self):
         for prompt in (
             # job 1's corrections, a to c, and its recall and new-file corrections

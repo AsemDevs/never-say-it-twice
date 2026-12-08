@@ -38,10 +38,16 @@ _NEG = (
 _VERB = (
     r"(?:chang(?:e|es|ed|ing)|touch(?:es|ed|ing)?|edit(?:s|ed|ing)?|modif(?:y|ies|ied|ying)|delet(?:e|es|ed|ing)"
     r"|run(?:s|ning)?|execut(?:e|es|ed|ing)|commit(?:s|ted|ting)?|push(?:es|ed|ing)?|install(?:s|ed|ing)?"
-    r"|deploy(?:s|ed|ing)?|overwrit(?:e|es|ing))"
+    r"|deploy(?:s|ed|ing)?|overwrit(?:e|es|ing|ten))"
 )
+# Writing, creating or adding files changes them too, active and passive (the person's call, 8 Dec), but only with
+# files, a folder, a path or "by hand" in the next few words: alone they are how-tos ("stop adding comments",
+# "stop writing long functions", "don't add new dependencies"), narrowed the same day.
+_MAKE = r"(?:(?:re)?writ(?:e|es|ing|ten)|(?:re)?wrote|creat(?:e|es|ed|ing)|add(?:s|ed|ing)?)"
+_FILES = r"(?:files?|folders?|dir(?:s|ectory|ectories)?|by hand)\b|\S*/|\S*\w\.\w"
 _FORBIDS = re.compile(
     rf"\b{_NEG}\s+(?:(?!use\b)\S+\s+){{0,2}}{_VERB}\b"  # "don't use npm install" is a swap, not a keep-out
+    rf"|\b{_NEG}\s+(?:(?!use\b)\S+\s+){{0,2}}{_MAKE}\b(?:\s+\S+){{0,3}}?\s+(?:{_FILES})"
     r"|\bleave (?:\S+ ){1,4}alone\b|\boff[- ]limits\b|\bhands off\b|\b(?:stay|keep) (?:out of|away from)\b"
     r"|\bno (?:edits?|changes?) (?:to|in|under)\b",
     re.IGNORECASE,

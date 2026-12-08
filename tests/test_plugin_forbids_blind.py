@@ -98,7 +98,8 @@ def caught(prompts):
     return [p for p in prompts if nominate.forbids(p)]
 
 
-# Measured on 7 Dec 2026.
+# Measured on 7 Dec 2026. On 8 Dec write, create and add joined the verbs, only with files, a folder, a path or
+# "by hand" after them (the person's call): no change on these sets.
 KEEP_OUT_MISSED = {"fresh": [], "heldout": []}
 SWAPS_CAUGHT = {"fresh": [], "heldout": []}
 HOW_TO_CAUGHT = {"fresh": [], "heldout": []}
@@ -109,6 +110,7 @@ TASKS_CAUGHT = {"fresh": [], "heldout": []}
 # call ("yes widen forbids"), `avoid` and `rather you didn't` were added from two of the misses, so those two are no
 # longer blind: 19 of 20 caught, the same 3 how-tos, and no change on the other two sets.
 BLIND_KEEP_OUT_MISSED = [BLIND_KEEP_OUT[12]]
+# On 8 Dec, with write, create and add before files, a folder, a path or "by hand" (the person's call): unchanged.
 BLIND_HOW_TO_CAUGHT = [BLIND_HOW_TO[0], BLIND_HOW_TO[4], BLIND_HOW_TO[6]]
 
 
