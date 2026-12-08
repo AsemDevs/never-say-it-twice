@@ -416,11 +416,11 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 
 ## Finishing
 
-- [x] **Two scrubber gaps**, found in Basics' review (7 Dec), taken up by a fresh session with tests first (DECISIONS §15, "The operator gap that review left, closed"). The operator gap is closed. The passphrase stays a known limit in the README (the person's call, 8 Dec: "drop the passphrase half, land the operators only"):
+- [x] **Two scrubber gaps**, found in Basics' review (7 Dec), taken up by a fresh session with tests first (DECISIONS §15, "The operator gap that review left, closed"). The operator gap is closed. The passphrase stays a known limit, in DECISIONS' "Known limits kept here, not in the README" since the README pass, 8 Dec (the person's call, 8 Dec: "drop the passphrase half, land the operators only"):
   - a secret after a two-character operator (`:=`, `==`, `=>`) under a secret-sounding name can be kept, whole or in part (`dbPassword := "hunter2hunter2"` is kept);
   - a passphrase after a secret-sounding name can be kept, whole or in part (`password: correct horse battery staple` is kept whole, because its first word is under 8 characters).
 
-  Both are in the README's Known limits until then, and come out of it when they're fixed.
+  Both are known limits in DECISIONS (§15, and "Known limits kept here, not in the README" since the README pass, 8 Dec) until then, and come out when they're fixed.
 - [ ] **The new secret-name parts reach code** (DECISIONS §15): after `auth`, `session` or `jwt` names, `auth::verify_token`, `session: AsyncSession` and Laravel's `Auth::attempt(…)` are dropped, and a command guard like `Bash(npm run auth:generate-keys*)` loses its tail and never matches. Pin or narrow, test first.
 - [x] **Two README wording nits** (moot: the operator-gap bullet left Known limits with the fix, 8 Dec) from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - **Not built:** **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
