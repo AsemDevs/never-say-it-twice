@@ -131,7 +131,7 @@ Or in two steps:
 
 Start a new session afterwards. To try it on a project without anything from your own Claude setup, clone this repo and run `./try-plugin ~/some-project`.
 
-If `python3` is missing, broken or hangs, the plugin steps aside: every hook exits 0 and nothing is kept. For now there's no notice when that happens.
+If `python3` is missing, older than 3.8, broken or hangs, the plugin steps aside: every hook exits 0 and nothing is kept. At session start it shows one line saying so, such as "never-say-it-twice is off: python3 is 3.7. It needs python3 3.8 or later."
 
 ## What it writes, and where
 
@@ -193,6 +193,7 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 - **A passphrase after a secret-sounding name can be kept**, whole or in part (`password: correct horse battery staple`), because it can't be told from a rule such as "Password: minimum twelve characters".
 - **A secret said in plain words isn't cut** ("the staging password is hunter2"). The rule file doesn't quote your words when they mention a password, token, key or secret; it keeps only who and when. But the session note in the plugin's data folder, and a rule's text if Claude writes the value into it, can still hold it.
 - **Command lines the scrubber misses:** a short plain word after a secret name or flag (`password: hunter`), short flags (`mysql -phunter2`), other tools' logins (`http -a`), a curl `-u` login after a multi-line quoted body, a single-quoted value starting with `$`, spaces after a `\` line end, values in an argv list (`["--token", "…"]`), an escaped space inside a value, an unclosed quote, and a login or flag value starting with `-`.
+- **A missing or unwritable `TMPDIR` on Linux turns the plugin off:** the launcher's python3 check writes to a `mktemp` file, so when `mktemp` fails the plugin steps aside and the session-start line says python3 failed or hung, though python3 is fine. macOS's `mktemp` doesn't use `TMPDIR`.
 - **No lock between sessions:** two sessions stopping in the same project at the same moment could both take the same rule id.
 - **Still open:** whether a scoped rule loads when Claude creates a new file in scope without reading one first.
 

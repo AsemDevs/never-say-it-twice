@@ -682,7 +682,8 @@ class Launcher(Base):
         """A PATH folder holding only `sleep` and, if given, a `python3` stub script."""
         bin_dir = os.path.join(self.tmp, "bin")
         os.mkdir(bin_dir)
-        os.symlink(which("sleep"), os.path.join(bin_dir, "sleep"))
+        for tool in ("sleep", "mktemp", "rm"):  # the launcher's check writes its version to a temp file
+            os.symlink(which(tool), os.path.join(bin_dir, tool))
         if python3 is not None:
             stub = os.path.join(bin_dir, "python3")
             with open(stub, "w", encoding="utf-8") as f:
@@ -691,10 +692,81 @@ class Launcher(Base):
         self.env["PATH"] = bin_dir
         return bin_dir
 
+    # The check is `python3 -E -s -c …`, which prints `major.minor`; a stub tells it from the real call by its -E
+    CHECK_OK = '[ "$1" = "-E" ] && { printf 3.12; exit 0; }\n'
+
+    def off_line(self, why):
+        """The one line SessionStart shows when the plugin is off (the person's call, 8 Dec)."""
+        line = f"never-say-it-twice is off: {why} It needs python3 3.8 or later."
+        return json.dumps({"systemMessage": line})
+
+    def assert_off(self, why):
+        """SessionStart shows the one off line; every other event stays silent; all exit 0 with nothing on stderr."""
+        code, out, err = self.hook("SessionStart", {"session_id": "s1", "source": "startup"})
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(out.strip(), self.off_line(why))
+        self.assertEqual(json.loads(out)["systemMessage"].count("\n"), 0)
+        for event in ("UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"):
+            with self.subTest(event=event):
+                self.assertEqual(self.hook(event, {"session_id": "s1"}), (0, "", ""))
+
     def test_python3_missing_exits_0_silently(self):
         self.fake_bin()
         code, out, err = self.prompt(CORRECTION)
         self.assertEqual((code, out, err), (0, "", ""))
+
+    def test_python3_missing_says_so_at_session_start(self):
+        self.fake_bin()
+        self.assert_off("python3 was not found.")
+
+    def test_a_python3_older_than_3_8_says_its_version_at_session_start(self):
+        for version in ("3.7", "3.0", "2.7"):
+            with self.subTest(version=version):
+                self.tearDown()
+                self.setUp()
+                self.fake_bin(f'[ "$1" = "-E" ] && {{ printf {version}; exit 0; }}\nexit 0\n')
+                self.assert_off(f"python3 is {version}.")
+
+    def test_a_python3_of_3_8_or_later_runs(self):
+        for version in ("3.8", "3.10", "3.14", "4.0"):
+            with self.subTest(version=version):
+                self.tearDown()
+                self.setUp()
+                ran = os.path.join(self.tmp, "REAL-CALL")
+                self.fake_bin(f'[ "$1" = "-E" ] && {{ printf {version}; exit 0; }}\n: > {ran}\nexit 0\n')
+                self.assertEqual(self.hook("SessionStart", {"session_id": "s1"}), (0, "", ""))
+                self.assertTrue(os.path.exists(ran))
+
+    def test_a_check_that_fails_hangs_or_prints_no_version_says_so_at_session_start(self):
+        self.env["NSIT_PYTHON_CHECK_SECONDS"] = "1"
+        for stub in (
+            '[ "$1" = "-E" ] && exit 1\nexit 0\n',
+            "exec sleep 30\n",
+            "sleep 30\n",  # a wrapper whose hanging child outlives the killed pid (fix round 1, 8 Dec)
+            '[ "$1" = "-E" ] && { sleep 30 & printf 3.12; exit 0; }\nexit 0\n',  # a child left holding stdout
+            '[ "$1" = "-E" ] && { printf "Python 3.12"; exit 0; }\nexit 0\n',
+            '[ "$1" = "-E" ] && { printf \'3.12"}\'; exit 0; }\nexit 0\n',
+            '[ "$1" = "-E" ] && exit 0\nexit 0\n',
+        ):
+            with self.subTest(stub=stub):
+                self.tearDown()
+                self.setUp()
+                self.env["NSIT_PYTHON_CHECK_SECONDS"] = "1"
+                self.fake_bin(stub)
+                start = time.monotonic()
+                if "printf 3.12" in stub:  # the check worked; only the left-over child may hold things up
+                    code, _, err = self.hook("UserPromptSubmit", {"session_id": "s1"})
+                    self.assertEqual((code, err), (0, ""))
+                else:
+                    self.assert_off("python3 failed or hung when checked.")
+                # six hooks, each within the 1 s limit: about 6 s here, so 45 s is about 7× (reviewer.md)
+                self.assertLess(time.monotonic() - start, 45)
+
+    def test_the_real_check_reads_this_machines_python3(self):
+        # No stub: the python3 these tests run on is 3.8 or later, so the plugin runs and SessionStart shows no line
+        code, out, err = self.hook("SessionStart", {"session_id": "s1", "source": "startup"})
+        self.assertEqual((code, err), (0, ""))
+        self.assertNotIn("is off", out)
 
     def test_a_hanging_python3_is_killed_within_the_limit(self):
         self.fake_bin("exec sleep 30\n")
@@ -709,7 +781,7 @@ class Launcher(Base):
 
     def test_a_python3_whose_real_call_exits_2_still_exits_0(self):
         # The check passes; the real call exits 2, which on Stop would block the stop.
-        self.fake_bin('[ "$2" = "-c" ] && exit 0\necho "stub failed" >&2\nexit 2\n')
+        self.fake_bin(self.CHECK_OK + 'echo "stub failed" >&2\nexit 2\n')
         for event in ("UserPromptSubmit", "Stop"):
             with self.subTest(event=event):
                 code, out, _ = self.hook(event, {"session_id": "s1"})
@@ -717,7 +789,7 @@ class Launcher(Base):
 
     def test_a_python3_whose_check_fails_exits_0_without_the_real_call(self):
         ran = os.path.join(self.tmp, "REAL-CALL")
-        self.fake_bin(f'[ "$2" = "-c" ] && exit 1\n: > {ran}\nexit 0\n')
+        self.fake_bin(f'[ "$1" = "-E" ] && exit 1\n: > {ran}\nexit 0\n')
         self.assertQuiet(self.prompt(CORRECTION))
         self.assertFalse(os.path.exists(ran))
 
@@ -730,7 +802,7 @@ class Launcher(Base):
 
     def test_the_check_gets_no_stdin_and_the_real_call_gets_all_of_it(self):
         got = os.path.join(self.tmp, "stdin-")
-        self.fake_bin(f'if [ "$2" = "-c" ]; then cat > {got}check; exit 0; fi\ncat > {got}real\nexit 0\n')
+        self.fake_bin(f'if [ "$1" = "-E" ]; then cat > {got}check; printf 3.12; exit 0; fi\ncat > {got}real\nexit 0\n')
         os.symlink(which("cat"), os.path.join(self.tmp, "bin", "cat"))
         self.hook("Stop", raw="the payload")
         with open(got + "check", encoding="utf-8") as f:
