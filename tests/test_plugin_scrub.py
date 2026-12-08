@@ -9,7 +9,7 @@ import time
 import unittest
 
 import plugin_support as ps
-from nsit import scrub
+from nsit import guards, scrub
 
 
 class MentionsSecret(unittest.TestCase):
@@ -1165,6 +1165,26 @@ class KnownOverRedaction(unittest.TestCase):
         ]:
             with self.subTest(text=text):
                 self.assertEqual(scrub.scrub(text), kept + scrub.REDACTED)
+
+    def test_code_after_a_bare_auth_session_or_jwt_name_loses_text(self):
+        # pinned (DECISIONS, Known limits): a `::` path, a type after `: ` and a command name after `:` read as the
+        # name's value. Narrowing it kept secrets shaped like code in two review rounds, so it stays as it is
+        r = scrub.REDACTED
+        for text, out in [
+            ("auth::verify_token(t) checks it", "auth:" + r + " checks it"),
+            ("Auth::attempt($credentials) logs in", "Auth:" + r + " logs in"),
+            (
+                "async def list_users(session: AsyncSession, limit: int):",
+                "async def list_users(session: " + r + " limit: int):",
+            ),
+            ("Bash(npm run auth:generate-keys*)", "Bash(npm run auth:" + r),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_a_command_guard_with_an_auth_command_name_is_refused(self):
+        # pinned with the test above: the scrubber cuts its tail, so the guard can't be used
+        self.assertIsNone(guards.clean("Bash(npm run auth:generate-keys*)"))
 
     def test_words_after_a_widened_slack_or_stripe_prefix_are_redacted(self):
         # gitleaks' `xoxo-` and `sk_test_` with 10+ characters (16+ before) make these read as keys
