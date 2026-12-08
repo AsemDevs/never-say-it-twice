@@ -12,9 +12,9 @@ Written 7 Dec 2026 from `notes/handoff.md` and DECISIONS.md, which win any confl
 - [x] `.env` values: `bd53965`;
 - [x] the README for jobs 2 to 5: job 5's part landed with it, and the parts for jobs 2 to 4 come as a patch from the finishing session;
 - [x] a name in who said it: `3cdb8ba`;
-- [ ] the person's interactive run (Finishing);
+- [ ] the person's interactive run (Finishing): in the morning of 8 Dec, with their own setup (the person, 8 Dec);
 - [ ] the items that protect a scored job (Finishing);
-- the final run set is no longer "only if time": the person made it required (DECISIONS, "Runs while building"), and the job 4 session runs it on `0bc5458` (the person, 7 Dec: "the runs are with the job 4 session now, on 0bc5458, do not run them here");
+- the final run set is no longer "only if time": the person made it required (DECISIONS, "Runs while building"), and the job 4 session runs it, first on `0bc5458` (the person, 7 Dec: "the runs are with the job 4 session now, on 0bc5458, do not run them here"), then again on `5b5008d` (8 Dec). Its per-job results go in the README with the commit and the causes of the fails (the person, 8 Dec);
 - only if time remains after all of that is in and proven: the Extensions and polish.
 
 **Every unit:**
@@ -434,7 +434,10 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The anchor ask's edges** (its round-2 review, 8 Dec): an until whose end has come already is left off with no ask (the check reads the tag's until, not the kept one); a `guard=` on the replace tag takes the place of the carried guard and drops its check, and a refused `set_guard` there is only logged; a failed note write loses that stop's asks; a broken state.json at the replace read keeps nothing; an anchor dropped again after the block is only logged. Known limit: `_LASTS` matches everyday "once" and "while", one extra short turn each.
 - [ ] **The tag shapes' edges** (their landing review, 8 Dec): `has_tag` counts a tag with no rule text, or a bare unclosed tag, in an earlier message, so it gets the misplaced ask, not `WHY_IN_OPENING_TAG`.
 - [ ] **The reader widening's edges** (its landing review, 8 Dec): shape 4 without `2>&1`, with stderr output, reads nothing (missed, never wrong); `X --version; X …` now pairs as a lesson instead of settling a failure; DECISIONS §12 has two items numbered 11.
-- [ ] **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
+- [ ] **The forbids verb list, held for the person** (the job 5 session's `forbids-write.patch` in the trials folder, sha256 `6f129b96…`; the person, 8 Dec: "i decide after the full set reports"). With write, create and add counted, how-tos caught by mistake go from 3/20 to 5/20 blind and 0/29 to 2/29 fresh; job 6 guard a, b and c passed 3/3 each. Its review found nothing open. Notes:
+  - on a turn that restates a how-to with "stop adding…", forbids is now true, so a plain `Edit(glob)` guard with no `check=` is no longer refused for a rule said twice;
+  - a forbidding turn is never a lesson, so "don't forget to add a test" now keeps a failed-then-worked command as the person's rule, not a lesson. No scored job 4 prompt is affected.
+- [x] **Skipped** (the person, 8 Dec: "skip the source name item"). **The source name's cleaning order** (the source-name unit's review, 7 Dec; the person: "name scrub to finishing"): `store._who` takes out quotes, parentheses and colons after the scrub, so a deliberately odd `user.name` can rebuild `<!--`/`-->`, or a `.env` value the scrubber missed because a "(" split it (`Dana(Reyes)` for `DanaReyes`). Taking them out before the scrub closes both. Also: a long name can be cut mid "[redacted]"; two tests assume the temp folder isn't inside a git repo.
 - [ ] **Test comments** that cite eval variants or dates, reworded to read without our evals.
 - [ ] **Eval results in the repo** without transcripts, cost fields or trial paths.
 - [ ] **The `plugin-validator` agent**, then a `/security-review`.
