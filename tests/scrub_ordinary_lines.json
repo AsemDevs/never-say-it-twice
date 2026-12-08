@@ -1,0 +1,1866 @@
+[
+[
+"the model key is claude-3-5-sonnet-20241022",
+"the model key is claude-3-5-sonnet-20241022"
+],
+[
+"the token is claude-3-5-sonnet",
+"the token is claude-3-5-sonnet"
+],
+[
+"the key is gpt-4o-2024-08-06",
+"the key is gpt-4o-2024-08-06"
+],
+[
+"the key is llama-3.1-70b-instruct",
+"the key is llama-3.1-70b-instruct"
+],
+[
+"the key is mistral-7b-v0.1",
+"the key is mistral-7b-v0.1"
+],
+[
+"the key is text-embedding-3-small",
+"the key is text-embedding-3-small"
+],
+[
+"the token is v1.2.3-rc4",
+"the token is v1.2.3-rc4"
+],
+[
+"the key is node-v20.11.1-linux-x64",
+"the key is node-v20.11.1-linux-x64"
+],
+[
+"key: linux-node-18.17.0",
+"key: linux-node-18.17.0"
+],
+[
+"key: build-v2-node18",
+"key: build-v2-node18"
+],
+[
+"key: ubuntu-22.04-py3.11",
+"key: ubuntu-22.04-py3.11"
+],
+[
+"the cache key is deps-py311-v3",
+"the cache key is deps-py311-v3"
+],
+[
+"the key is python3.11-slim-bookworm",
+"the key is python3.11-slim-bookworm"
+],
+[
+"key: eu-west-2a",
+"key: eu-west-2a"
+],
+[
+"the key is us-east-1",
+"the key is us-east-1"
+],
+[
+"the key is t3.micro",
+"the key is t3.micro"
+],
+[
+"the key is m5.2xlarge",
+"the key is m5.2xlarge"
+],
+[
+"the key is ami-0abcd1234ef567890",
+"the key is ami-0abcd1234ef567890"
+],
+[
+"the key is i-0123456789abcdef0",
+"the key is i-0123456789abcdef0"
+],
+[
+"the key is sg-0a1b2c3d4e5f",
+"the key is sg-0a1b2c3d4e5f"
+],
+[
+"the key is arn:aws:kms:us-east-1:123456789012:key/abcd",
+"the key is arn:aws:kms:us-east-1:123456789012:key/abcd"
+],
+[
+"the key is r6g.4xlarge",
+"the key is r6g.4xlarge"
+],
+[
+"the key is Standard_D4s_v3",
+"the key is Standard_D4s_v3"
+],
+[
+"the key is n2-standard-4",
+"the key is n2-standard-4"
+],
+[
+"the key is e2-medium",
+"the key is e2-medium"
+],
+[
+"the key is user_123_session_v2",
+"the key is user_123_session_v2"
+],
+[
+"key: config_v2_prod_eu1",
+"key: config_v2_prod_eu1"
+],
+[
+"the key is cache_v2_us1",
+"the key is cache_v2_us1"
+],
+[
+"the key is orders-2024-q1",
+"the key is orders-2024-q1"
+],
+[
+"the key is report_2024_01_15",
+"the key is report_2024_01_15"
+],
+[
+"the key is K8sClusterV2",
+"the key is K8sClusterV2"
+],
+[
+"the key is getUser2ById",
+"the key is getUser2ById"
+],
+[
+"the key is UserV2Serializer",
+"the key is UserV2Serializer"
+],
+[
+"the key is HTTP2Server",
+"the key is HTTP2Server"
+],
+[
+"the key is IPv6Address",
+"the key is IPv6Address"
+],
+[
+"the key is S3BucketName",
+"the key is S3BucketName"
+],
+[
+"the key is ec2-user",
+"the key is ec2-user"
+],
+[
+"the key is db-prod-01",
+"the key is db-prod-01"
+],
+[
+"the key is web01.prod.example.com",
+"the key is web01.prod.example.com"
+],
+[
+"the key is host-01:8080",
+"the key is host-01:8080"
+],
+[
+"the key is 10.0.0.1:6379",
+"the key is 10.0.0.1:6379"
+],
+[
+"the key is redis://cache01:6379/0",
+"the key is redis://cache01:6379/0"
+],
+[
+"the key is localhost:5432",
+"the key is localhost:5432"
+],
+[
+"the secret is rds-prod-01-secret",
+"the secret is rds-prod-01-secret"
+],
+[
+"the secret is prod/db/creds-v2",
+"the secret is prod/db/creds-v2"
+],
+[
+"the secret is my-app-secret-v2",
+"the secret is my-app-secret-v2"
+],
+[
+"the secret name is app-v2-secret",
+"the secret name is app-v2-secret"
+],
+[
+"the secret is stored in vault-v2",
+"the secret is stored in vault-v2"
+],
+[
+"the secret is k8s-secret-2",
+"the secret is k8s-secret-2"
+],
+[
+"the token is JWT_v2",
+"the token is JWT_v2"
+],
+[
+"the key is ED25519-SK",
+"the key is ED25519-SK"
+],
+[
+"the key is 4096-bit RSA",
+"the key is 4096-bit RSA"
+],
+[
+"the key is RSA-4096",
+"the key is RSA-4096"
+],
+[
+"the key is 2048bit",
+"the key is 2048bit"
+],
+[
+"the key is AES256-GCM-SHA384",
+"the key is AES256-GCM-SHA384"
+],
+[
+"the key is TLS_AES_128_GCM_SHA256",
+"the key is TLS_AES_128_GCM_SHA256"
+],
+[
+"the key is ECDHE-RSA-AES128-GCM-SHA256",
+"the key is ECDHE-RSA-AES128-GCM-SHA256"
+],
+[
+"the key is X509v3",
+"the key is X509v3"
+],
+[
+"the key is PKCS#8",
+"the key is PKCS#8"
+],
+[
+"the password is PKCS#12",
+"the password is PKCS#12"
+],
+[
+"the key is PKCS12-encoded",
+"the key is PKCS12-encoded"
+],
+[
+"the key is a 32-byte value",
+"the key is a 32-byte value"
+],
+[
+"the key is 32bytes",
+"the key is 32bytes"
+],
+[
+"the key is F12",
+"the key is F12"
+],
+[
+"the key is Ctrl+Alt+F2",
+"the key is Ctrl+Alt+F2"
+],
+[
+"the key is Shift+F10",
+"the key is Shift+F10"
+],
+[
+"the key is Numpad5",
+"the key is Numpad5"
+],
+[
+"the key is KEY_F12",
+"the key is KEY_F12"
+],
+[
+"the key is KeyA",
+"the key is KeyA"
+],
+[
+"the key is Digit1",
+"the key is Digit1"
+],
+[
+"the token is T_STRING",
+"the token is T_STRING"
+],
+[
+"token: IDENT2",
+"token: [redacted]"
+],
+[
+"Unexpected token: 0x1F",
+"Unexpected token: [redacted]"
+],
+[
+"the token is ERC-20",
+"the token is ERC-20"
+],
+[
+"the token is ERC20",
+"the token is ERC20"
+],
+[
+"the token is USDC",
+"the token is USDC"
+],
+[
+"the token is wETH2",
+"the token is wETH2"
+],
+[
+"the password is 16-chars",
+"the password is 16-chars"
+],
+[
+"the password is 16-characters long",
+"the password is 16-characters long"
+],
+[
+"the password is ROT13",
+"the password is ROT13"
+],
+[
+"the password is rot13'd",
+"the password is rot13'd"
+],
+[
+"the password is base64-encoded",
+"the password is base64-encoded"
+],
+[
+"the password is NTLMv2",
+"the password is NTLMv2"
+],
+[
+"the password is NTLMv2-hashed",
+"the password is NTLMv2-hashed"
+],
+[
+"the password is LM/NTLM",
+"the password is LM/NTLM"
+],
+[
+"the password is MD4",
+"the password is MD4"
+],
+[
+"the password is SHA-1",
+"the password is SHA-1"
+],
+[
+"the password is SSHA256",
+"the password is SSHA256"
+],
+[
+"the password is PBKDF2-HMAC-SHA256",
+"the password is PBKDF2-HMAC-SHA256"
+],
+[
+"the password is {SSHA}",
+"the password is {SSHA}"
+],
+[
+"the password is $6$-crypted",
+"the password is $6$-crypted"
+],
+[
+"the password is OWASP-ASVS-L2",
+"the password is OWASP-ASVS-L2"
+],
+[
+"the password is NIST-800-63B compliant",
+"the password is NIST-800-63B compliant"
+],
+[
+"the password is NIST800-63B",
+"the password is NIST800-63B"
+],
+[
+"the password is SP800-63B",
+"the password is SP800-63B"
+],
+[
+"the password is FIPS140-2",
+"the password is FIPS140-2"
+],
+[
+"the password is 1Password7",
+"the password is 1Password7"
+],
+[
+"the password is in KeePassXC",
+"the password is in KeePassXC"
+],
+[
+"the password is KeePass2",
+"the password is KeePass2"
+],
+[
+"the password is Bitwarden",
+"the password is Bitwarden"
+],
+[
+"the password is LastPass",
+"the password is LastPass"
+],
+[
+"the password is HIBP-checked",
+"the password is HIBP-checked"
+],
+[
+"the password is utf-16le",
+"the password is utf-16le"
+],
+[
+"the password is UTF16LE",
+"the password is UTF16LE"
+],
+[
+"the password is Win+L",
+"the password is Win+L"
+],
+[
+"the password is 8+chars",
+"the password is 8+chars"
+],
+[
+"the password is min8",
+"the password is min8"
+],
+[
+"the password is 2nd",
+"the password is 2nd"
+],
+[
+"the password is A-Z0-9",
+"the password is A-Z0-9"
+],
+[
+"the password is [A-Za-z0-9]{8,}",
+"the password is [A-Za-z0-9]{8,}"
+],
+[
+"the password is ^(?=.*\\d).{8,}$",
+"the password is ^(?=.*\\d).{8,}$"
+],
+[
+"the password is \\w{8,}",
+"the password is \\w{8,}"
+],
+[
+"password: Joi.string().min(8).required(),",
+"password: [redacted]"
+],
+[
+"password: z.string().min(8),",
+"password: [redacted]"
+],
+[
+"password: yup.string().min(8).required(),",
+"password: [redacted]"
+],
+[
+"password: z.string().min(8, 'Too short'),",
+"password: [redacted] 'Too short'),"
+],
+[
+"password: String(64)",
+"password: [redacted]"
+],
+[
+"password = db.Column(db.String(128))",
+"password = [redacted]"
+],
+[
+"password = models.CharField(max_length=128)",
+"password = [redacted]"
+],
+[
+"password: Mapped[str] = mapped_column(String(128))",
+"password: [redacted] = mapped_column(String(128))"
+],
+[
+"password VARCHAR(255) NOT NULL,",
+"password VARCHAR(255) NOT NULL,"
+],
+[
+"password: varchar(60)",
+"password: [redacted]"
+],
+[
+"password = fields.Str(validate=Length(min=8))",
+"password = [redacted]"
+],
+[
+"password: str = Field(min_length=8)",
+"password: str = Field(min_length=8)"
+],
+[
+"password: 'required|string|min:8|confirmed',",
+"password: '[redacted]',"
+],
+[
+"password: \"required|min:8\",",
+"password: \"[redacted]\","
+],
+[
+"password: req.body.password2,",
+"password: [redacted]"
+],
+[
+"password: process.env.DB_PASSWORD2,",
+"password: [redacted]"
+],
+[
+"password: form.password1",
+"password: [redacted]"
+],
+[
+"password: cfg.db1.password",
+"password: [redacted]"
+],
+[
+"password: hashPassword(pw2)",
+"password: [redacted]"
+],
+[
+"password: bcrypt.hashSync(pw, 10),",
+"password: [redacted] 10),"
+],
+[
+"pw: argv[2]",
+"pw: argv[2]"
+],
+[
+"pw = sys.argv[1]",
+"pw = [redacted]"
+],
+[
+"pw = input2",
+"pw = [redacted]"
+],
+[
+"pwd: /home/app2",
+"pwd: [redacted]"
+],
+[
+"pwd = os.getcwd()",
+"pwd = [redacted]"
+],
+[
+"pwd is ~/proj2",
+"pwd is ~/proj2"
+],
+[
+"pwd: src2",
+"pwd: [redacted]"
+],
+[
+"PASS: t0001-init",
+"PASS: [redacted]"
+],
+[
+"PASS: test_auth2",
+"PASS: [redacted]"
+],
+[
+"PASS: tests/test_md5.py",
+"PASS: [redacted]"
+],
+[
+"PASS: test-suite2",
+"PASS: [redacted]"
+],
+[
+"PASS: lib/crypto2.test",
+"PASS: [redacted]"
+],
+[
+"PASS src/app2.test.ts",
+"PASS src/app2.test.ts"
+],
+[
+"pass: test_v2_login",
+"pass: [redacted]"
+],
+[
+"the pass is mem2reg",
+"the pass is mem2reg"
+],
+[
+"the third pass is LoopUnroll2",
+"the third pass is LoopUnroll2"
+],
+[
+"the next pass is GVN2",
+"the next pass is GVN2"
+],
+[
+"the pass is x86-64 specific",
+"the pass is x86-64 specific"
+],
+[
+"the bus pass is Zone2",
+"the bus pass is Zone2"
+],
+[
+"the boarding pass is 12A",
+"the boarding pass is 12A"
+],
+[
+"the boarding pass is gate B12",
+"the boarding pass is gate B12"
+],
+[
+"pass is h264",
+"pass is h264"
+],
+[
+"the pass was P95",
+"the pass was P95"
+],
+[
+"the pass is O2",
+"the pass is O2"
+],
+[
+"the pass is -O3",
+"the pass is -O3"
+],
+[
+"the second pass was 3x faster",
+"the second pass was 3x faster"
+],
+[
+"the first pass is ~40ms",
+"the first pass is ~40ms"
+],
+[
+"the pass took 40ms",
+"the pass took 40ms"
+],
+[
+"the pass is 40ms",
+"the pass is 40ms"
+],
+[
+"the pass is 1.5s",
+"the pass is 1.5s"
+],
+[
+"the pass is 120ms/op",
+"the pass is 120ms/op"
+],
+[
+"the pass is 10k/s",
+"the pass is 10k/s"
+],
+[
+"the pass is 99.9%",
+"the pass is 99.9%"
+],
+[
+"the pass is 4/5",
+"the pass is 4/5"
+],
+[
+"the pass is 2x2",
+"the pass is 2x2"
+],
+[
+"the pass is 3D",
+"the pass is 3D"
+],
+[
+"the pass is 4K",
+"the pass is 4K"
+],
+[
+"the pass is 1080p",
+"the pass is 1080p"
+],
+[
+"the pass is Q3",
+"the pass is Q3"
+],
+[
+"the pass is H1",
+"the pass is H1"
+],
+[
+"the pass is 2-of-3",
+"the pass is 2-of-3"
+],
+[
+"the pass is CI-2",
+"the pass is CI-2"
+],
+[
+"the pass is step-2",
+"the pass is step-2"
+],
+[
+"the pass is #42",
+"the pass is #42"
+],
+[
+"the pass is PR#42",
+"the pass is PR#42"
+],
+[
+"the pass is JIRA-1234",
+"the pass is JIRA-1234"
+],
+[
+"the password is JIRA-1234",
+"the password is JIRA-1234"
+],
+[
+"the password is ABC-123",
+"the password is ABC-123"
+],
+[
+"the password is P0",
+"the password is P0"
+],
+[
+"the password is P0-critical",
+"the password is P0-critical"
+],
+[
+"the password is v2",
+"the password is v2"
+],
+[
+"the password is AES-encrypted",
+"the password is AES-encrypted"
+],
+[
+"the password is AES256-encrypted",
+"the password is AES256-encrypted"
+],
+[
+"the password is 24h",
+"the password is 24h"
+],
+[
+"the password is 90d-expiring",
+"the password is 90d-expiring"
+],
+[
+"the password is 90-day",
+"the password is 90-day"
+],
+[
+"the password is 30-days",
+"the password is 30-days"
+],
+[
+"the password is 3-strikes",
+"the password is 3-strikes"
+],
+[
+"the password is 3rd-party",
+"the password is 3rd-party"
+],
+[
+"the password is H2-only",
+"the password is H2-only"
+],
+[
+"the password is H2",
+"the password is H2"
+],
+[
+"the password is HTTP/2",
+"the password is HTTP/2"
+],
+[
+"the password is TLS1.3",
+"the password is TLS1.3"
+],
+[
+"the password is TLSv1.2",
+"the password is TLSv1.2"
+],
+[
+"the password is OAuth2",
+"the password is OAuth2"
+],
+[
+"the password is OAuth2-only",
+"the password is OAuth2-only"
+],
+[
+"the password is SAML2",
+"the password is SAML2"
+],
+[
+"the password is WPA2",
+"the password is WPA2"
+],
+[
+"the password is WPA2-PSK",
+"the password is WPA2-PSK"
+],
+[
+"the password is WPA3-SAE",
+"the password is WPA3-SAE"
+],
+[
+"the password is 802.1X",
+"the password is 802.1X"
+],
+[
+"the password is RFC7617",
+"the password is RFC7617"
+],
+[
+"the password is RFC-7617",
+"the password is RFC-7617"
+],
+[
+"the password is CWE-521",
+"the password is CWE-521"
+],
+[
+"the password is CWE521",
+"the password is CWE521"
+],
+[
+"the password is A07:2021",
+"the password is A07:2021"
+],
+[
+"the password is OWASP-A07",
+"the password is OWASP-A07"
+],
+[
+"the password is ISO-27001",
+"the password is ISO-27001"
+],
+[
+"the password is SOC2",
+"the password is SOC2"
+],
+[
+"the password is PCI-DSS4",
+"the password is PCI-DSS4"
+],
+[
+"the password is GDPR-safe",
+"the password is GDPR-safe"
+],
+[
+"**Password:** `required`",
+"**Password:** `required`"
+],
+[
+"- **password**: min 8 chars, 1 digit",
+"- **password**: min 8 chars, 1 digit"
+],
+[
+"| password | string | min8 |",
+"| password | string | min8 |"
+],
+[
+"| password | `str` | min 8 |",
+"| password | `str` | min 8 |"
+],
+[
+"The password is: 8+ chars.",
+"The password is: 8+ chars."
+],
+[
+"the password is `hunter2`",
+"the password is `hunter2`"
+],
+[
+"the password is `$DB_PASSWORD2`",
+"the password is `$DB_PASSWORD2`"
+],
+[
+"the password is `env.DB_PASS2`",
+"the password is `env.DB_PASS2`"
+],
+[
+"the password is `os.environ['PW2']`",
+"the password is `os.environ['PW2']`"
+],
+[
+"the password is `get_secret('db2')`",
+"the password is `get_secret('db2')`"
+],
+[
+"the key is `id_ed25519`",
+"the key is `id_ed25519`"
+],
+[
+"the key is `~/.ssh/id_rsa2`",
+"the key is `~/.ssh/id_rsa2`"
+],
+[
+"the key is `user:123:v2`",
+"the key is `user:123:v2`"
+],
+[
+"the key is `config/prod2.yml`",
+"the key is `config/prod2.yml`"
+],
+[
+"the key is `node18-cache-v2`",
+"the key is `node18-cache-v2`"
+],
+[
+"key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}",
+"key: ${{ runner.os }}-node-${{ hashFiles('**/package-lock.json') }}"
+],
+[
+"key: Linux-node18-v2",
+"key: Linux-node18-v2"
+],
+[
+"key: deps-v2-py311",
+"key: deps-v2-py311"
+],
+[
+"key: cache-v1-node16",
+"key: cache-v1-node16"
+],
+[
+"key: v1-deps-3.11",
+"key: v1-deps-3.11"
+],
+[
+"key: pip-3.11-v2",
+"key: pip-3.11-v2"
+],
+[
+"  key: ubuntu-latest-node20",
+"  key: ubuntu-latest-node20"
+],
+[
+"  restore-keys: node-",
+"  restore-keys: node-"
+],
+[
+"key: arn:aws:kms:us-east-1:1:key/x",
+"key: arn:aws:kms:us-east-1:1:key/x"
+],
+[
+"token: ${{ secrets.GH_TOKEN }}",
+"token: ${{ secrets.GH_TOKEN }}"
+],
+[
+"token: ${GITHUB_TOKEN}",
+"token: [redacted]"
+],
+[
+"secret: !vault |",
+"secret: [redacted] |"
+],
+[
+"secret: vault:kv/data/app2#password",
+"secret: [redacted]"
+],
+[
+"secretKeyRef: db-secret-v2",
+"secretKeyRef: [redacted]"
+],
+[
+"secret: db-creds-v2",
+"secret: [redacted]"
+],
+[
+"secret: app2-tls",
+"secret: [redacted]"
+],
+[
+"secret: tls-cert-2024",
+"secret: [redacted]"
+],
+[
+"secretName: web2-tls-2024",
+"secretName: [redacted]"
+],
+[
+"key: tls.crt",
+"key: tls.crt"
+],
+[
+"key: x509-cert-v2",
+"key: x509-cert-v2"
+],
+[
+"key: AWS_ACCESS_KEY_ID",
+"key: AWS_ACCESS_KEY_ID"
+],
+[
+"key: cert-manager.io/v1",
+"key: cert-manager.io/v1"
+],
+[
+"password: changeme",
+"password: [redacted]"
+],
+[
+"password: postgres",
+"password: [redacted]"
+],
+[
+"PGPASSWORD=postgres",
+"PGPASSWORD=[redacted]"
+],
+[
+"token: abc",
+"token: abc"
+],
+[
+"token = tok2",
+"token = [redacted]"
+],
+[
+"pass = 2",
+"pass = [redacted]"
+],
+[
+"key = item2.id",
+"key = item2.id"
+],
+[
+"key = f'{prefix}:{id}'",
+"key = f'{prefix}:{id}'"
+],
+[
+"key = f\"user:{uid}:v2\"",
+"key = f\"user:{uid}:v2\""
+],
+[
+"key = 'user:%s:v2' % uid",
+"key = 'user:%s:v2' % uid"
+],
+[
+"key = hash(x2)",
+"key = hash(x2)"
+],
+[
+"key = sha256(data).hexdigest()",
+"key = sha256(data).hexdigest()"
+],
+[
+"key = os.urandom(32)",
+"key = os.urandom(32)"
+],
+[
+"key = Fernet.generate_key()",
+"key = Fernet.generate_key()"
+],
+[
+"key = b'0123456789abcdef'",
+"key = b'0123456789abcdef'"
+],
+[
+"key = 'item' + str(i2)",
+"key = 'item' + str(i2)"
+],
+[
+"key = keys[idx2]",
+"key = keys[idx2]"
+],
+[
+"key = row2['id']",
+"key = row2['id']"
+],
+[
+"key = (a2, b2)",
+"key = (a2, b2)"
+],
+[
+"key=lambda x: x[1]",
+"key=lambda x: x[1]"
+],
+[
+"key=itemgetter(1, 2)",
+"key=itemgetter(1, 2)"
+],
+[
+"key=str.lower",
+"key=str.lower"
+],
+[
+"key=cmp_to_key(cmp2)",
+"key=cmp_to_key(cmp2)"
+],
+[
+"sorted(xs, key=len2)",
+"sorted(xs, key=len2)"
+],
+[
+"dict(key=val2)",
+"dict(key=val2)"
+],
+[
+"key = 'col_a2'",
+"key = 'col_a2'"
+],
+[
+"key := k2",
+"key := k2"
+],
+[
+"token = tokens[i+1]",
+"token = [redacted]"
+],
+[
+"token = next(tok_iter2)",
+"token = [redacted]"
+],
+[
+"token = tok.next2()",
+"token = [redacted]"
+],
+[
+"token = lexer.next_token()",
+"token = [redacted]"
+],
+[
+"token = jwt.encode(payload, key, 'HS256')",
+"token = [redacted] key, 'HS256')"
+],
+[
+"secret = os.environ['SECRET2']",
+"secret = [redacted]'SECRET2']"
+],
+[
+"secret = get_secret(name2)",
+"secret = [redacted]"
+],
+[
+"secret := os.Getenv(\"SECRET2\")",
+"secret := [redacted]\"SECRET2\")"
+],
+[
+"key: \"user:v2:profile\"",
+"key: \"user:v2:profile\""
+],
+[
+"\"key\": \"node18-v2\"",
+"\"key\": \"node18-v2\""
+],
+[
+"{\"key\": \"node18-v2\"}",
+"{\"key\": \"node18-v2\"}"
+],
+[
+"key: node18-v2",
+"key: node18-v2"
+],
+[
+"key: abc123def",
+"key: abc123def"
+],
+[
+"key: item2-v3",
+"key: item2-v3"
+],
+[
+"key: col2-row3",
+"key: col2-row3"
+],
+[
+"key: a1-b2-c3",
+"key: a1-b2-c3"
+],
+[
+"key: A1:B2",
+"key: A1:B2"
+],
+[
+"key: Sheet1!A1",
+"key: Sheet1!A1"
+],
+[
+"key: Sheet1!A1:B10",
+"key: Sheet1!A1:B10"
+],
+[
+"key: C4-D5",
+"key: C4-D5"
+],
+[
+"key: e2e-v2-tests",
+"key: e2e-v2-tests"
+],
+[
+"key: e2e-tests-v2",
+"key: e2e-tests-v2"
+],
+[
+"key: test-e2e-2",
+"key: test-e2e-2"
+],
+[
+"key: p2p-v2-node",
+"key: p2p-v2-node"
+],
+[
+"key: b2b-v2",
+"key: b2b-v2"
+],
+[
+"key: h2o-v3-cluster",
+"key: h2o-v3-cluster"
+],
+[
+"key: co2-sensor-v2",
+"key: co2-sensor-v2"
+],
+[
+"key: mp4-to-h264",
+"key: mp4-to-h264"
+],
+[
+"SELECT * FROM users WHERE password = $1",
+"SELECT * FROM users WHERE password = $1"
+],
+[
+"WHERE key = 'feature_v2_flag2'",
+"WHERE key = 'feature_v2_flag2'"
+],
+[
+"WHERE token = :token2",
+"WHERE token = :token2"
+],
+[
+"UPDATE users SET password = crypt('x', gen_salt('bf', 8))",
+"UPDATE users SET password = crypt('x', gen_salt('bf', 8))"
+],
+[
+"UPDATE users SET password = $2 WHERE id = $1",
+"UPDATE users SET password = $2 WHERE id = $1"
+],
+[
+"UPDATE users SET password = :pw2",
+"UPDATE users SET password = :pw2"
+],
+[
+"UPDATE users SET password = @pw2",
+"UPDATE users SET password = [redacted]"
+],
+[
+"UPDATE users SET password = ? WHERE id = ?",
+"UPDATE users SET password = ? WHERE id = ?"
+],
+[
+"SET key = 'cfg_v2_eu1'",
+"SET key = 'cfg_v2_eu1'"
+],
+[
+"ALTER USER app2 PASSWORD 'x'",
+"ALTER USER app2 PASSWORD 'x'"
+],
+[
+"2024-01-15 10:00:00 INFO key=user_42_v2 hit",
+"2024-01-15 10:00:00 INFO key=user_42_v2 hit"
+],
+[
+"INFO cache key=node18-v2 restored",
+"INFO cache key=node18-v2 restored"
+],
+[
+"level=info key=orders:v2 msg=ok",
+"level=info key=orders:v2 msg=ok"
+],
+[
+"DEBUG token=IDENT2 pos=4",
+"DEBUG token=[redacted] pos=4"
+],
+[
+"token: EOF2",
+"token: [redacted]"
+],
+[
+"Cache restored from key: node-cache-Linux-x64-npm-v2",
+"Cache restored from key: node-cache-Linux-x64-npm-v2"
+],
+[
+"Cache restored from key: Linux-pip-3.11-v2",
+"Cache restored from key: Linux-pip-3.11-v2"
+],
+[
+"Cache saved with key: setup-python-Linux-22.04-x64-python-3.11.7-pip-abc",
+"Cache saved with key: [redacted]"
+],
+[
+"Received key: ArrowUp2",
+"Received key: ArrowUp2"
+],
+[
+"secret is set to Opaque",
+"secret is set to Opaque"
+],
+[
+"secret: Opaque2",
+"secret: [redacted]"
+],
+[
+"pass 3: 12ms",
+"pass 3: 12ms"
+],
+[
+"pass=3 fail=0",
+"pass=[redacted] fail=0"
+],
+[
+"pass: 12/12",
+"pass: [redacted]"
+],
+[
+"token=valid2 user=bob",
+"token=[redacted] user=bob"
+],
+[
+"key=k8s-node-2 ok",
+"key=k8s-node-2 ok"
+],
+[
+"export KEY=node18-v2",
+"export KEY=node18-v2"
+],
+[
+"KEY=build2-v3 make",
+"KEY=build2-v3 make"
+],
+[
+"pass=$(pass show db2)",
+"pass=$(pass show db2)"
+],
+[
+"pass show work/db2",
+"pass show work/db2"
+],
+[
+"token=$(gh auth token)",
+"token=$(gh auth token)"
+],
+[
+"key=\"$1-v2\"",
+"key=\"$1-v2\""
+],
+[
+"for key in a1 b2; do",
+"for key in a1 b2; do"
+],
+[
+"read -p 'key: ' k2",
+"read -p 'key: ' k2"
+],
+[
+"ssh-keygen -t ed25519 -C key2-v3",
+"ssh-keygen -t ed25519 -C key2-v3"
+],
+[
+"Is the password hunter2?",
+"Is the password hunter2?"
+],
+[
+"What's the key: v2 or v3?",
+"What's the key: v2 or v3?"
+],
+[
+"should the key be node18-v2?",
+"should the key be node18-v2?"
+],
+[
+"is the token gpt-4o or o200k?",
+"is the token gpt-4o or o200k?"
+],
+[
+"the key is v2 or v3?",
+"the key is v2 or v3?"
+],
+[
+"the key is node18 or node20?",
+"the key is node18 or node20?"
+],
+[
+"what was the token, cl100k or o200k?",
+"what was the token, cl100k or o200k?"
+],
+[
+"set the key to node18-v2",
+"set the key to node18-v2"
+],
+[
+"set the cache key to node18-v2",
+"set the cache key to node18-v2"
+],
+[
+"change the key to linux-x64-node20",
+"change the key to linux-x64-node20"
+],
+[
+"update the token to gpt-4o-2024-08-06",
+"update the token to gpt-4o-2024-08-06"
+],
+[
+"set the model key to claude-3-5-sonnet-20241022",
+"set the model key to claude-3-5-sonnet-20241022"
+],
+[
+"switch the key to us-west-2b",
+"switch the key to us-west-2b"
+],
+[
+"set the instance key to m5.2xlarge-v2",
+"set the instance key to m5.2xlarge-v2"
+],
+[
+"rotate the key to kms-key-v2-2024",
+"rotate the key to kms-key-v2-2024"
+],
+[
+"set the pass to O2",
+"set the pass to O2"
+],
+[
+"set the password policy to NIST-800-63B",
+"set the password policy to NIST-800-63B"
+],
+[
+"set the password hashing to argon2id-v19",
+"set the password hashing to argon2id-v19"
+],
+[
+"set pass to mem2reg",
+"set pass to mem2reg"
+],
+[
+"set the password field to type2",
+"set the password field to type2"
+],
+[
+"update the password column to varchar2",
+"update the password column to varchar2"
+],
+[
+"change the password type to VARCHAR2",
+"change the password type to VARCHAR2"
+],
+[
+"set the password to VARCHAR2(64)",
+"set the password to VARCHAR2(64)"
+],
+[
+"set the token to HS256-v2",
+"set the token to HS256-v2"
+],
+[
+"set the token limit to 4k",
+"set the token limit to 4k"
+],
+[
+"set the token budget to 8k-tokens",
+"set the token budget to 8k-tokens"
+],
+[
+"set the token to 128k",
+"set the token to 128k"
+],
+[
+"set the key length to 4096",
+"set the key length to 4096"
+],
+[
+"set the key size to 2048-bit",
+"set the key size to 2048-bit"
+],
+[
+"set the key type to ed25519-sk",
+"set the key type to ed25519-sk"
+],
+[
+"set the key to ed25519-sk",
+"set the key to ed25519-sk"
+],
+[
+"set the key to RSA-4096-v2",
+"set the key to RSA-4096-v2"
+],
+[
+"the key's x509v3 cert",
+"the key's x509v3 cert"
+],
+[
+"the password's bcrypt2 hash",
+"the password's bcrypt2 hash"
+],
+[
+"the token's TTL2",
+"the token's TTL2"
+],
+[
+"the password's min8",
+"the password's min8"
+],
+[
+"the password's 12-char min",
+"the password's 12-char min"
+],
+[
+"la clave es v2-prod-eu1",
+"la clave es v2-prod-eu1"
+],
+[
+"der Schlüssel (key) ist node18-v2",
+"der Schlüssel (key) ist node18-v2"
+],
+[
+"パスワード (password) is 8文字以上",
+"パスワード (password) is 8文字以上"
+],
+[
+"password: 8文字以上",
+"password: [redacted]"
+],
+[
+"password は abc123 です",
+"password は abc123 です"
+],
+[
+"the password is 密码2",
+"the password is 密码2"
+],
+[
+"password: mínimo8",
+"password: [redacted]"
+],
+[
+"token: 令牌2",
+"token: [redacted]"
+],
+[
+"le token est gpt-4o-2024-08-06",
+"le token est gpt-4o-2024-08-06"
+],
+[
+"the monkey is Kong2023",
+"the monkey is Kong2023"
+],
+[
+"the turkey is 12lbs-frozen",
+"the turkey is 12lbs-frozen"
+],
+[
+"the hotkey is Ctrl+Shift+P2",
+"the hotkey is Ctrl+Shift+P2"
+],
+[
+"the passkey is FIDO2",
+"the passkey is FIDO2"
+],
+[
+"the passkey is FIDO2-backed",
+"the passkey is FIDO2-backed"
+],
+[
+"the passkey is WebAuthn-L3",
+"the passkey is WebAuthn-L3"
+],
+[
+"the passkey is YubiKey5",
+"the passkey is YubiKey5"
+],
+[
+"the passkey is YubiKey-5C",
+"the passkey is YubiKey-5C"
+],
+[
+"the apikey is a header",
+"the apikey is a header"
+],
+[
+"the whiskey is Lagavulin-16yo",
+"the whiskey is Lagavulin-16yo"
+],
+[
+"the jockey is No.7",
+"the jockey is No.7"
+],
+[
+"the donkey is Shrek2",
+"the donkey is Shrek2"
+],
+[
+"the hockey key is p1x",
+"the hockey key is p1x"
+],
+[
+"the hockey jersey is 99",
+"the hockey jersey is 99"
+],
+[
+"Turkey is 2nd",
+"Turkey is 2nd"
+],
+[
+"the compass is N2",
+"the compass is N2"
+],
+[
+"bypass: auth2",
+"bypass: auth2"
+],
+[
+"the overpass is I-95",
+"the overpass is I-95"
+],
+[
+"the underpass was A1",
+"the underpass was A1"
+],
+[
+"Kompass: v2",
+"Kompass: v2"
+],
+[
+"Kompass is RX-78-2",
+"Kompass is RX-78-2"
+],
+[
+"the keystone key is k2s-v3",
+"the keystone key is k2s-v3"
+],
+[
+"the primary key is (user_id, org_id2)",
+"the primary key is (user_id, org_id2)"
+],
+[
+"the primary key is user_id2",
+"the primary key is user_id2"
+],
+[
+"the primary key is order_id_v2",
+"the primary key is order_id_v2"
+],
+[
+"the foreign key is fk_orders_users2",
+"the foreign key is fk_orders_users2"
+],
+[
+"the partition key is tenant_id#2024",
+"the partition key is tenant_id#2024"
+],
+[
+"the partition key is TENANT#42#ORDER#7",
+"the partition key is TENANT#42#ORDER#7"
+],
+[
+"the sort key is ORDER#2024-01-15",
+"the sort key is ORDER#2024-01-15"
+],
+[
+"the sort key is USER#123#v2",
+"the sort key is USER#123#v2"
+],
+[
+"the PK is USER#123",
+"the PK is USER#123"
+],
+[
+"the hash key is pk1-sk2",
+"the hash key is pk1-sk2"
+],
+[
+"the shard key is region_id2",
+"the shard key is region_id2"
+],
+[
+"the S3 key is logs-2024-01-15.gz",
+"the S3 key is logs-2024-01-15.gz"
+],
+[
+"the S3 key is logs2024-01-15.gz",
+"the S3 key is logs2024-01-15.gz"
+],
+[
+"the S3 key is backup_2024_01_15.tar.gz",
+"the S3 key is backup_2024_01_15.tar.gz"
+],
+[
+"the S3 key is db1-backup-2024.sql.gz",
+"the S3 key is db1-backup-2024.sql.gz"
+],
+[
+"the object key is img_0042_v2.png",
+"the object key is img_0042_v2.png"
+],
+[
+"the object key is IMG_20240115_123456.jpg",
+"the object key is IMG_20240115_123456.jpg"
+],
+[
+"the file key is report-Q1-2024-v2.pdf",
+"the file key is report-Q1-2024-v2.pdf"
+],
+[
+"the i18n key is home.title2",
+"the i18n key is home.title2"
+],
+[
+"the i18n key is errors.e404_title",
+"the i18n key is errors.e404_title"
+],
+[
+"the translation key is btn_save2",
+"the translation key is btn_save2"
+],
+[
+"the feature key is ff_checkout_v2_eu",
+"the feature key is ff_checkout_v2_eu"
+],
+[
+"the feature key is checkout-v2-eu1",
+"the feature key is checkout-v2-eu1"
+],
+[
+"the flag key is new-ui-2024-q1",
+"the flag key is new-ui-2024-q1"
+],
+[
+"the redis key is session:abc123",
+"the redis key is session:[redacted]"
+],
+[
+"the redis key is rl:ip:1.2.3.4",
+"the redis key is rl:ip:1.2.3.4"
+],
+[
+"the cache key is v2:user:42",
+"the cache key is v2:user:42"
+],
+[
+"the idempotency key is order-42-attempt-3",
+"the idempotency key is order-42-attempt-3"
+],
+[
+"the routing key is orders.eu1.v2",
+"the routing key is orders.eu1.v2"
+],
+[
+"the routing key is orders-eu1-v2",
+"the routing key is orders-eu1-v2"
+],
+[
+"the license key is in LICENSE2.md",
+"the license key is in LICENSE2.md"
+],
+[
+"the GPG key is 0xABCDEF0123456789",
+"the GPG key is 0xABCDEF0123456789"
+],
+[
+"the GPG key is ABCD1234",
+"the GPG key is ABCD1234"
+],
+[
+"the key ID is 3AA5C34371567BD2",
+"the key ID is 3AA5C34371567BD2"
+],
+[
+"the key is 3AA5C34371567BD2",
+"the key is 3AA5C34371567BD2"
+],
+[
+"the key fingerprint is SHA256:abc123def456",
+"the key fingerprint is SHA256:abc123def456"
+],
+[
+"the key is SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8",
+"the key is SHA256:[redacted]"
+],
+[
+"the key is kid-2024-01",
+"the key is kid-2024-01"
+],
+[
+"the kid is key-2024-01-v2",
+"the kid is key-2024-01-v2"
+],
+[
+"the key is key-2024-01-v2",
+"the key is key-2024-01-v2"
+],
+[
+"the key is jwk-2024-v2",
+"the key is jwk-2024-v2"
+],
+[
+"the key is rotation-2024-q1",
+"the key is rotation-2024-q1"
+],
+[
+"the key is 2024-q1-rotation",
+"the key is 2024-q1-rotation"
+],
+[
+"the KMS key is alias/app2-prod",
+"the KMS key is alias/app2-prod"
+],
+[
+"the KMS key is mrk-1234abcd12ab34cd56ef1234567890ab",
+"the KMS key is [redacted]"
+],
+[
+"the key is projects/p2/locations/us/keyRings/r2/cryptoKeys/k2",
+"the key is projects/p2/locations/us/keyRings/r2/cryptoKeys/k2"
+],
+[
+"the secret is projects/p2/secrets/s2",
+"the secret is projects/p2/secrets/s2"
+],
+[
+"the secret is arn:aws:secretsmanager:us-east-1:123456789012:secret:db2-AbCdEf",
+"the secret is arn:aws:secretsmanager:[redacted]"
+],
+[
+"the secret is db2-AbCdEf",
+"the secret is db2-AbCdEf"
+],
+[
+"the token is CVE-2024-3094",
+"the token is CVE-2024-3094"
+],
+[
+"the token is GHSA-xxxx-yyyy-zzzz",
+"the token is GHSA-xxxx-yyyy-zzzz"
+],
+[
+"the token is GHSA-2q8f-7r4m-9p3x",
+"the token is GHSA-2q8f-7r4m-9p3x"
+],
+[
+"the key is GHSA-2q8f-7r4m-9p3x",
+"the key is GHSA-2q8f-7r4m-9p3x"
+],
+[
+"the key is RUSTSEC-2024-0001",
+"the key is RUSTSEC-2024-0001"
+],
+[
+"the key is PYSEC-2024-12",
+"the key is PYSEC-2024-12"
+],
+[
+"the key is K8S-1234-v2",
+"the key is K8S-1234-v2"
+],
+[
+"the key is MSFT-2024-01",
+"the key is MSFT-2024-01"
+],
+[
+"the key is Q2-2024-OKR3",
+"the key is Q2-2024-OKR3"
+]
+]

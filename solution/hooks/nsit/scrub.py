@@ -376,13 +376,25 @@ def _only_references(word):
 # `--token=…` is _drop_named_values'. A value with a quote in it goes whole, unless it is only references. An
 # unquoted one goes when it is 8+ characters or _short_secret says so, unless it is another flag, a reference or a
 # placeholder.
-_FLAG = re.compile(r"(?<![\w-])--([A-Za-z0-9][A-Za-z0-9_-]*)" + _SEP + "+")
+_FLAG = re.compile(r"(?<![\w-])(--?)([A-Za-z0-9][A-Za-z0-9_-]*)" + _SEP + "+")
+# Single-dash flags are read only for keytool's own password flags (the person's call, 8 Dec: "A narrow storepass",
+# after a wider try cut `Xvfb -auth`, `tmux -session` and the like), in any case, as keytool reads them, and its `-new`
+# in a command that runs keytool. `-storepass:env NAME` names a variable and isn't matched.
+_KEYTOOL_PASS = frozenset(["storepass", "srcstorepass", "deststorepass", "keypass", "srckeypass", "destkeypass"])
+
+
+def _secret_flag(m, keytool):
+    name = m.group(2)
+    if m.group(1) == "--":
+        return _ends_secret(name)
+    return name.lower() in _KEYTOOL_PASS or (keytool and name.lower() == "new")
 
 
 def _drop_flag_values(text):
     out, pos, read = [], 0, 0
+    keytool = "keytool" in text.lower()  # once per text: per match it would read the text again
     for m in _FLAG.finditer(text):
-        if m.start() < read or not _ends_secret(m.group(1)):
+        if m.start() < read or not _secret_flag(m, keytool):
             continue  # inside a word already read: each word is read once
         if text.startswith("-", m.end()):
             continue  # another flag, not a value: never read, so its own match still runs (`--ask-pass --x-password …`)

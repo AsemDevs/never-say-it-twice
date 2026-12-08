@@ -720,6 +720,34 @@ class Hooks(Base):
         self.assertIn(f"`{FAILED}` failed earlier", reminder or "")
         self.assertIn("`python3 tools/run_tests.py` just worked", reminder or "")
 
+    def test_a_keytool_password_is_kept_nowhere(self):
+        # the person's call, 8 Dec: keytool's `-storepass` value was kept whole in the lesson record, the rule file
+        # and what Claude is told
+        secret = "Ch4ngeIt99"
+        failed = f"keytool -list -keystore k.jks -storepass {secret}"
+        worked = "keytool -list -keystore k.jks -storepass:env KS_PASS"
+        self.prompt("List the keystore entries.")
+        self.assertQuiet(self.failure(failed))
+        reminder = self.context(self.success(worked))
+        self.assertIsNotNone(reminder)
+        self.assertNotIn(secret, reminder)
+        with open(os.path.join(self.data, "sessions", "s1.lessons.json"), encoding="utf-8") as f:
+            self.assertNotIn(secret, f.read())
+        # Claude copies the command as the reminder shows it, so the lesson forms
+        shown = "keytool -list -keystore k.jks -storepass [redacted]"
+        tag = f'<nsit add scope="*">Use `{worked}`, not `{shown}` | why: the password lives in KS_PASS</nsit>'
+        self.assertQuiet(self.stop("Listed.\n\n" + tag))
+        text = self.rules()[store.RULES_DIR + "/project.md"]
+        self.assertIn("learned from a failure", text)
+        self.assertNotIn(secret, text)
+        with open(os.path.join(self.project, store.STATE_FILE), encoding="utf-8") as f:
+            state = f.read()
+        self.assertNotIn(secret, state)
+        self.assertIn("[redacted]", self.state()["rules"]["r1"]["guard"])
+        # the cost, as with a `--token` value: the guard holds `[redacted]`, so the command typed with its password
+        # isn't blocked (DECISIONS §15)
+        self.assertIsNone(self.pretool(failed))
+
     def test_a_different_command_that_works_brings_the_reminder(self):
         self.prompt("Run the tests and tell me if anything fails.")
         self.assertQuiet(self.failure(FAILED))

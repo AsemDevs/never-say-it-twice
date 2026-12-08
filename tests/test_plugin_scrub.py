@@ -1060,6 +1060,66 @@ class KnownGaps(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), text)
 
 
+class KeytoolPasswords(unittest.TestCase):
+    """The person's call, 8 Dec: keytool's `-storepass` value was kept whole. Narrowed after the parked first try
+    ("A narrow storepass"): keytool's own password flags only, in any case, as keytool reads them."""
+
+    def test_keytool_s_password_flags_drop_their_values(self):
+        r = scrub.REDACTED
+        for text, out in [
+            ("keytool -list -keystore k.jks -storepass Ch4ngeIt99", "keytool -list -keystore k.jks -storepass " + r),
+            (
+                "keytool -importkeystore -srcstorepass changeit -deststorepass hunter2x",
+                "keytool -importkeystore -srcstorepass " + r + " -deststorepass " + r,
+            ),
+            (
+                "keytool -importkeystore -srckeypass Secr3tPw -destkeypass Secr3tPw",
+                "keytool -importkeystore -srckeypass " + r + " -destkeypass " + r,
+            ),
+            (
+                "openssl pkcs12 -export -keypass Secr3tPw -out a.p12",
+                "openssl pkcs12 -export -keypass " + r + " -out a.p12",
+            ),
+            ("keytool -list -StorePass Ch4ngeIt99", "keytool -list -StorePass " + r),
+            ("keytool -list -STOREPASS Ch4ngeIt99", "keytool -list -STOREPASS " + r),
+            ("keytool -list -storepass 'Ch4nge It'", "keytool -list -storepass " + r),
+            ("keytool -keypasswd -alias a -keypass old12345 -new New12345", None),
+            ("keytool -keypasswd -alias a -keypass old12345 -NEW New12345", None),
+            ("KEYTOOL -storepasswd -keystore k.jks -New New12345", None),
+        ]:
+            with self.subTest(text=text):
+                got = scrub.scrub(text)
+                if out is None:
+                    for secret in ("old12345", "New12345"):
+                        self.assertNotIn(secret, got)
+                else:
+                    self.assertEqual(got, out)
+
+    def test_other_single_dash_flags_and_references_stay(self):
+        # the parked try cut these (its fix check, 8 Dec); they are flags of other tools, or not secrets
+        for text in [
+            "keytool -storepass:env KS_PASS",
+            "keytool -storepass $KS_PASS",
+            "keytool -storepass -v",
+            "use -bypass whenever possible",
+            "openssl pkcs12 -nopass something",
+            "gcc -compass directory",
+            "git log -new something",
+            "Xvfb :99 -auth /tmp/xvfb.auth -screen 0 1024x768x24",
+            "Xorg -auth /var/run/lightdm/root/:0",
+            "Get-CimInstance Win32_OS -CimSession Server01",
+            r"Invoke-Command -ComputerName s1 -Credential CONTOSO\admin",
+            "tmux attach -session mywork12",
+            "java -jar app.jar -session myproject",
+            "isql -dsn production_db",
+            "chromium -cookie session.txt",
+            "openssl passwd -6 -salt saltsalt",
+            "-session handling is in the middleware",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+
 class KnownOverRedaction(unittest.TestCase):
     """Accepted costs, pinned so a change shows (the person's call, 6 Dec: err on the safe side)."""
 
