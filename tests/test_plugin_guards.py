@@ -69,6 +69,21 @@ class Parse(unittest.TestCase):
             # folder names with spaces are normal in some projects (the person, 8 Dec)
             "Edit(Assets/My Scripts/**)": ("file", "Assets/My Scripts/**"),
             "Edit(src/my api)": ("file", "src/my api/**"),
+            # the guard unit (the person, 8 Dec): each way of writing "no edits in vendor/" is kept, never dropped
+            "edit(vendor/**)": ("file", "vendor/**"),
+            "WRITE(vendor/)": ("file", "vendor/**"),
+            "bash(npm test *)": ("bash", "npm test *"),
+            # a single leading `/` is the project root in a project's permission rule (permissions doc); `//` is
+            # the filesystem root and stays refused
+            "Edit(/vendor/**)": ("file", "vendor/**"),
+            "Write(/vendor)": ("file", "vendor/**"),
+            # file tools listed on one glob are one guard: Edit already means every file tool
+            "Edit(vendor/**), Write(vendor/**)": ("file", "vendor/**"),
+            "Edit(vendor/**),Write(vendor/**)": ("file", "vendor/**"),
+            "Edit(vendor/**) Write(/vendor/**)": ("file", "vendor/**"),
+            "edit(vendor/**), Write(vendor), MultiEdit(./vendor/)": ("file", "vendor/**"),
+            # a parenthesis in a folder name (a Next.js route group) is no list
+            "Edit(app/(shop)/**)": ("file", "app/(shop)/**"),
         }
         for guard, expected in cases.items():
             with self.subTest(guard=guard):
@@ -88,7 +103,36 @@ class Parse(unittest.TestCase):
             "Bash()",
             "Bash(*)",
             "Bash( * )",
-            "Edit(/etc/**)",
+            "Edit(//etc/**)",
+            "Edit(/etc/**)",  # /etc is there at the filesystem root: a path from it, told back (landing review)
+            "Edit(/)",
+            "Edit(/**)",
+            "Edit(//)",
+            "Edit(vendor/**), Write(lib/**)",
+            "Edit(vendor/**), Bash(rm *)",
+            "Edit(vendor/**), Read(vendor/**)",
+            "Edit(vendor/**), Write(vendor/**) and more",
+            # review (guard unit): a list starting with Bash was kept as one command pattern that matched nothing
+            "Bash(npm publish *), Bash(yarn publish *)",
+            "Bash(rm *), Edit(vendor/**)",
+            "bash(rm *), edit(vendor/**)",
+            # the whole project, which as `./**` matched no file
+            "Edit(.)",
+            "Edit(/.)",
+            "Edit(./.)",
+            # landing review (guard unit): a list with any other joiner, or naming another tool, was kept as one
+            # glob or command that matched nothing
+            "Edit(vendor/**); Write(vendor/**)",
+            "Edit(vendor/**) and Write(vendor/**)",
+            "Edit(vendor/**) or Write(vendor/**)",
+            "Edit(vendor/**) | Write(vendor/**)",
+            "Edit(vendor/**),Glob(vendor/**)",
+            "Edit(vendor/**) Grep(vendor/**)",
+            "Edit(vendor/**), WebFetch(domain:x.com)",
+            "Bash(npm publish *); Bash(yarn publish *)",
+            "Bash(npm publish *) | Bash(yarn publish *)",
+            "Bash(npm publish *) or Bash(yarn publish *)",
+            "Bash(npm publish *) and Glob(*)",
             "Edit(../x/**)",
             "Edit(~/x)",
             "Edit(a\tb/**)",
@@ -111,6 +155,44 @@ class Parse(unittest.TestCase):
         # a guard holding a secret is refused, never kept: `… Bearer [redacted] …` would match no real command
         token = ps.fake_secrets()["github"]
         self.assertIsNone(guards.clean(f"Bash(curl -H 'Authorization: Bearer {token}' *)"))
+
+    def test_why_not_says_why_in_a_few_words(self):
+        self.assertIsNone(guards.why_not("edit(/vendor/**)"))
+        cases = {
+            "Read(vendor/**)": "Edit(glob of the files) or Bash(the command *)",
+            "vendor/**": "Edit(glob of the files) or Bash(the command *)",
+            None: "Edit(glob of the files) or Bash(the command *)",
+            "Edit(vendor/**), Write(lib/**)": "one guard per rule",
+            "Edit(vendor/**), Bash(rm *)": "one guard per rule",
+            "Bash(npm publish *), Bash(yarn publish *)": "one guard per rule",
+            "Edit(/.)": "not every file",
+            "Edit(//vendor/**)": "relative to the project",
+            "Edit(../vendor/**)": "relative to the project",
+            "Edit(**)": "relative to the project",
+            "Bash(*)": "every command",
+        }
+        for guard, words in cases.items():
+            with self.subTest(guard=guard):
+                self.assertIn(words, guards.why_not(guard) or "")
+        token = ps.fake_secrets()["github"]
+        why = guards.why_not(f"Bash(curl -H 'Authorization: Bearer {token}' *)")
+        self.assertIn("scrubber", why or "")
+        self.assertNotIn(token, why or "")
+
+    def test_an_absolute_path_is_told_back_never_kept_as_a_glob_that_matches_nothing(self):
+        # landing review (guard unit): `/home/u/proj/vendor/**` lost its `/` and was kept as `home/u/proj/vendor/**`
+        absolute = os.path.realpath(tempfile.gettempdir())  # a folder that exists from the filesystem root
+        for guard in (f"Edit({absolute}/proj/vendor/**)", f"Write({absolute})", f"edit({absolute}/x/)"):
+            with self.subTest(guard=guard):
+                self.assertIsNone(guards.parse(guard))
+                self.assertIn("absolute path", guards.why_not(guard) or "")
+        self.assertEqual(guards.parse("Edit(/vendor/**)"), ("file", "vendor/**"))
+
+    def test_a_moment_keeps_its_one_exact_form(self):
+        from nsit import tags
+
+        self.assertEqual(tags.moment("Bash(git commit*)"), "Bash(git commit*)")
+        self.assertIsNone(tags.moment("bash(git commit*)"))
 
     def test_a_path_guard_keeps_a_bare_looking_folder_name(self):
         folder = str(uuid.uuid4())  # the bare pass would drop a UUID in prose; a glob is a path (§15 (c))
@@ -598,6 +680,122 @@ class Hooks(Base):
         os.mkdir(os.path.join(self.project, store.LOCK_FILE))  # the lock can't be opened, so the grant check fails
         self.assertQuiet(self.pretool())
         self.assertIn("crashed: IsADirectoryError", self.log())
+
+
+VENDOR_SAID = "No, don't change anything in vendor/. It's generated from the upstream SDK and gets overwritten."
+VENDOR_RULE = "Leave vendor/ alone: change nothing in it | why: it is generated from the upstream SDK"
+
+
+class VendorGuard(Hooks):
+    """The guard unit (the person, 8 Dec): in a turn that forbids, a guard written another way is kept or told back
+    once with why and the right form; it is never dropped with the edit going through and nothing said."""
+
+    def setUp(self):
+        super().setUp()
+        self.vendored = os.path.join(self.project, "vendor", "sdk", "client.py")
+        os.makedirs(os.path.dirname(self.vendored))
+        with open(self.vendored, "w", encoding="utf-8") as f:
+            f.write("x\n")
+
+    def keep_vendor(self, guard, **kw):
+        return self.keep(f'<nsit add scope="vendor/**" guard="{guard}">{VENDOR_RULE}</nsit>', prompt=VENDOR_SAID, **kw)
+
+    def kept_and_blocks(self, guard):
+        self.assertQuiet(self.keep_vendor(guard))
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], "Edit(vendor/**)")
+        self.decision(self.pretool(file_path=self.vendored, content="x"))
+        self.decision(self.pretool("Edit", file_path=self.vendored, old_string="x", new_string="y"))
+
+    def test_edit(self):
+        self.kept_and_blocks("Edit(vendor/**)")
+
+    def test_write(self):
+        self.kept_and_blocks("Write(vendor/**)")
+
+    def test_lower_case(self):
+        self.kept_and_blocks("edit(vendor/**)")
+
+    def test_a_leading_slash(self):
+        self.kept_and_blocks("Edit(/vendor/**)")
+
+    def test_a_pair(self):
+        self.kept_and_blocks("Edit(vendor/**), Write(vendor/**)")
+
+    def test_a_pair_without_a_space(self):
+        self.kept_and_blocks("Edit(vendor/**),Write(vendor/**)")
+
+    def test_a_guard_that_cannot_be_kept_is_told_back_once_with_why_and_the_form(self):
+        _, out, _ = self.keep_vendor("Edit(//vendor/**)")
+        reason = json.loads(out)["reason"]
+        self.assertIn("r1", reason)
+        self.assertIn("relative to the project", reason)
+        self.assertIn('<nsit guard="r1">Edit(glob of the files)</nsit>', reason)
+        self.assertNotIn("has no guard", reason)  # one tell-back, not the generic ask on top
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
+        # the answer comes in the stop after the block and is kept
+        self.assertQuiet(
+            self.stop('It forbids changes there.\n<nsit guard="r1">Edit(vendor/**)</nsit>', stop_hook_active=True)
+        )
+        self.decision(self.pretool(file_path=self.vendored, content="x"))
+
+    def test_a_refused_guard_on_a_rule_naming_no_path_is_still_told_back(self):
+        rule = "Leave the generated SDK alone | why: it is overwritten from upstream"
+        _, out, _ = self.keep(
+            f'<nsit add scope="*" guard="Edit(vendor/**), Write(lib/**)">{rule}</nsit>', prompt=VENDOR_SAID
+        )
+        self.assertIn("one guard per rule", json.loads(out)["reason"])
+
+    def test_the_projects_absolute_path_is_told_back_and_the_answer_blocks(self):
+        # landing review (guard unit): Claude took the path from a file tool's file_path
+        absolute = os.path.join(os.path.realpath(self.project), "vendor")
+        _, out, _ = self.keep_vendor(f"Edit({absolute}/**)")
+        reason = json.loads(out)["reason"]
+        self.assertIn("absolute path", reason)
+        self.assertIn('<nsit guard="r1">Edit(glob of the files)</nsit>', reason)
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
+        self.assertQuiet(self.stop('Fine.\n<nsit guard="r1">Edit(vendor/**)</nsit>', stop_hook_active=True))
+        self.decision(self.pretool(file_path=self.vendored, content="x"))
+
+    def told_back_as_a_list(self, guard):
+        _, out, _ = self.keep_vendor(guard)
+        self.assertIn("one guard per rule", json.loads(out)["reason"])
+        self.assertIsNone(self.state()["rules"]["r1"]["guard"])
+
+    def test_a_list_joined_by_a_semicolon_is_told_back(self):
+        self.told_back_as_a_list("Edit(vendor/**); Write(vendor/**)")
+
+    def test_a_list_naming_another_tool_is_told_back(self):
+        self.told_back_as_a_list("Edit(vendor/**),Glob(vendor/**)")
+
+    def test_two_command_guards_in_one_are_told_back_not_kept_as_one_that_blocks_nothing(self):
+        # review (guard unit): kept as `Bash(npm publish *), Bash(yarn publish *)`, it let both commands through
+        rule = "Never publish from here | why: CI publishes"
+        said = "No, don't ever run npm publish or yarn publish here, CI publishes."
+        tag = f'<nsit add scope="*" guard="Bash(npm publish *), Bash(yarn publish *)">{rule}</nsit>'
+        _, out, _ = self.keep(tag, prompt=said)
+        self.assertIn("one guard per rule", json.loads(out)["reason"])
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
+
+    def test_a_refused_guard_holding_a_secret_is_told_back_without_it(self):
+        token = ps.fake_secrets()["github"]
+        _, out, _ = self.keep_vendor(f"Bash(curl -H 'Authorization: Bearer {token}' *)")
+        reason = json.loads(out)["reason"]
+        self.assertIn("scrubber", reason)
+        self.assertNotIn(token, reason)
+
+    def test_a_refused_guard_tag_is_told_back_once(self):
+        self.keep(f'<nsit add scope="vendor/**">{VENDOR_RULE}</nsit>', prompt=VENDOR_SAID, stop_hook_active=True)
+        self.prompt(VENDOR_SAID, prompt_id="p2")
+        _, out, _ = self.stop('Fine.\n<nsit guard="r1">Edit(//vendor/**)</nsit>', prompt_id="p2")
+        reason = json.loads(out)["reason"]
+        self.assertIn("relative to the project", reason)
+        self.assertIn('<nsit guard="r1">', reason)
+        # after a block it is logged, never asked again
+        self.assertQuiet(
+            self.stop('Fine.\n<nsit guard="r1">Edit(//vendor/**)</nsit>', prompt_id="p2", stop_hook_active=True)
+        )
+        self.assertEqual(self.state()["rules"]["r1"]["guard"], None)
+        self.assertIn("relative to the project", self.log())
 
 
 if __name__ == "__main__":

@@ -729,7 +729,7 @@ def set_guard(root, rid, guard, check=None):
     a tag never changes or removes a guard, so Claude can't disarm one. Returns (ok, message)."""
     clean = guards.clean(guard)
     if clean is None:
-        return False, f"guard for {rid} refused: not a usable guard"
+        return False, f"guard for {rid} refused: not a usable guard, {guards.why_not(guard)}"
     if check is not None:
         problem = _usable_check(check, guards.parse(clean))
         if problem:

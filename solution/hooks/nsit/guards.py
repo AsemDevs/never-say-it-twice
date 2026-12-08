@@ -18,7 +18,24 @@ import shutil
 from . import scrub, tags
 
 FILE_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-_GUARD = re.compile(r"\s*(Bash|Edit|Write|MultiEdit|NotebookEdit)\((.*)\)\s*", re.DOTALL)
+_TOOLS = {t.lower(): t for t in ("Bash",) + FILE_TOOLS}
+# the tool name in any case: `edit(vendor/**)` is plainly meant (the person's guard unit, 8 Dec)
+_GUARD = re.compile(r"\s*(Bash|Edit|Write|MultiEdit|NotebookEdit)\((.*)\)\s*", re.DOTALL | re.IGNORECASE)
+# where one form ends and the next begins, in a guard that lists them: `Edit(vendor/**), Write(vendor/**)`
+_NEXT = re.compile(r"\)\s*,?\s*(?=(?:Bash|Edit|Write|MultiEdit|NotebookEdit|Read)\()", re.IGNORECASE)
+# any other list, whatever joins it (`;`, `and`, `|`) or whatever tool it names: kept as one glob or command, it
+# matched nothing (landing review, guard unit)
+_JOINED = re.compile(
+    r"\)[^()]*?\b(?:Bash|Edit|Write|MultiEdit|NotebookEdit|Read|Glob|Grep|LS|WebFetch|WebSearch|Task|Agent|Skill)\(",
+    re.IGNORECASE,
+)
+# why a guard is refused, told back once (the person's guard unit, 8 Dec)
+FORM = "a guard is one Edit(glob of the files) or Bash(the command *)"
+ONE = "one guard per rule: list file tools only on one glob, and cover two folders with one glob, Edit({a,b}/**)"
+PLACE = "the glob must be relative to the project, with no //, ~ or .., and not every file"
+ABSOLUTE = "an absolute path: write the glob relative to the project, like Edit(vendor/**)"
+EVERY = "Bash(*) would block every command"
+SECRET = "it holds something the scrubber removes"
 _SPLIT = re.compile(r"\|\||&&|[;|&\n]")
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
 _TICKED = re.compile(r"`([^`\n]+)`")
@@ -29,30 +46,62 @@ _OPEN = "`'\"([{<"
 def parse(guard):
     """("bash", pattern) or ("file", glob) for a usable guard, else None. Refused: any other shape, an unsafe glob
     (absolute, `..`, `~`, quotes, a space at a name's edge; one inside a name is fine), and a guard on everything (`Bash(*)`, `Edit(**)`, `Edit(**/*)`), which
-    would block all work."""
-    if not isinstance(guard, str):
+    would block all work. File tools listed on one glob (`Edit(vendor/**), Write(vendor/**)`) are that one guard."""
+    return _parse(guard)[0]
+
+
+def why_not(guard):
+    """Why `guard` can't be kept, in a few words for the tell-back, else None. Never holds the guard's own text,
+    which may hold a secret."""
+    if clean(guard) is not None:
         return None
+    return _parse(guard)[1] or SECRET
+
+
+def _parse(guard):
+    """(parsed, None) or (None, why)."""
+    if not isinstance(guard, str):
+        return None, FORM
     m = _GUARD.fullmatch(guard)
     if not m:
-        return None
-    tool, pattern = m.group(1), m.group(2).strip()
+        return None, FORM
+    tool, pattern = _TOOLS[m.group(1).lower()], m.group(2).strip()
+    # a list, whatever its first tool: kept as one command pattern it matched nothing (review, guard unit)
+    if _NEXT.search(pattern):
+        forms = _NEXT.split(guard.strip())
+        each = [_parse(f + ")" if i < len(forms) - 1 else f) for i, f in enumerate(forms)]
+        if any(p is None for p, _ in each):
+            return None, next((why for p, why in each if p is None and why != FORM), ONE)
+        return (each[0][0], None) if len({p for p, _ in each}) == 1 and each[0][0][0] == "file" else (None, ONE)
+    if _JOINED.search(pattern):
+        return None, ONE
     if tool == "Bash":
         pattern = " ".join(pattern.split())
         if pattern.endswith(":*"):  # the legacy form: `Bash(npm test:*)` is `Bash(npm test *)` (permissions doc)
             pattern = pattern[:-2].rstrip() + " *"
-        return ("bash", pattern) if pattern.replace("*", "").strip() else None
+        return (("bash", pattern), None) if pattern.replace("*", "").strip() else (None, EVERY)
+    # `/home/u/proj/vendor/**`, a path from the filesystem root, would lose its `/` below and match nothing
+    # (landing review, guard unit): a first folder that is there at the filesystem root means a path from it
+    first = pattern[1:].split("/")[0] if pattern.startswith("/") and not pattern.startswith("//") else ""
+    if first not in ("", ".", "..") and not re.search(r"[*?\[\]{}]", first) and os.path.isdir("/" + first):
+        return None, ABSOLUTE
     pattern = _folder_form(pattern)
     if tags.valid_globs([pattern]) in (None, ["*"]) or not pattern.replace("*", "").replace("/", ""):
-        return None
-    return ("file", pattern)
+        return None, PLACE
+    return ("file", pattern), None
 
 
 def _folder_form(pattern):
-    """A path pattern as the glob it means in a permission rule: `./` dropped, and a folder (`shop/platform`,
+    """A path pattern as the glob it means in a permission rule: one leading `/` (the project root in a project's
+    permission rule; `//` is the filesystem root, refused) and `./` dropped, and a folder (`shop/platform`,
     `shop/platform/`) or a plain path becomes `<it>/**`, which holds the path itself and everything under it. Without
     this such a guard would match no file and still count as kept."""
+    if pattern.startswith("/") and not pattern.startswith("//"):
+        pattern = pattern[1:]
     while pattern.startswith("./"):
         pattern = pattern[2:]
+    if pattern.rstrip("/") == ".":  # the whole project, which as `./**` matched no file (review, guard unit)
+        return ""
     folder = pattern.endswith("/")
     pattern = pattern.rstrip("/")
     if pattern and (folder or not re.search(r"[*?\[\]{}]", pattern)):

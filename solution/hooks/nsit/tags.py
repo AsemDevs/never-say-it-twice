@@ -138,7 +138,8 @@ def moment(value):
     if any(scrub.scrub(f) != f for f in (value, value.upper(), value.lower())):
         return None
     parsed = guards.parse(value)
-    if parsed is None or parsed[0] != "bash" or guards.clean(value) != guards.text(parsed):
+    # `Bash(` exactly: a guard may name its tool in any case, a moment keeps its one form
+    if parsed is None or not value.startswith("Bash(") or guards.clean(value) != guards.text(parsed):
         return None
     return guards.text(parsed)
 

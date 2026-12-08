@@ -899,6 +899,14 @@ def on_branches(payload, kept):
                 log("Stop", store.set_branch(root, rid, record))
 
 
+def _guard_retry(rid):
+    """The right form for a guard told back as refused (the person's guard unit, 8 Dec)."""
+    return (
+        f'If the person\'s own words forbid it, end your reply with <nsit guard="{rid}">Edit(glob of the files)'
+        f'</nsit> or <nsit guard="{rid}">Bash(the command *)</nsit>, fixed; if no guard fits, say so in one line.'
+    )
+
+
 def on_stop(payload, event, kept=None):
     """Keeps the closing tags' rules and guards, adding the ids kept to `kept`. Returns the reason to block the stop
     once (§5, §12) when a rule kept this turn names a command or a path and has no guard, else None."""
@@ -931,7 +939,9 @@ def on_stop(payload, event, kept=None):
     forbids = note.get("forbids") is True
     # a rule said again this turn has earned a guard, words that forbid or not (job 5, the person's call, 7 Dec)
     restated = list(note.get("restated") or [])
-    refused = []  # why a guard for a rule said twice was refused: told to Claude with the ask, not only logged
+    # why a guard for a rule said twice, or a guard that can't be used, was refused: told to Claude once, before a
+    # block, not only logged (job 5; the person's guard unit, 8 Dec)
+    refused, retry = [], []
     for g in guard_tags:
         plain_file = (guards.parse(g["guard"]) or ("", ""))[0] == "file" and not g.get("check")
         if not forbids and g["id"] in restated and plain_file:
@@ -944,14 +954,18 @@ def on_stop(payload, event, kept=None):
             log(event, message)
             if not ok and g["id"] in restated:
                 refused.append(message)
+            elif not ok and guards.clean(g["guard"]) is None:
+                refused.append(message)
+                retry.append(g["id"])
         else:
             log(event, f"guard tag for {g['id']} refused: this turn's words forbid no file change or command")
+    told_guards = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
+    told_guards += [_guard_retry(rid) for rid in retry]
     if not adds:
         if payload.get("stop_hook_active") is True or not (refused or told_back):
             return None
-        told = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
         twice = [_twice_ask(root, rid) for rid in _unguarded(root, restated)] if refused else []
-        return "\n\n".join(told + told_back + twice)
+        return "\n\n".join(told_guards + told_back + twice)
     record, items = _turn_lessons(payload, note), []
     files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
@@ -1007,8 +1021,14 @@ def on_stop(payload, event, kept=None):
         if r["ok"] and a.get("guard") and not forbids and "lesson" not in item:
             log(event, f"guard for {r['id']} left off: this turn's words forbid no file change or command")
         elif r["ok"] and item.get("guard") and not r["guard"]:
-            log(event, f"guard for {r['id']} dropped: not a usable guard")
-        if forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
+            why_not = guards.why_not(item["guard"])
+            log(event, f"guard for {r['id']} dropped: not a usable guard, {why_not}")
+            # told back with why and the form, whatever the rule's words name (the person's guard unit, 8 Dec)
+            told_guards.append(
+                f"never-say-it-twice: the guard on the rule you just kept ({r['id']}) was refused: {why_not}."
+            )
+            told_guards.append(_guard_retry(r["id"]))
+        elif forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
         # judged on what was kept, so an anchor left off as the rule is kept still gets the ask (review, 8 Dec)
         no_end = not a.get("until") and item.get("anchor") is None and "lesson" not in item
@@ -1056,6 +1076,7 @@ def on_stop(payload, event, kept=None):
         # after a block, only a proposal raised in this very stop is still asked about: it must be shown this turn
         # for the person's yes to apply, and it is raised once only, so this blocks one more time at most (job 5)
         return "\n\n".join(raised) or None
+    asks = told_guards + asks
     if unguarded:
         ids = ", ".join(unguarded)
         example = unguarded[0]
