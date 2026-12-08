@@ -259,6 +259,23 @@ class WhyInsideTheOpeningTag(unittest.TestCase):
             with self.subTest(reply=reply):
                 self.assertEqual(self.reason("Done.\n\n" + reply), tags.WHY_IN_OPENING_TAG)
 
+    def test_a_replace_tag_is_shown_the_replace_form(self):
+        # the person's call, 8 Dec ("yes replace form"): a replace tag was shown the add form
+        message = tags.WHY_IN_OPENING_TAG_REPLACE
+        self.assertTrue(
+            message.startswith("malformed tag: the why is inside the opening tag and there is no rule text")
+        )
+        self.assertIn('<nsit replace="rN" scope="…">the rule | why: the reason</nsit>', message)
+        self.assertNotIn("<nsit add", message)
+        for reply in (
+            '<nsit replace="r3" scope="shop/**" | why: the helpers skip auth>',
+            '<nsit replace="r3" scope="shop/**" | why: the helpers skip auth></nsit>',
+            '<nsit replace="r3" scope="shop/**" | why="the helpers skip auth"></nsit>',
+            "<nsit REPLACE = 'r3' scope='shop/**' | why: the helpers skip auth>",
+        ):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.reason("Done.\n\n" + reply), tags.WHY_IN_OPENING_TAG_REPLACE)
+
     def test_other_mistakes_keep_their_own_reason(self):
         for reply, start in (
             ('<nsit add scope="*">Use x | why: y', "malformed tag: no closing </nsit>"),

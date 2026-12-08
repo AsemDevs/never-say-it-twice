@@ -42,6 +42,8 @@ WHY_IN_OPENING_TAG = (
     "after its attributes, then write the rule, then | why: and the reason, then </nsit>. The form is "
     '<nsit add scope="…">the rule | why: the reason</nsit>'
 )
+# the same mistake in a replace tag is shown the replace form (the person's call, 8 Dec: "yes replace form")
+WHY_IN_OPENING_TAG_REPLACE = WHY_IN_OPENING_TAG.replace('<nsit add scope="…">', '<nsit replace="rN" scope="…">')
 # the opening of an add whose attributes are followed straight by `| why:` or `| why=`
 _WHY_OPENING = re.compile(
     r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\|\s*why\s*[:=]""", re.IGNORECASE
@@ -175,7 +177,7 @@ def _malformed(reply, start):
         form = '<nsit add scope="…">the rule | why: the reason</nsit>'
     close = _CLOSE.search(reply, start)
     if _why_without_rule(reply, start, close):
-        return WHY_IN_OPENING_TAG
+        return WHY_IN_OPENING_TAG_REPLACE if word.endswith("replace=") else WHY_IN_OPENING_TAG
     if close is None:
         problem = "no closing </nsit>"
     elif ">" not in reply[start : close.start()]:
@@ -288,7 +290,9 @@ def parse_every(reply):
         elif scope is None:
             reason = "unsafe or empty scope"
         elif not text:
-            reason = WHY_IN_OPENING_TAG if opening_why is not None else "no rule text"
+            reason = "no rule text"
+            if opening_why is not None:
+                reason = WHY_IN_OPENING_TAG_REPLACE if replace is not None else WHY_IN_OPENING_TAG
         elif not why:
             reason = "no why"
         if reason:
