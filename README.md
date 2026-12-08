@@ -110,6 +110,7 @@ What a call ran, and whether it worked, is read only from a few plain shapes: on
 
 - When a rule forbids running a command or changing certain files, Claude adds a guard to the tag: `guard="Bash(npm test *)"` or `guard="Edit(shop/platform/**)"`. If a kept rule names a command or a path but has no guard, the `Stop` hook asks once for one, or for a line saying it needs none. That costs one short extra turn.
 - The `PreToolUse` hook denies the first action that matches a guard. The deny reason gives the rule, its why and its file.
+- **A shell command that writes into a guarded folder** (`mkdir` and `cat`, `cp`, a script) can't be stopped before it runs. Instead, the files under each path guard are compared before and after every Bash call, and Claude is told right then what changed. It is asked to undo only what it wrote by hand, and to leave generated files (`prisma migrate dev`'s, say) and tell you which tool made them.
 - **To let one use through,** type `nsit allow r3` on a line of its own. Only you can type it: Claude can't grant itself an override. The grant is good for one use in that session, and is logged in `.claude/never-say-it-twice/log.md`.
 - **The plugin's own files are protected.** Claude's file tools can't change `.claude/rules/nsit/` or `.claude/never-say-it-twice/`, and neither can Bash, apart from plain reads (`cat`, `ls`, `grep` and the like) and git commands that leave the files alone (`git add`, `commit`, `diff`, …). So you can still commit your rules.
 
@@ -180,7 +181,7 @@ The plugin makes no network calls and no model calls of its own. Its hook script
   - **only logged:** a tag earlier in the reply, before the closing tags, when a closing tag was read. A new shape there (`<nsit>`, `<nsit-add>`, another verb) is plain text.
 
   **After that one block, a tag Claude adds in answer that is then refused, or that contradicts a kept rule, is only logged.** The one exception is a proposal to change a `CLAUDE.md` line raised in that stop, which blocks once more.
-- **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
+- **Guards are best-effort.** A shell write into a guarded folder is told after it runs, not stopped, and Claude does the undo. A command sent to the background isn't checked. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.
 - **Some merged branches are asked about rather than ended** (job 2): a branch the plugin never saw with a commit of its own (such as the lower branch of a stack, first seen once a branch was cut from it) has no proof, and a squash or rebase merge leaves the rule live while the branch exists, then asks once it is deleted. A merge that exists only on the remote isn't seen until you fetch or pull.
 - **The stop moment counts only Claude's file tools:** a turn that changed files only through Bash doesn't bring a `moment="stop"` rule (job 3).
 - **A short cue word** (`db`, `pr`) matches at the start of any word, so it can bring a task rule in on an unrelated prompt (job 3).

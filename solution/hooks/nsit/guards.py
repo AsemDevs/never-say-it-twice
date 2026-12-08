@@ -109,6 +109,11 @@ def _folder_form(pattern):
     return pattern
 
 
+def override(rid):
+    """The line every block and every told break ends with: how the person lets one use through (§13)."""
+    return f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+
+
 def text(parsed):
     """A parsed guard written back in its one form: `Bash(...)` or `Edit(...)`."""
     kind, pattern = parsed

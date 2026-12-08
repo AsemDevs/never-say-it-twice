@@ -56,7 +56,7 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import dedupe, expiry, guards, handwritten, lessons, nominate, proposals, scrub, store, tags
+    from nsit import dedupe, expiry, guards, handwritten, lessons, nominate, proposals, scrub, shellwatch, store, tags
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -311,6 +311,11 @@ def on_new_turn(payload):
         os.remove(path)
     except FileNotFoundError:
         pass
+    # a listing whose call never finished (denied, interrupted) is no use to anything after it
+    folder, mine = os.path.dirname(path), payload["session_id"] + SHELL
+    for name in os.listdir(folder) if os.path.isdir(folder) else []:
+        if name.startswith(mine):
+            os.remove(os.path.join(folder, name))
     return []
 
 
@@ -570,7 +575,7 @@ def on_pretool(payload):
         adds = f" This edit adds `{check}`, which the rule rules out." if check else ""
         return (
             f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}."
-            f"{adds}{learned} If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+            f"{adds}{learned} {guards.override(rid)}"
         )
     reason = _moment_command(payload, tool, tool_input, root)
     if reason:
@@ -583,7 +588,75 @@ def on_pretool(payload):
         _mark_touched(payload, tool, tool_input, root)
     except (Skip, OSError) as e:
         log("PreToolUse", f"could not note the file this session changed ({e})")
+    if tool == "Bash":
+        try:
+            _list_guarded(payload, root, kept)
+        except (Skip, OSError) as e:
+            log("PreToolUse", f"could not list the guarded folders before a shell call ({e})")
     return None
+
+
+# A shell write into a guarded folder (shellwatch): the listing before a Bash call, one file per call.
+SHELL = ".shell-"
+_USE_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+
+
+def _shell_path(payload):
+    use_id = payload.get("tool_use_id")
+    if not isinstance(use_id, str) or not _USE_ID.fullmatch(use_id):
+        raise Skip("unusable tool_use_id")
+    return _note_path(payload.get("session_id"), f"{SHELL}{use_id}.json")
+
+
+def _list_guarded(payload, root, kept):
+    """Before a Bash call: list the files under each path guard, for its PostToolUse to compare (shellwatch). A check
+    guard isn't watched: only an edit adding its text breaks it (review, 8 Dec). Names go to disk as digests."""
+    rules = {rid: p[1] for rid, p in kept if p[0] == "file" and not store.guard_check(root, rid)}
+    if not rules:
+        return
+    files, complete = shellwatch.listing(root, list(rules.values()), shellwatch.BUDGET)
+    stamps = {rid: shellwatch.digests(files, glob) for rid, glob in rules.items()}
+    path = _shell_path(payload)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"rules": rules, "files": stamps, "complete": complete}, f)
+
+
+def on_shell_write(payload):
+    """After a Bash call, worked or failed: the line telling Claude which guarded files it changed, else None."""
+    path = _shell_path(payload)
+    try:
+        with open(path, encoding="utf-8") as f:
+            before = json.load(f)
+    except FileNotFoundError:
+        return None
+    os.remove(path)
+    if not isinstance(before, dict) or not isinstance(before.get("rules"), dict):
+        raise Skip("the listing before the call can't be read")
+    root = _project_root(payload)
+    rules = {rid: g for rid, g in before["rules"].items() if isinstance(g, str)}
+    complete = before.get("complete") is True  # an incomplete listing before isn't listed again (landing review)
+    after, complete = shellwatch.listing(root, list(rules.values()), shellwatch.BUDGET) if complete else ({}, False)
+    if not complete:
+        log(
+            "PostToolUse", "shell write check skipped: the guarded folders' listing ran out of time or couldn't be read"
+        )
+        return None
+    session, today, lines = payload.get("session_id"), datetime.date.today().isoformat(), []
+    stamps = before.get("files") if isinstance(before.get("files"), dict) else {}
+    for rid, glob in rules.items():
+        mine = stamps.get(rid) if isinstance(stamps.get(rid), dict) else {}
+        added, changed, removed = shellwatch.changes(mine, after, glob)
+        rule = store.rule_for(root, rid)
+        if not (added or changed or removed) or rule is None:
+            continue
+        what = f"a shell write of {len(added) + len(changed) + removed} file(s)"
+        if isinstance(session, str) and session and store.take_grant(root, rid, session, what, today):
+            log("PostToolUse", f"{rid}: its one allowed use went to a shell write")
+            continue
+        log("PostToolUse", f"shell write under {rid}: told Claude")
+        lines.append(shellwatch.told(rid, rule, added, changed, removed))
+    return "\n".join(lines) or None
 
 
 def _no_tag(payload, event, rejects):
@@ -1178,6 +1251,8 @@ def main(argv):
         ok = event == "PostToolUse"
         _safely(event, lambda p: _settle(p, ok), payload)
         context = _safely(event, on_success if ok else on_failure, payload)
+        shell = _safely(event, on_shell_write, payload)  # a failed command can have written too
+        context = "\n".join(c for c in (context, shell) if c)
         if context:  # plain stdout doesn't reach Claude from these events: the documented JSON does
             _write(json.dumps({"hookSpecificOutput": {"hookEventName": event, "additionalContext": context}}))
     else:
