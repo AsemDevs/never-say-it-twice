@@ -1123,14 +1123,15 @@ def on_stop(payload, event, kept=None):
         elif forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
         # judged on what was kept, so an anchor left off as the rule is kept still gets the ask
-        no_end = not a.get("until") and item.get("anchor") is None and "lesson" not in item
+        no_end = not item.get("until") and item.get("anchor") is None and "lesson" not in item
         end_ask = r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True
         if end_ask:
             log(event, f"rule kept with no end; asked once ({r['id']})")
             asks.append(nominate.no_end_ask(r["id"], next((d for w, d in why if w == "anchor"), None)))
         # only a plain folder rule: its answer, a replace, takes every other attribute from the new tag alone and
         # keeps the old guard as it was, and one block never asks for two replaces of one rule
-        extras = (a.get(k) for k in ("until", "anchor", "task", "moment", "guard", "replace"))
+        # an end or anchor left off as the rule was kept counts as not there, as for the end ask
+        extras = [item.get(k) for k in ("until", "anchor")] + [a.get(k) for k in ("task", "moment", "guard", "replace")]
         plain = not any(extras) and not item.get("guard") and not r.get("guard") and "lesson" not in item
         wider = _wider(root, a.get("scope") or [], touched) if r["ok"] and plain and not end_ask else None
         if wider:

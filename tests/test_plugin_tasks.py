@@ -16,6 +16,23 @@ CORRECTION = "Whenever you write an export, CSV or JSON, in any folder, go throu
 
 
 class Parse(Base):
+    def test_a_task_rules_why_ends_at_its_source_said_or_learned(self):
+        # the why comes into context with the rule: a lesson's source line is not part of it
+        path = os.path.join(self.project, store.TASKS_FILE)
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(
+                "# Task rules\n\n"
+                f'- {RULE}\n  why: {WHY} · said: "go through write_rows()" (Dana Reyes, 2026-12-07)\n'
+                "  applies when: export, csv\n  <!-- nsit:r1 -->\n\n"
+                "- Run the migrations with make migrate, not alembic upgrade.\n"
+                "  why: alembic skips the seed step · learned from a failure: `alembic upgrade head` failed, "
+                "`make migrate` worked (2026-12-07) · until: the seed step moves\n"
+                "  applies when: migration\n  <!-- nsit:r2 -->\n"
+            )
+        whys = {r["id"]: r["why"] for r in store.task_rules(self.project)}
+        self.assertEqual(whys, {"r1": WHY, "r2": "alembic skips the seed step"})
+
     def test_a_task_tag_has_cue_words_and_applies_everywhere(self):
         adds, _, rejects = tags.parse_all("Done.\n" + TASK_TAG)
         self.assertEqual(rejects, [])

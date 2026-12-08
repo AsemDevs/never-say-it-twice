@@ -241,7 +241,7 @@ def task_rules(root):
         elif rule is None:
             continue
         elif line.strip().startswith("why:"):
-            rule["why"] = line.strip()[4:].split(" · said:")[0].strip()
+            rule["why"] = _WHY_END.split(line.strip()[4:])[0].strip()
         elif line.startswith(_APPLIES):
             rule["cues"] = tags.cues(line[len(_APPLIES) :])
         elif line.startswith(_AT):

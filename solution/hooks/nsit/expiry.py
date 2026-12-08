@@ -36,6 +36,10 @@ _BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 _SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")  # a SHA-1 or SHA-256 commit id
 _SKIP_DIRS = {".git", ".hg", ".svn", ".claude", "node_modules", "__pycache__", ".venv", "venv", ".tox", ".mypy_cache"}
 _SKIP_DIRS |= {".pytest_cache", ".ruff_cache"}
+# Build output and vendored code, as the project's top-level folders: a stale bundle or a copied library still holds
+# a name the code no longer has, so the search for where an anchor moved never looks inside them. Not below the top,
+# where a folder of that name can be a source package
+BUILD_DIRS = frozenset({"dist", "build", "target", ".next", "vendor", "coverage"})
 _DOCS = (".md", ".mdx", ".markdown", ".rst", ".adoc")
 _RID = re.compile(r"r([1-9]\d{0,8})")
 
@@ -395,19 +399,28 @@ class Files:
         paths = self.paths()
         return [p for p, folder in paths if not folder and not _in_claude_dir(p)] if self.complete else None
 
-    def named(self, name, claude_dir=False):
+    def named(self, name, claude_dir=False, build=True, home=None):
         """Paths whose last part is `name`, in path order. Paths under `.claude/` only with `claude_dir`: a file
-        a hand-written line names can live there (an agent, a command), an anchor's code can't."""
-        return [p for p, _ in self.paths() if p.rsplit("/", 1)[-1] == name and (claude_dir or not _in_claude_dir(p))]
+        a hand-written line names can live there (an agent, a command), an anchor's code can't. Paths inside build
+        output (in_build_dir) only with `build`, apart from the one holding `home`."""
+        return [
+            p
+            for p, _ in self.paths()
+            if p.rsplit("/", 1)[-1] == name
+            and (claude_dir or not _in_claude_dir(p))
+            and (build or not in_build_dir(p, home))
+        ]
 
     def holding(self, literal, skip):
         """Code files other than `skip` that hold `literal`, in path order, never under `.claude/` (the kept rule
-        and state.json name the literal). Sets `complete` to False when a file can't be read in full or time runs
-        out."""
+        and state.json name the literal) or inside build output (in_build_dir) other than the one holding `skip`.
+        Sets `complete` to False when a file can't be read in full or time runs out."""
         needle = literal.encode("utf-8")
         found = []
         for path, folder in self.paths():
             if folder or path == skip or _in_claude_dir(path) or path.lower().endswith(_DOCS):
+                continue
+            if in_build_dir(path, skip):
                 continue
             if scrub.is_secret_file(path):
                 continue
@@ -429,6 +442,13 @@ class Files:
 
 def _in_claude_dir(path):
     return path == ".claude" or path.startswith(".claude/")
+
+
+def in_build_dir(path, home=None):
+    """True when `path` is inside one of the project's top-level build folders (BUILD_DIRS), other than the one
+    holding `home`: the code of a file that lives there is there. The folder itself is still found by its name."""
+    top, sep, _ = path.partition("/")
+    return bool(sep) and top in BUILD_DIRS and (home is None or home.partition("/")[0] != top)
 
 
 def _holds(root, rel, literal):
@@ -465,7 +485,7 @@ def check_anchor(root, anchor, files=None):
     if not sep:
         if os.path.lexists(os.path.join(root, rel)):
             return "found", rel
-        elsewhere = files.named(rel.rsplit("/", 1)[-1])
+        elsewhere = files.named(rel.rsplit("/", 1)[-1], build=False, home=rel)
         if len(elsewhere) == 1 and _flat(elsewhere[0]) == elsewhere[0]:
             return "moved", elsewhere[0]
         if elsewhere:  # several namesakes (`__init__.py`): which one it became can't be told

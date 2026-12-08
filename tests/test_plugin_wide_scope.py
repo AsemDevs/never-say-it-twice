@@ -169,6 +169,18 @@ class WideScope(Base):
                 self.setUp()
                 self.assertIsNone(self.keep("app/**", "app/payments/charge.py", extra=extra))
 
+    def test_an_end_or_anchor_left_off_as_the_rule_is_kept_still_gets_the_ask(self):
+        # judged on what was kept: with its past end or missing anchor left off, the rule is a plain folder rule
+        for extra in (' until="date:2020-01-01"', ' anchor="app/util.py::NOT_THERE = 1"'):
+            with self.subTest(extra=extra):
+                self.setUp()
+                reason = self.keep("app/**", "app/payments/charge.py", extra=extra)
+                self.assertIsNotNone(reason)
+                self.assertIn("rule r1 was kept for `app/**`", reason)
+                (entry,) = self.live().values()
+                self.assertIsNone(entry.get("until"))
+                self.assertIsNone(entry.get("anchor"))
+
     def test_no_ask_for_a_guarded_rule(self):
         """A replace keeps the old guard as it was, so a narrowed rule would still block wide."""
         self.edit("app/payments/charge.py")

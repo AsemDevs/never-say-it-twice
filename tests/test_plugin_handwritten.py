@@ -55,6 +55,16 @@ class Paths(Base):
             "`scripts/run_tests.py` exists. Don't rely on that part of the line, and tell the person.",
         )
 
+    def test_a_copy_left_in_build_output_is_not_where_the_file_moved(self):
+        # a stale build still holds a copy: the line's file is gone, and job 5 must not point the line at the build
+        self.write("dist/scripts/deploy.sh", "\n")
+        found = self.stale("# P\n\n- Deploy with `scripts/deploy.sh`.\n")
+        self.assertEqual([(s["span"], s["missing"], s["now"]) for s in found], [("scripts/deploy.sh",) * 2 + (None,)])
+        # a real move is still named next to the build copy
+        self.write("tools/scripts/deploy.sh", "\n")
+        found = self.stale("# P\n\n- Deploy with `scripts/deploy.sh`.\n")
+        self.assertEqual([s["now"] for s in found], ["tools/scripts/deploy.sh"])
+
     def test_a_moved_folder_is_found_by_its_path_not_only_its_file_name(self):
         """A real project: the docs folder had moved, and its file's name was common, so the line was
         proposed for removal instead of the new place."""

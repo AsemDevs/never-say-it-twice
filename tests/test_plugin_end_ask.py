@@ -109,6 +109,16 @@ class EndAsk(Base):
         self.assertIn("rule r1 was kept with no until or anchor", reason)
         self.assertIn("Its anchor was left off: `src/config.py::NOT_THERE = 1` isn't there now", reason)
 
+    def test_an_until_dropped_as_the_rule_is_kept_gets_the_ask(self):
+        # an end that has come already is left off at keep time: the rule is then kept with no end, whatever the tag
+        self.prompt(LASTING)
+        past = NO_END.replace('scope="src/api/**"', 'scope="src/api/**" until="date:2020-01-01"')
+        reason = self.block(self.stop("Done.\n\n" + past))
+        self.assertIn("until for r1 left off: its end has come already", self.log())
+        self.assertIsNotNone(reason)
+        self.assertIn("rule r1 was kept with no until or anchor", reason)
+        self.assertIsNone(self.live()["r1"].get("until"))
+
     def test_the_ask_keeps_the_rules_own_form(self):
         # an example that always showed scope= would make a task or moment rule come back scoped
         reason = self.block((self.prompt(LASTING), self.stop("Done.\n\n" + NO_END))[1])

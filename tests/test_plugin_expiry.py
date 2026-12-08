@@ -289,6 +289,58 @@ class Anchors(Base):
             expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("gone", "LEGACY_ORDER_ROUTES")
         )
 
+    def test_build_output_never_keeps_an_anchor_alive(self):
+        # a stale build still holds a deleted name: it is gone, not moved into the build
+        self.write("shop/config.py", "DEBUG = False\n")
+        for folder in ("dist", "build", "target", ".next", "vendor", "coverage", "dist/assets"):
+            self.write(folder + "/bundle.js", "var LEGACY_ORDER_ROUTES = 1;\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("gone", "LEGACY_ORDER_ROUTES")
+        )
+        # a bare path: a namesake in build output isn't where the file went
+        self.write("dist/legacy_routes.py", "x = 1\n")
+        self.assertEqual(expiry.check_anchor(self.root, "shop/legacy_routes.py"), ("gone", "shop/legacy_routes.py"))
+
+    def test_a_build_bundle_too_big_to_read_doesnt_make_the_search_incomplete(self):
+        self.write("shop/config.py", "DEBUG = False\n")
+        self.write("dist/bundle.js", "x" * (expiry.MAX_READ + 1))
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("gone", "LEGACY_ORDER_ROUTES")
+        )
+
+    def test_only_top_level_build_folders_are_skipped(self):
+        # a source package named like build output, below the top, is code: the anchor moved there
+        self.write("shop/config.py", "DEBUG = False\n")
+        self.write("src/pkg/build/config.py", "LEGACY_ORDER_ROUTES = True\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("moved", "src/pkg/build/config.py")
+        )
+        self.write("web/vendor/legacy_routes.py", "x = 1\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/legacy_routes.py"), ("moved", "web/vendor/legacy_routes.py")
+        )
+
+    def test_an_anchor_in_a_build_folder_still_moves_within_it(self):
+        # the folder that holds the anchor's own file is never skipped: the code lives there
+        self.write("build/rules.py", "DEBUG = False\n")
+        self.write("build/other.py", "LEGACY_ORDER_ROUTES = True\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "build/rules.py::LEGACY_ORDER_ROUTES"), ("moved", "build/other.py")
+        )
+        self.write("build/sub/legacy_routes.py", "x = 1\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "build/legacy_routes.py"), ("moved", "build/sub/legacy_routes.py")
+        )
+
+    def test_a_folder_named_like_build_output_still_counts_by_its_own_path(self):
+        # only the search elsewhere skips them: an anchor in such a folder is still found where it is
+        self.write("build/rules.py", "LEGACY_ORDER_ROUTES = True\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "build/rules.py::LEGACY_ORDER_ROUTES"), ("found", "build/rules.py")
+        )
+        self.write("shop/builders.py", "x = 1\n")
+        self.assertEqual(expiry.check_anchor(self.root, "shop/builders.py"), ("found", "shop/builders.py"))
+
     def test_the_plugins_own_files_and_docs_never_keep_an_anchor_alive(self):
         # the kept rule's text and state.json name the literal; a README mentioning it isn't code
         self.write("shop/config.py", "DEBUG = False\n")

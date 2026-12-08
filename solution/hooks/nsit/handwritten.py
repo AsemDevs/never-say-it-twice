@@ -160,7 +160,10 @@ def _file_state(root, rel, files, line):
     if any(_names_folder(line, p[: -len(clean) - 1]) for p in elsewhere if p.endswith("/" + clean)):
         return None
     if elsewhere or files.complete:
-        now = elsewhere[0] if len(elsewhere) == 1 else _moved_with_its_folder(clean, elsewhere)
+        # a copy left in build output is never where the file went (expiry.in_build_dir), so the line isn't
+        # pointed at it; the copy still marks the file as stale, not unknown
+        moved = [p for p in elsewhere if not expiry.in_build_dir(p, clean)]
+        now = moved[0] if len(moved) == 1 else _moved_with_its_folder(clean, moved)
         # `now` is written to state.json and context as it is, so it must already be flat: one line, scrubbed, no
         # HTML comment marker
         return clean, (now if now is not None and expiry._flat(now) == now else None)
