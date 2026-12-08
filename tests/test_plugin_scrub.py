@@ -5,6 +5,7 @@ import re
 import shutil
 import tempfile
 import threading
+import time
 import unittest
 
 import plugin_support as ps
@@ -797,9 +798,136 @@ class CommandLinesAndHeaders(unittest.TestCase):
         self.assertEqual(scrub.scrub_anchor("config/db_pass::load"), "config/db_pass::load")
 
 
+class TwoGapsClosed(unittest.TestCase):
+    """The Finishing list's two scrubber gaps (the person's call, 8 Dec: "close the two scrubber gaps")."""
+
+    def test_a_secret_after_a_two_character_operator_under_a_secret_name(self):
+        r = scrub.REDACTED
+        for text, out in [
+            ('dbPassword := "hunter2hunter2"', 'dbPassword := "' + r + '"'),
+            ("dbPassword := hunter2hunter2", "dbPassword := " + r),
+            ('api_key == "hunter2hunter2"', 'api_key == "' + r + '"'),
+            ("'password' => 'hunter2hunter2',", "'password' => '" + r + "',"),
+            ('"token" => "abc12345xyz"', '"token" => "' + r + '"'),
+            ("$password = 'Tr0ub4dor&3';", "$password = '" + r + "';"),
+            ("password != 'hunter2hunter2'", "password != '" + r + "'"),
+            ("DB_PASS ?= hunter2hunter2", "DB_PASS ?= " + r),
+            ("TOKEN += abcdefgh12345", "TOKEN += " + r),
+            ("password === 'hunter2hunter2'", "password === '" + r + "'"),
+            ("dbPass := ab12", "dbPass := " + r),  # short, with a digit, as after `:`
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_an_arrow_or_comparison_drops_only_a_quoted_value(self):
+        # the person's call, 8 Dec: code with a parameter named token keeps its text
+        for text in [
+            "tokens.map(token => token.trim())",
+            "if (token === storedToken) return next()",
+            "if password == expected_password_value:",
+            "assert api_key != previous_api_key",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_tight_arrow_or_comparison_still_drops_an_unquoted_value(self):
+        # the fix check's regression (the person's call, 8 Dec: "yes fix the tight operator"): main dropped these
+        r = scrub.REDACTED
+        for text, out in [
+            ("http GET example.com/v1 api_key==Hq7xZp2Lm9Kv4", "http GET example.com/v1 api_key==" + r),
+            ("http :8000/login password==Hunter2024!", "http :8000/login password==" + r),
+            ("password==hunter2", "password==" + r),
+            ("password=>Zq8xP4vLmN2rT", "password=>" + r),
+            ("password =>Zq8xP4vLmN2rT", "password =>" + r),
+            ("password ==Zq8xP4vLmN2rT", "password ==" + r),
+            ("PASSWORD==Zq8xP4vLmN2rT", "PASSWORD==" + r),
+            # slice 3's landing review: main read the operator's second character as part of the value, which then
+            # reached 8 characters; a value main dropped is still dropped
+            (
+                "http POST :8000/login username==admin password==letmein",
+                "http POST :8000/login username==admin password==" + r,
+            ),
+            ("password:=letmein", "password:=" + r),
+            ("password=>letmein", "password=>" + r),
+            ("password ==letmein", "password ==" + r),
+            ("password===hunter", "password===" + r),
+            ("token_value==abc1234", "token_value==" + r),
+            ("api_key_prod=>Xy7#k9q", "api_key_prod=>" + r),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_a_tight_assignment_then_a_command_keeps_the_command(self):
+        # a tight `=` on a command line is an environment value and then a command: only the value goes
+        r = scrub.REDACTED
+        for text, out in [
+            ("PGPASSWORD=hunter2hunter2 psql shop", "PGPASSWORD=" + r + " psql shop"),
+            ("mysql --password=Str0ngPass99 shop", "mysql --password=" + r + " shop"),
+            ("DB_PASS=hunter psql shop", "DB_PASS=" + r + " psql shop"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_name_colon_description_rules_keep_their_text(self):
+        # "Name: description" rules after a secret word keep their text (the person's call, 8 Dec)
+        for text in [
+            "Password: minimum twelve characters",
+            "token: expires hourly",
+            "Session: cookies expire nightly",
+            "API token: rotated monthly by platform team",
+            "Auth: tokens expire after an hour",
+            "OTP: six digits, valid thirty seconds",
+            "Password: bcrypt hashed, salted, never plain",
+            "why: password: leaked once",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_a_rule_that_only_mentions_the_word_password_keeps_its_text(self):
+        for text in [
+            "Never log the password.",
+            "Never log the password, mask it with ***",
+            "The password reset flow lives in auth/reset.py",
+            "Don't hardcode the database password in settings.py; read DB_PASSWORD from the environment",
+            "Rotate the admin password every quarter.",
+            "Passwords go in the vault, never in the repo.",
+            "Use the password manager for shared logins | why: a password leaked in a log last week",
+            "password: never log it",
+            "Password: never commit it, read it from the vault.",
+            "Database password: read it from the vault at runtime",
+            "API token: see the auth docs",
+            "token: use the CI one",
+            "password: must be at least 12 characters",
+            "password: hunter",
+            "token: none",
+            "password: n/a",
+            "The secret: keep the cache warm before deploys.",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_many_operators_are_fast(self):
+        started = time.monotonic()
+        for unit in ["x := ", "token => ", "password == ", "pass: pass: ", "token==", "a !== "]:
+            scrub.scrub(unit * 50000)
+        self.assertLess(time.monotonic() - started, 2.0)
+
+
 class KnownGaps(unittest.TestCase):
     """Values the bare pass never judges, because `/`, `.`, `-` or `_` sit inside them as in a path or a name
     (the person's call, 7 Dec: the scrubber rebuilt narrow). Their measured miss rates are BARE_MISSED_OF_500."""
+
+    def test_a_passphrase_after_a_secret_name_is_kept_whole_or_in_part(self):
+        # the person's call, 8 Dec: the passphrase half was dropped, it stays a known limit (README)
+        r = scrub.REDACTED
+        for text, out in [
+            ("password: correct horse battery staple", "password: correct horse battery staple"),
+            ("password = purple monkey dishwasher", "password = purple monkey dishwasher"),
+            ("password: correcthorse batterystaple", "password: " + r + " batterystaple"),
+            ("DB_PASSWORD=correct horse battery staple", "DB_PASSWORD=" + r + " horse battery staple"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
 
     def test_a_short_plain_word_after_a_secret_name_or_flag_is_kept(self):
         # letters only, under 8, after `:`, a spaced `=` or a flag: read as prose, so `token: none` stays readable

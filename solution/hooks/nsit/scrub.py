@@ -180,7 +180,14 @@ _BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={
 # `db: password=…`). The key is matched once as a whole word and then searched, which keeps a long word full of
 # keywords linear. The key may be quoted (`"password": …`, JSON and YAML), and a quoted value goes whole, spaces and
 # all, up to its closing quote on the same line (at most 200 characters, which keeps the scan linear).
-_KEY = re.compile(r"\b([A-Za-z0-9_]+)([\"']?\s*[=:]\s*[\"']?)")
+# The separator may be a two-character operator (`:=`, `==`, `=>`, `!=`, `+=`, `?=`) or `===` (the person's call,
+# 8 Dec: a secret after one was kept).
+_KEY = re.compile(r"\b([A-Za-z0-9_]+)([\"']?\s*(?:===|[:=!+?]=|=>|[=:])\s*[\"']?)")
+# An arrow or a comparison spaced on both sides drops only a quoted value, so code such as `token => token.trim()`
+# keeps its text (the person's call, 8 Dec). Written tight (`api_key==value`, HTTPie's query form) its value goes.
+_QUOTED_ONLY = frozenset(["=>", "==", "===", "!="])
+
+
 _NAMED_VALUE = re.compile(r"[^\s\"']{8,}")
 _QUOTED_VALUE = {q: re.compile("[^" + q + r"\n]{1,200}(?=" + q + ")") for q in "\"'"}
 _SECRET_NAME = re.compile(
@@ -319,9 +326,19 @@ def _drop_named_values(text):
         if not _secret_name(name):
             continue  # only a secret-named key looks at its value, which keeps many plain keys linear
         quote = m.group(2)[-1]
+        sep = m.group(2).strip("\"'")
+        spaced = sep[:1].isspace() and sep[-1:].isspace()
+        if spaced and sep.strip() in _QUOTED_ONLY and quote not in _QUOTED_VALUE:
+            continue
         value = (quote in _QUOTED_VALUE and _QUOTED_VALUE[quote].match(text, m.end())) or _NAMED_VALUE.match(
             text, m.end()
         )
+        op = sep.strip()
+        if not value and len(op) > 1 and sep.endswith(op):
+            # main read a tight operator's rest as part of the value (`password==letmein`: `=letmein`, 8 characters);
+            # a value it dropped is still dropped (slice 3's landing review, 8 Dec)
+            value = _NAMED_VALUE.match(text, m.end() - len(op) + 1)
+            value = value if value and value.end() > m.end() else None
         if value:
             out.append(text[pos : m.end()] + REDACTED)
             pos = scan = value.end()

@@ -404,7 +404,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 
 ## Finishing
 
-- [ ] **Two scrubber gaps**, found in Basics' review (7 Dec), closed by a fresh session with tests first:
+- [x] **Two scrubber gaps**, found in Basics' review (7 Dec), taken up by a fresh session with tests first (DECISIONS §15, "The operator gap that review left, closed"). The operator gap is closed. The passphrase stays a known limit in the README (the person's call, 8 Dec: "drop the passphrase half, land the operators only"):
   - a secret after a two-character operator (`:=`, `==`, `=>`) under a secret-sounding name can be kept, whole or in part (`dbPassword := "hunter2hunter2"` is kept);
   - a passphrase after a secret-sounding name can be kept, whole or in part (`password: correct horse battery staple` is kept whole, because its first word is under 8 characters).
 
@@ -418,7 +418,7 @@ The brief's four ideas, all of them, after job 5 and before Finishing, so the de
 - [ ] **The no-tag backstop's edges** (its review, 7 Dec): the ask names the first refused tag's reason, not always the one that matters; a tag that parses but the store refuses (a duplicate), or a guard tag refused because the words forbid nothing, ends the turn with no rule and no ask; the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out), each now costing an extra turn.
 - [ ] **Task rules' edges** (their review, 7 Dec): a one- or two-letter cue (`db`, `pr`) matches as a word start, so it brings the rule in on unrelated prompts; `project.md`'s task pointer is rebuilt only when a rule is kept, so a task rule deleted from `tasks.md` stays in the pointer until then.
 - [ ] **The git helper reads output in the locale's encoding** (the source-name unit's fix check, 7 Dec): under a non-UTF-8 locale a UTF-8 `user.name` such as `José` is written as `JosÃ©`. Passing `encoding="utf-8"` with `errors="replace"` in `expiry._git` makes it the same under every locale. Cosmetic.
-- [ ] **Two README wording nits** from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
+- [x] **Two README wording nits** (moot: the operator-gap bullet left Known limits with the fix, 8 Dec) from Basics' review: the operator-gap bullet in Known limits drops "under a secret-sounding name", and its operator list misses `===`, `!=`, `+=` and `?=`.
 - [ ] **The "kept: …" receipt**, then one rerun of job 1 a to c, asked first.
 - [ ] **Job 2's stale-line edges** (its landing fix check, 7 Dec; the person: "anything new goes on the finishing list unless it leaks a secret or breaks a job 2 run"):
   - the folder check reads the whole line, so a second, really stale span on a line that also names a folder holding a matching file is silenced too ("In `web/`, run `npm run dev`; at the top, `npm run lint`");
