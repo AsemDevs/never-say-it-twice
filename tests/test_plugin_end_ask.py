@@ -88,6 +88,9 @@ class EndAsk(Base):
         # review (8 Dec): the replace answer re-raised the same line's proposal, which blocked again after a block
         with open(os.path.join(self.project, "CLAUDE.md"), "w", encoding="utf-8") as f:
             f.write(CLAUDE_MD)
+        # all the code in shop/, so a shop rule covers the project-wide line (store.covers_the_project, 8 Dec)
+        os.remove(os.path.join(self.project, "src", "config.py"))
+        os.rmdir(os.path.join(self.project, "src"))
         os.mkdir(os.path.join(self.project, "shop"))
         with open(os.path.join(self.project, "shop", "config.py"), "w", encoding="utf-8") as f:
             f.write("OLD_LOG = True\n")

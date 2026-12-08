@@ -939,7 +939,7 @@ def on_stop(payload, event, kept=None):
             item["guard"] = lessons.guard_for(pair[0])
         items.append(item)
     try:
-        results = store.add(root, items, note["date"], who=expiry.user_name(root))
+        results = store.add(root, items, note["date"], who=expiry.user_name(root), files=files)
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
     unguarded, asks, raised = [], [], []

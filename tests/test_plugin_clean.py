@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 import plugin_support  # noqa: F401  (import path)
-from nsit import guards, store, tags
+from nsit import expiry, guards, store, tags
 
 TODAY = "2026-12-07"
 RULE_LOGGING = "Log with logging.getLogger(__name__) in each module, never print()"
@@ -135,12 +135,85 @@ class Dedupe(Project):
         )
         self.assertIn("· replaces: CLAUDE.md line 4", self.read(".claude/rules/nsit/shop.md"))
 
-    def test_known_limit_some_wordings_of_a_reversal_read_as_a_copy(self):
-        # a known limit, by the person's call: the word comparison reads these reversals of the line as copies and
-        # refuses them; a check on negations sent proposals to unrelated lines, so it was undone (README, Known limits)
+    def test_known_limit_some_wordings_of_a_reversal_are_kept_beside_the_line(self):
+        # a known limit, by the person's call: a check on negations sent proposals to unrelated lines, so it was
+        # undone (README, Known limits). Until 8 Dec these reversals were refused as copies of the line; since a rule
+        # that negates a word the line says is never its copy (the person's case: "…, never npm test" against "Run
+        # npm test"), they are kept, still with no proposal to remove the line
         self.claude_md("# shop\n\n- Python 3.8+.\n- Log with print() so messages show up in the container output.\n")
         r = self.add(item("Don't log using a print() call; use the logging module", scope=("shop/**",)))[0]
-        self.assertEqual((r["ok"], r["reason"]), (False, "already said in CLAUDE.md line 4"))
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
+
+
+class HandWrittenScope(Project):
+    """A rule replaces a hand-written line only when its scope covers the line's (the person's call, 8 Dec). The
+    hand-written files sit at the root, so their lines hold for the whole project: a folder rule covers one only when
+    every file in the project's folders is in its scope."""
+
+    LINE = "- Log with print() so messages show up in the container output.\n"
+
+    def touch(self, *rels):
+        for rel in rels:
+            os.makedirs(os.path.dirname(os.path.join(self.root, rel)), exist_ok=True)
+            with open(os.path.join(self.root, rel), "w", encoding="utf-8") as f:
+                f.write("x\n")
+
+    def test_a_folder_rule_leaves_a_project_wide_line_when_other_folders_have_code(self):
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app/main.py", "lib/util.py")
+        r = self.add(item(RULE_LOGGING, scope=("app/**",)))[0]
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
+        self.assertNotIn("replaces:", self.read(".claude/rules/nsit/app.md"))
+
+    def test_a_folder_rule_replaces_the_line_when_all_the_code_is_in_that_folder(self):
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app/main.py", "app/sub/util.py", "README.md", "setup.cfg")  # root files don't count
+        r = self.add(item(RULE_LOGGING, scope=("app/**",)))[0]
+        self.assertEqual(r["overrides"]["line"], 3)
+
+    def test_hidden_and_generated_folders_do_not_count(self):
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app/main.py", ".github/workflows/ci.yml", "node_modules/pkg/index.js")
+        r = self.add(item(RULE_LOGGING, scope=("app/**",)))[0]
+        self.assertEqual(r["overrides"]["line"], 3)
+
+    def test_code_at_the_root_counts(self):
+        """Landing review (8 Dec): root files were skipped, so a flat project counted as covered by any scope."""
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app.py", "worker.py", "tests/test_app.py")
+        r = self.add(item("In tests never print(), log with logging.getLogger(__name__)", scope=("tests/**",)))[0]
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
+        r = self.add(item(RULE_LOGGING, scope=("app.py",)))[0]
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
+
+    def test_a_walk_that_stops_early_never_proposes(self):
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app/main.py", "app/sub/util.py")
+        r = store.add(
+            self.root, [item(RULE_LOGGING, scope=("app/**",))], TODAY, files=expiry.Files(self.root, max_files=0)
+        )[0]
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
+
+    def test_a_rule_for_every_file_replaces_the_line(self):
+        self.claude_md("# x\n\n" + self.LINE)
+        self.touch("app/main.py", "lib/util.py")
+        r = self.add(item(RULE_LOGGING))[0]
+        self.assertEqual(r["overrides"]["line"], 3)
+
+    def test_a_folder_rule_that_reverses_the_line_for_its_folder_is_kept(self):
+        """A rule for one package that swaps the root's command there was refused as said already in that line."""
+        self.claude_md("# x\n\n- Run make check from the repo root.\n")
+        self.touch("services/api/main.go", "services/web/app.ts")
+        r = self.add(
+            item("For api changes run make fast-check -C services/api, never make check", scope=("services/api/**",))
+        )[0]
+        self.assertTrue(r["ok"], r["reason"])
+        self.assertNotIn("overrides", r)
 
 
 class Replace(Project):

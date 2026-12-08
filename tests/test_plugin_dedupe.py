@@ -100,6 +100,23 @@ class Compare(unittest.TestCase):
             "duplicate",
         )
 
+    def test_a_rule_that_negates_what_the_other_says_is_never_its_duplicate(self):
+        """The person's case (8 Dec): it names npm twice, once negated, so it was neither a contradiction nor apart,
+        and read as the line said again."""
+        pairs = (
+            (
+                "for cli changes run npm run quick-check -w packages/cli, never npm test",
+                "Run npm test from the repo root.",
+            ),
+            (
+                "For api changes run make fast-check -C services/api, never make check",
+                "Run make check from the repo root.",
+            ),
+        )
+        for new, old in pairs:
+            with self.subTest(new=new):
+                self.assertNotEqual(dedupe.compare(new, old), "duplicate")
+
     def test_two_rules_that_negate_the_same_thing_agree(self):
         self.assertEqual(
             dedupe.compare("Use pnpm install, not npm install", "Install packages with pnpm, never npm"), "duplicate"

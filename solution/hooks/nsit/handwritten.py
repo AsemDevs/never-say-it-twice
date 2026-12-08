@@ -43,6 +43,7 @@ _NAME_EXTENSIONS = {"md", "mdx", "rst", "txt", "toml", "yaml", "yml", "ini", "cf
 # Folders a fresh clone doesn't have yet: installed or built. A path into one can't be stale.
 _GENERATED = {"node_modules", ".venv", "venv", "env", "dist", "build", "out", "target", ".next", "vendor", "coverage"}
 _GENERATED |= {"__pycache__", ".tox", ".cache"}
+GENERATED = frozenset(_GENERATED)  # read by store.covers_the_project too
 _INTERPRETERS = {"python", "python3", "node", "bash", "sh", "zsh", "ruby", "perl", "php", "bun", "tsx", "ts-node"}
 _MAKEFILES = ("GNUmakefile", "makefile", "Makefile")  # the order make reads them in
 _TARGETS = re.compile(r"^([^:=#\t][^:=#]*?)\s*(?:::|:)(?![:=])")

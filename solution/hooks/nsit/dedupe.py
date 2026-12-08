@@ -128,6 +128,10 @@ def compare(new, old):
         return "contradicts"
     if _own_code(new, wb) and _own_code(old, wa):
         return "apart"
+    # one side negates a word the other says, though it also says it itself ("run npm run quick-check, never npm
+    # test" against "run npm test"): not a copy, and too mixed to call a contradiction (the person's case, 8 Dec)
+    if (a[1] & (b[0] - b[1])) or (b[1] & (a[0] - a[1])):
+        return "apart"
     if len(shared) / min(len(wa), len(wb)) >= DUPLICATE:
         return "duplicate"
     return "apart"

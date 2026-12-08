@@ -355,11 +355,42 @@ def scopes_overlap(a, b):
     return any(_prefix(x).startswith(_prefix(y)) or _prefix(y).startswith(_prefix(x)) for x in a for y in b)
 
 
-def _clean_check(text, globs, live, replace, lines, apart=None):
+# Files at the root that aren't code: docs and config, dotfiles, names with no extension (README, LICENSE).
+_ROOT_NOT_CODE = frozenset(("md", "mdx", "rst", "txt", "toml", "yaml", "yml", "ini", "cfg", "conf", "json", "lock"))
+
+
+def _counts(path):
+    """Whether a project file counts for what a root hand-written line holds for: not in a hidden or generated
+    folder, and at the root only when it is code."""
+    parts = path.split("/")
+    if any(p.startswith(".") or p in handwritten.GENERATED for p in parts[:-1]):
+        return False
+    if len(parts) > 1:
+        return True
+    name = parts[0]
+    return not name.startswith(".") and "." in name and name.rpartition(".")[2].lower() not in _ROOT_NOT_CODE
+
+
+def covers_the_project(root, globs, files=None):
+    """Whether a rule's scope covers what a hand-written line at the root holds for (the person's call, 8 Dec):
+    everywhere, or every code file in the project (_counts). `shop/**` covers it when all the code is in shop/;
+    `packages/cli/**` doesn't when packages/core is there too, nor `tests/**` when app.py sits at the root.
+    `files` is the turn's expiry.Files (one walk, with its deadline and cap); a walk that stopped early or hit an
+    unreadable folder covers nothing (landing review, 8 Dec)."""
+    if globs == ["*"]:
+        return True
+    paths = (files or expiry.Files(root)).files()
+    if paths is None:
+        return False
+    return all(any(guards.glob_match(g, p) for g in globs) for p in paths if _counts(p))
+
+
+def _clean_check(text, globs, live, replace, lines, apart=None, root=None, files=None):
     """(reason, fields) from comparing a new rule with the kept rules whose scope meets it (but the one it
     replaces) and the hand-written lines (§16). A duplicate or a contradiction of a kept rule refuses it, but a
     contradiction of the rule named `apart` (Claude says it is a different rule that only shares words); a
-    duplicate of a hand-written line refuses it; a contradiction of one keeps it and names the line (§14)."""
+    duplicate of a hand-written line refuses it; a contradiction of one keeps it and names the line (§14), but only when its scope covers the line's (covers_the_project): otherwise the
+    rule is kept beside the line."""
     for r in live:
         if r["id"] == replace or not scopes_overlap(r["scope"], globs):
             continue
@@ -376,12 +407,15 @@ def _clean_check(text, globs, live, replace, lines, apart=None):
             )
             return reason, {"conflicts": r["id"]}
     overrides = None
+    covers = None
     for rel, n, line in lines:
         verdict = dedupe.compare(text, line)
         if verdict == "duplicate":
             return f"already said in {rel} line {n}", {}
         if verdict == "contradicts" and overrides is None:
-            overrides = {"file": rel, "line": n, "text": line}
+            covers = covers_the_project(root, globs, files) if covers is None else covers
+            if covers:
+                overrides = {"file": rel, "line": n, "text": line}
     return None, {"overrides": overrides} if overrides else {}
 
 
@@ -443,7 +477,7 @@ def _load_state(root):
     return state, note
 
 
-def add(root, items, today, who=None):
+def add(root, items, today, who=None, files=None):
     """Keep each item (scope list, text, why, said, until, anchor, guard). `who` is the name the source line gives
     for the person who said it (the project's git user name), "you" when it is None. Returns one result per item, in order:
     {"ok", "id", "file", "reason", "note"}. Each rule file and state.json is written at most once per call (§8).
@@ -500,7 +534,7 @@ def add(root, items, today, who=None):
             fields = {"duplicate_of": copy_of} if copy_of else {}
         if not reason:
             apart = it.get("apart") if isinstance(it.get("apart"), str) else None
-            reason, fields = _clean_check(text, globs, live, replace, lines, apart)
+            reason, fields = _clean_check(text, globs, live, replace, lines, apart, root, files)
         # checked here too; a task in one folder stays in that folder's file (it already applies only there)
         cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
         if not reason:
