@@ -12,6 +12,7 @@ import math
 import os
 import re
 import stat
+import urllib.parse
 
 REDACTED = "[redacted]"
 
@@ -587,19 +588,79 @@ def _env_dropped(name, value):
     return _env_secret_name(name) and not value.isdigit() and value.lower() not in _LITERALS
 
 
+# `.env` files are read in subfolders too (`config/.env`, the person's call, 8 Dec), down to this depth, skipping
+# dependency and tool folders, and at most this many folders, so a big tree can't slow every hook call.
+_ENV_DEPTH = 4
+_ENV_MAX_DIRS = 3000
+_ENV_SKIP_DIRS = frozenset(
+    [".git", ".hg", ".svn", ".venv", "venv", "node_modules", "vendor", "bower_components", "site-packages"]
+    + ["__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".cache", ".next", ".nuxt"]
+    + ["dist", "build", "target", ".terraform", ".gradle", ".idea"]
+)
+# the password inside a URL value (a DATABASE_URL with a user and password) is a value of its own: it is used alone
+# (`PGPASSWORD=PASS`), as written and %-decoded (the person's call, 8 Dec)
+# The userinfo runs to the last `@` before the host (an unencoded `@` in a password, as urlsplit reads it), and a
+# password may sit in the query string instead (`?user=app&password=…`, JDBC). Each starts at a fixed `://`, `?` or
+# `&`, so the scan stays linear on a long value with none (review, 8 Dec).
+_ENV_URL_USERINFO = re.compile(r"://([^\s/?#]*)@")
+_ENV_URL_QUERY = re.compile(r"[?&;](?:password|passwd|pass|pwd)=([^&;#\s]+)", re.IGNORECASE)
+
+
+def _url_passwords(value):
+    for m in _ENV_URL_USERINFO.finditer(value):
+        if ":" in m.group(1):
+            yield m.group(1).split(":", 1)[1]
+    for m in _ENV_URL_QUERY.finditer(value):
+        yield m.group(1)
+
+
+def _env_files(root):
+    """([relative path of each `.env*` file], [problems]). Level by level, so a shallow file is read before the folder
+    cap (review, 8 Dec); symlinked folders are never followed."""
+    found, problems = [], []
+    level, seen = [""], 0
+    for depth in range(_ENV_DEPTH + 1):
+        below = []
+        for rel in level:
+            seen += 1
+            if seen > _ENV_MAX_DIRS:
+                problems.append(f"over {_ENV_MAX_DIRS} folders: .env files past them weren't read or dropped")
+                return found, problems
+            try:
+                with os.scandir(os.path.join(root, rel)) as it:
+                    entries = sorted(it, key=lambda e: e.name)
+            except OSError as e:
+                problems.append(f"could not list {rel or 'the project folder'} for .env files ({type(e).__name__})")
+                continue
+            for e in entries:
+                path = os.path.join(rel, e.name) if rel else e.name
+                # a folder named like one (`.env.d`) is listed too, so _read_env reports it by name
+                if e.name.lower().startswith(".env") and is_secret_file(e.name):
+                    found.append(path)
+                try:
+                    folder = e.is_dir(follow_symlinks=False)
+                except OSError:
+                    folder = False
+                if folder and e.name.lower() not in _ENV_SKIP_DIRS and depth < _ENV_DEPTH:
+                    below.append(path)
+        level = below
+    return found, problems
+
+
 def use_project(root):
-    """Read the `.env*` files in the project's top folder (never `.env.example`, `.sample` or `.template`), and drop
-    their secret values from everything scrubbed after this. None clears them. Returns one line per problem, naming
-    the file, never a value."""
+    """Read the `.env*` files in the project's folder and its subfolders (never `.env.example`, `.sample` or
+    `.template`), and drop their secret values from everything scrubbed after this. None clears them. Returns one line
+    per problem, naming the file, never a value."""
     global _env_values
     _env_values = ()
     if root is None:
         return []
     try:
-        names = sorted(n for n in os.listdir(root) if n.lower().startswith(".env") and is_secret_file(n))
+        os.listdir(root)
     except OSError as e:
         return [f"could not list the project folder for .env files ({type(e).__name__}); their values aren't dropped"]
-    values, problems = set(), []
+    names, problems = _env_files(root)
+    values = set()
     for name in names:
         text, problem = _read_env(os.path.join(root, name), name)
         if problem:
@@ -611,6 +672,10 @@ def use_project(root):
                 value = _env_value(line[m.end() :].strip())
                 if _env_dropped(m.group(1), value):
                     values.add(value)
+                for raw in _url_passwords(value):
+                    for pw in {raw, urllib.parse.unquote(raw)}:
+                        if len(pw) >= _ENV_MIN_VALUE and not pw.isdigit() and pw.lower() not in _LITERALS:
+                            values.add(pw)
     _env_values = _env_patterns(values)
     return problems
 
@@ -645,11 +710,15 @@ def _env_value(raw):
     return raw.split(" #", 1)[0].split("\t#", 1)[0].rstrip()
 
 
+# the flag starts a word: anything but a letter, digit or `-` before it (a space, a quote, a backtick, a bracket)
+_ENV_BEFORE = r"(?:(?<![A-Za-z0-9])|(?<=[^A-Za-z0-9-]-[A-Za-z])|(?<=^-[A-Za-z]))"
+
+
 def _env_patterns(values):
-    # longest first, so a value that holds a shorter one goes whole
+    # longest first, so a value that holds a shorter one goes whole. A value glued to a one-letter flag counts as
+    # whole too (`mysql -pVALUE`, `sshpass -pVALUE`; the person's call, 8 Dec)
     return tuple(
-        (v, re.compile(r"(?<![A-Za-z0-9])" + re.escape(v) + r"(?![A-Za-z0-9])"))
-        for v in sorted(values, key=len, reverse=True)
+        (v, re.compile(_ENV_BEFORE + re.escape(v) + r"(?![A-Za-z0-9])")) for v in sorted(values, key=len, reverse=True)
     )
 
 

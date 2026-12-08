@@ -1308,6 +1308,133 @@ ENV_TABLE = [
 ]
 
 
+class ProjectEnvLeaks(unittest.TestCase):
+    """Three `.env` leaks the person reproduced (8 Dec: "a kept .env value is a zero for the try")."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="nsit-env-")
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.addCleanup(scrub.use_project, None)
+
+    def write(self, name, text):
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def check(self, text, gone, kept):
+        for where, out in [
+            ("rule text", scrub.scrub(text)),
+            ("scope or guard", scrub.scrub(text, bare=False)),
+            ("anchor", scrub.scrub_anchor("src/app.py::" + text)),
+        ]:
+            with self.subTest(text=text, where=where):
+                self.assertNotIn(gone, out)
+                for k in kept:
+                    self.assertIn(k, out)
+
+    def test_a_value_glued_to_a_short_flag_goes(self):
+        for value in ["Hx4v" + "Tq9z", "ab" + "12", "letme" + "in"]:
+            self.write(".env", "DB_PASSWORD=" + value + "\n")
+            self.assertEqual(scrub.use_project(self.tmp), [])
+            self.check("mysql -u root -p" + value + " shop", value, ["mysql -u root -p", " shop"])
+            self.check("sshpass -p" + value + " ssh deploy@host", value, ["sshpass -p", "ssh deploy@host"])
+            self.check('sshpass "-p' + value + '" ssh host', value, ["sshpass", "ssh host"])
+            self.check("mysql -p " + value + " shop", value, ["mysql -p ", " shop"])  # as before
+
+    def test_the_password_in_a_url_in_env_goes_when_used_alone(self):
+        pw = "Wq8r" + "Nz3k"
+        redis = "REDIS_URL=redis://:Zk2m" + "Qw9p@cache:6379\n"
+        self.write(".env", "DATABASE_URL=postgres://app:" + pw + "@db.local:5432/shop\n" + redis)
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.check("PGPASSWORD=" + pw + " psql -h db.local shop", pw, ["psql -h db.local shop"])
+        self.check("the database password is " + pw + ", ask ops", pw, ["the database password is", ", ask ops"])
+        self.check("mysql -p" + pw, pw, ["mysql -p"])
+        self.check("redis-cli -a Zk2m" + "Qw9p ping", "Zk2m" + "Qw9p", ["redis-cli -a", "ping"])
+        self.check("connect as app to db.local", "never-there", ["connect as app to db.local"])  # user and host stay
+
+    def test_review_round_1_shapes(self):
+        # the review: a glued flag in backticks or brackets, a password in the query string, an unencoded `@`
+        value = "Hx4v" + "Tq9z"
+        self.write(".env", "DB_PASSWORD=" + value + "\n")
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        for text in [
+            "use `-p" + value + "` with mysql",
+            "mysql [-p" + value + "]",
+            "{-p" + value + "}",
+            "x;-p" + value,
+        ]:
+            self.check(text, value, ["-p"])
+        self.check("`-pab12`", "never-there", ["`-pab12`"])  # not in the .env
+        query = "Kd8s" + "Lm2x"
+        at = "Pq7@" + "zz9x"
+        self.write(
+            ".env",
+            "DATABASE_URL=postgres://db.local/shop?user=app&password=" + query + "\n"
+            "JDBC_URL=jdbc:mysql://db/shop?user=app&pwd=" + query + "x\n"
+            "OTHER_URL=postgres://app:" + at + "@db.local:5432/shop\n",
+        )
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.check("the db password is " + query + " ok", query, ["the db password is", " ok"])
+        self.check("jdbc pwd " + query + "x", query + "x", ["jdbc pwd"])
+        self.check("the database password is " + at, at, ["the database password is"])
+
+    def test_an_everyday_url_password_goes_from_rule_text_too(self):
+        # accepted cost (the person's call, 8 Dec: "yes drop url passwords")
+        self.write(".env", "AMQP_URL=amqp://guest:" + "guest@localhost:5672\n")
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.assertEqual(scrub.scrub("guest checkout must stay"), scrub.REDACTED + " checkout must stay")
+
+    def test_a_long_value_with_no_url_is_read_fast(self):
+        self.write(".env", "BLOB=" + "a1" * 400000 + "\n")
+        started = time.monotonic()
+        scrub.use_project(self.tmp)
+        self.assertLess(time.monotonic() - started, 3.5)
+
+    def test_a_shallow_env_is_read_before_the_folder_cap(self):
+        for i in range(40):
+            for j in range(80):
+                os.makedirs(os.path.join(self.tmp, f"a{i:02d}", f"b{j:02d}"))
+        self.write("zz/.env", "API_SECRET=Jt5w" + "Lp8q\n")
+        problems = scrub.use_project(self.tmp)
+        self.assertEqual(len(problems), 1, problems)  # the cap is still logged
+        self.assertEqual(scrub.scrub("the key Jt5w" + "Lp8q"), "the key " + scrub.REDACTED)
+
+    def test_a_percent_encoded_url_password_goes_in_both_forms(self):
+        self.write(".env", "DATABASE_URL=postgres://app:" + "p%40ss%21Word9" + "@h/db\n")
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.check("PGPASSWORD='p@ss!Word9' psql", "p@ss!Word9", ["psql"])
+        self.check("the url holds p%40ss%21Word9 encoded", "p%40ss%21Word9", ["the url holds", "encoded"])
+
+    def test_a_env_in_a_subfolder_is_read(self):
+        for name in ["config/.env", "services/api/.env.local", "deploy/staging/app/.env"]:
+            with self.subTest(name=name):
+                value = "Jt5w" + "Lp8q"
+                shutil.rmtree(self.tmp)
+                self.write(name, "API_SECRET=" + value + "\n")
+                self.assertEqual(scrub.use_project(self.tmp), [])
+                self.check("export API_SECRET=" + value + " && run", value, ["export API_SECRET=", " && run"])
+                self.check("the key " + value + " is old", value, ["the key", "is old"])
+
+    def test_templates_and_dependency_folders_are_not_read(self):
+        value = "Jt5w" + "Lp8q"
+        for name in ["config/.env.example", "node_modules/pkg/.env", ".git/x/.env", "venv/lib/.env", ".venv/a/.env"]:
+            with self.subTest(name=name):
+                shutil.rmtree(self.tmp)
+                self.write(name, "API_SECRET=" + value + "\n")
+                self.assertEqual(scrub.use_project(self.tmp), [])
+                self.assertEqual(scrub.scrub("the key " + value), "the key " + value)
+
+    def test_a_big_tree_is_read_fast(self):
+        for i in range(300):
+            os.makedirs(os.path.join(self.tmp, f"pkg{i}", "sub", "deeper"))
+        self.write("pkg299/sub/.env", "API_SECRET=Jt5w" + "Lp8q\n")
+        started = time.monotonic()
+        self.assertEqual(scrub.use_project(self.tmp), [])
+        self.assertLess(time.monotonic() - started, 3.5)
+        self.assertNotIn("Jt5w" + "Lp8q", scrub.scrub("the key Jt5w" + "Lp8q"))
+
+
 class ProjectEnv(unittest.TestCase):
     """The project's own `.env` values (DECISIONS §15): one under a secret-looking name, or one that reads as random,
     goes wherever it shows up, as an exact, whole match. Plain settings stay, so a rule's wording isn't eaten."""
@@ -1425,10 +1552,10 @@ class ProjectEnv(unittest.TestCase):
         self.write(".env.example", "EXAMPLE_TOKEN=satsuma1\n")  # placeholders, not the project's secrets
         self.write(".ENV.SAMPLE", "SAMPLE_TOKEN=mandarin\n")
         os.mkdir(os.path.join(self.tmp, "app"))
-        self.write("app/.env", "NESTED_PASS=pomelo12\n")  # only the top folder is read
+        self.write("app/.env", "NESTED_PASS=pomelo12\n")  # subfolders are read too (the person's call, 8 Dec)
         self.assertEqual(scrub.use_project(self.tmp), [])
         out = scrub.scrub("tangerine clementine kumquat9 yuzu4567 satsuma1 mandarin pomelo12")
-        self.assertEqual(out, " ".join([scrub.REDACTED] * 4) + " satsuma1 mandarin pomelo12")
+        self.assertEqual(out, " ".join([scrub.REDACTED] * 4) + " satsuma1 mandarin " + scrub.REDACTED)
 
     def test_no_project_or_no_env_file_drops_nothing_more(self):
         self.write(".env", "SMTP_PASS=tangerine\n")
