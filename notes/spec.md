@@ -467,8 +467,8 @@ Not planned work: what reviews and fix checks found and left, kept as one list (
   - "Stop using npm install, use pnpm install", "We can't run the integration tests locally" and "Don't forget to run the tests" count as forbidding.
 - **The no-tag backstop** (its review, 7 Dec):
   - the ask names the first refused tag's reason, not always the one that matters;
-  - a tag that parses but the store refuses (a duplicate), or a guard tag refused because the words forbid nothing, ends the turn with no rule and no ask;
-  - the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out). Such a nominated plain request costs an extra turn when it reads as restating an unguarded kept rule (the ask for a guard), whether or not a tag was tried.
+  - a guard tag refused because the words forbid nothing, a tag that exactly repeats a kept rule or a hand-written line, and a duplicate of a rule this turn says again end the turn with no rule and no refusal told back (a rule said again gets the guard ask instead, but only while it has no guard). Any other duplicate the store refuses is told back once as "kept nothing new", but not in the stop after a block, which only logs it;
+  - the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out). Such a nominated plain request costs an extra turn when it reads as restating an unguarded kept rule (the ask for a guard), with no tag, with an add tag, or with a guard tag for that rule that is refused. When the reply's only tag is an `end` tag, a guard tag that is kept, or a guard tag refused only because the words forbid nothing, no guard ask comes (rare).
 - **The reminder fix** (its landing review and fix check, 8 Dec):
   - a tag Claude quotes from a file in its own text still draws the ask;
   - a misplaced tag next to a valid closing tag is dropped silently (the ask runs only when no closing tag was read);
