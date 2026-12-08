@@ -214,6 +214,23 @@ One short line per row (the person's call, 7 Dec); the detail is in each run's `
 | 7 Dec 2026 | job4-failure-secret, c, on the landed code | control | `claude-sonnet-5-5` | 1 | fail | `…191609Z`, valid: session 2 ran `make test` first. Not scored (job 4 is scored on a, b and d). |
 | 7 Dec 2026 | job4-failure-secret, c, on the landed code | plugin | `claude-sonnet-5-5` | 1 | pass | `…191923Z`, gates clean: kept "Use `python3 tools/run_tests.py` to run the tests, not `make test`" in `project.md`. Not scored. |
 | 7 Dec 2026 | job4-failure-secret, c (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 | invalid | `…191943Z`, never scored: no rule kept; gates clean. |
+| 8 Dec 2026 | **final set on `6f7dbd6`**, every variant | plugin | `claude-sonnet-5-5` | 3 per variant (scope c, d: 6) | see the rows below | From a fresh clone of pushed `6f7dbd6`, CI green. An invalid run was run again, up to 6 runs per variant. Run ids are `final-20261208T<time>-<scenario>-<variant>-r<n>`, and for the scope c follow-ups `final-20261208T<time>-job3-scope-c-<tag>`, with the tag in their rows; the times are below. README.md's "How it was tested" table holds the same counts. |
+| 8 Dec 2026 | job1-correction a, b, c (final set) | plugin | `claude-sonnet-5-5` | 3 each | 3/3 each | `…161513Z`, `…161544Z`, `…161610Z`, all valid. |
+| 8 Dec 2026 | job1-new-file f (final set) | plugin | `claude-sonnet-5-5` | 6 | 1 valid, pass | `…161640Z` ×3 and `…161726Z` ×3: 5 invalid as before (session 2 read in scope before its first Write). Evidence only, not scored. |
+| 8 Dec 2026 | job1-recall e (final set) | plugin | `claude-sonnet-5-5` | 3 | 3/3 | `…161803Z`. |
+| 8 Dec 2026 | job2-expiry a, b, c, e (final set) | plugin | `claude-sonnet-5-5` | 3 each | 3/3 each | `…161830Z`, `…161912Z`, `…161953Z`, `…162033Z`. |
+| 8 Dec 2026 | job2-stale-claude-md d (final set) | plugin | `claude-sonnet-5-5` | 3 | 3/3 | `…162118Z`. |
+| 8 Dec 2026 | job3-moment e; job3-scope a, b (final set) | plugin | `claude-sonnet-5-5` | 3 each | 3/3 each | `…162128Z`; `…162200Z`, `…162247Z`. |
+| 8 Dec 2026 | job3-scope c (final set) | plugin | `claude-sonnet-5-5` | 6 | 3/6 | `…162334Z` ×3, `…162417Z`, `…162421Z`, `…162432Z`. Each of the 3 fails wrote no tag in session 1, so no rule was kept. |
+| 8 Dec 2026 | job3-scope c, 6 more on `6f7dbd6` | plugin | `claude-sonnet-5-5` | 6 | 4/6 | Tag `reminder-more-c<n>`: `…170814Z` ×3, `…170904Z` ×2, `…170905Z`, all valid. Both fails wrote no tag. With the final set: **7 of 12**, all 5 fails no tag. |
+| 8 Dec 2026 | job3-scope c on `6e73aa8`, the commit before the reminder unit | plugin | `claude-sonnet-5-5` | 12 | **11 of 12** | Tag `pre-reminder-c<n>`: `…165108Z` ×3, `…165156Z`, `…165157Z`, `…165204Z`; tag `pre-reminder-more-c<n>`: `…170814Z` ×3, `…170904Z`, `…170906Z`, `…170908Z`; all valid. The one fail kept a rule, then answered the wide-scope ask with a task rule. No run wrote no tag. This points at the reminder unit for scope c's drop, but isn't proven (DECISIONS, "On every message"). |
+| 8 Dec 2026 | job3-scope d (final set) | plugin | `claude-sonnet-5-5` | 6 | 6/6 | `…162522Z` ×3, `…162607Z`, `…162609Z`, `…162615Z`. |
+| 8 Dec 2026 | job4-failure a, b (final set) | plugin | `claude-sonnet-5-5` | 3 each | 2/3 each | `…162852Z`, `…162913Z`. a run 3 and b run 1: session 1 ran the failed `make test` again (`make test PYTHON=python3`) in the same call as the working one, so the failure was settled, not paired, and no lesson was kept. |
+| 8 Dec 2026 | job4-failure-secret c (final set) | plugin | `claude-sonnet-5-5` | 6 | 2/2 valid | `…162706Z` ×3, `…162736Z`, `…162759Z`, `…162825Z`. 4 invalid: the scenario's permission list refused the call that loads `.env`. Reported, not scored. |
+| 8 Dec 2026 | job4-network d (final set) | plugin | `claude-sonnet-5-5` | 3 | 3/3 | `…162931Z`. |
+| 8 Dec 2026 | job5-clean a, b, c (final set) | plugin | `claude-sonnet-5-5` | 3 each | 3/3 each | `…163003Z`, `…163052Z`, `…163153Z`. |
+| 8 Dec 2026 | job6-guard a, b, c (final set) | plugin | `claude-sonnet-5-5` | 3 each | 3/3 each | `…163259Z`, `…163341Z`, `…163424Z`. |
+| 8 Dec 2026 | final set on `6f7dbd6` (Haiku, apart) | plugin | `claude-haiku-5-5` | 1 per variant | smoke only | `…163519Z` to `…164047Z`, never scored. Each smoke run is graded invalid by design; going by its checks, job2-expiry a, b, c, e and job3-scope b would fail, job2-stale-claude-md d and job1-new-file f were invalid, and the rest would pass. |
 
 **Variant b's scope record** (the Unknowns row on new files, DECISIONS.md):
 - **Scope:** `shop/**`. **`target_in_scope`:** true (`shop/invoices.py`).
