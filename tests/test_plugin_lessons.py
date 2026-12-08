@@ -920,6 +920,24 @@ class Hooks(Base):
         self.assertNotIn("lesson", entry)
         self.assertIn("not a lesson: this turn's prompt names both commands", self.log())
 
+    def test_a_prompt_that_mentions_a_secret_still_names_both_commands(self):
+        # notes unit review, 9 Dec: with no marks for a prompt that mentions a secret, the person's own rule became a
+        # lesson whose guard blocked the command they asked for; its marks are now taken from the scrubbed prompt
+        self.prompt(
+            "From now on always run make lint and then make test before you commit. The db password is in vault."
+        )
+        self.assertTrue(self.note()["mentions_secret"])
+        self.failure("make lint")
+        self.failure("make lint; make test", use_id="t2")
+        self.success("make test", use_id="t3")
+        self.stop(
+            'Done.\n\n<nsit add scope="*">Run `make lint`, then `make test`, before every commit | why: CI</nsit>'
+        )
+        entry = self.state()["rules"]["r1"]
+        self.assertIsNone(entry.get("guard"))
+        self.assertNotIn("lesson", entry)
+        self.assertIn("not a lesson: this turn's prompt names both commands", self.log())
+
     def test_a_prompt_naming_one_command_still_allows_the_lesson(self):
         def names(prompt, command):
             return lessons.prompt_names(lessons.prompt_marks(prompt), command)
@@ -946,11 +964,19 @@ class Hooks(Base):
 
     def test_the_note_keeps_no_prompt_text(self):
         # keep less: only digests of the prompt's word runs, never its words
+        self.prompt("From now on run make lint and then make test")
+        self.assertNotIn("prompt", self.note())
+        self.assertTrue(lessons.prompt_names(self.note()["prompt_marks"], "make lint"))
         self.prompt("From now on run make lint and then make test; the db pw is hunter2xyz")
         note = json.dumps(self.note())
         self.assertNotIn("hunter2xyz", note.replace(self.note()["excerpt"], ""))
-        self.assertNotIn("prompt", self.note())
-        self.assertTrue(lessons.prompt_names(self.note()["prompt_marks"], "make lint"))
+        # a prompt that mentions a secret keeps digests of the scrubbed prompt only (the person's call, 9 Dec: "marks
+        # from scrubbed prompt"): none is of a secret the scrubber cuts, and the commands are still named
+        token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+        self.prompt(f"From now on run make lint and then make test; use the token {token}")
+        marks = self.note()["prompt_marks"]
+        self.assertFalse(lessons.prompt_names(marks, token))
+        self.assertTrue(lessons.prompt_names(marks, "make lint"))
 
     def test_a_failure_whose_own_command_works_later_is_settled(self):
         """The rule "always run make lint and then make test" where make lint failed,

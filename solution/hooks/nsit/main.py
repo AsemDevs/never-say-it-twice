@@ -43,9 +43,11 @@ deny, or a stop block. Claude never sees an exit-0 hook's stderr.
 """
 
 import datetime
+import errno
 import json
 import os
 import re
+import stat
 import sys
 import time
 
@@ -222,13 +224,15 @@ def on_prompt(payload):
         "prompt_id": _prompt_id(payload),
         "excerpt": store.NOT_QUOTED if mentions else nominate.excerpt(prompt),
         "mentions_secret": mentions,
-        # digests of the prompt's word runs, never its text: Stop checks which commands the user named (job 4)
-        "prompt_marks": lessons.prompt_marks(prompt),
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
         "nominated": nominate.hits(prompt),
         "lasts": nominate.lasts(prompt),  # said how long a rule holds: a rule kept with no end gets one ask
     }
+    # digests of the prompt's word runs, never its text: Stop checks which commands or rule ids the user named (job 4).
+    # For a prompt that mentions a secret they are taken from the scrubbed prompt, so no digest is of a secret the
+    # scrubber cuts (a short secret's digest could be guessed back), and naming commands or ids still works
+    note["prompt_marks"] = lessons.prompt_marks(scrub.scrub(prompt) if mentions else prompt)
     about = []
     if note["nominated"]:
         try:
@@ -409,6 +413,68 @@ def on_start(payload):
             why = f" (why: {r['why']})" if r["why"] else ""
             lines.append(f"never-say-it-twice: rule {r['id']} applies to every session: {r['text']}{why}")
     return lines
+
+
+NOTE_DAYS = 7  # a session's notes untouched this long are removed at the next session start
+
+
+def _old_notes(fd, own):
+    """How many notes on_old_notes removed from the open notes folder `fd`, keeping session `own`'s."""
+    newest, files = {}, {}
+    for name in os.listdir(fd):
+        session = name.split(".", 1)[0]
+        if session == own or name.endswith(".lock"):
+            continue
+        try:
+            st = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:  # another session removed it first
+            continue
+        if stat.S_ISREG(st.st_mode):
+            newest[session] = max(newest.get(session, 0), st.st_mtime)
+            files.setdefault(session, []).append(name)
+    cut = time.time() - NOTE_DAYS * 24 * 60 * 60
+    removed = 0
+    for session, names in files.items():
+        if newest[session] >= cut:
+            continue
+        for name in names:
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                continue
+            removed += 1
+    return removed
+
+
+def on_old_notes(payload):
+    """SessionStart: the notes of a session none of whose notes a write has touched for NOTE_DAYS days are removed,
+    so they don't pile up. A session is judged by its newest note, so a long-running one keeps every note, the ones
+    written once included. Only plain files directly in the notes folder, never a link, a folder or a lock file,
+    never the starting session's own (a resumed session keeps its notes), and nothing when the notes folder is itself
+    a link or not a folder (logged). Logs how many."""
+    data = _data_dir()
+    if not data:
+        return
+    sid = payload.get("session_id")
+    own = sid if isinstance(sid, str) and _SESSION_ID.fullmatch(sid) else None
+    folder = os.path.join(data, SESSIONS_DIR)
+    # opened once without following a link, and everything below goes through that handle, so a link put in its
+    # place later can't send a remove elsewhere; what a link points at isn't ours
+    try:
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return
+    except OSError as e:
+        if e.errno in (errno.ENOTDIR, errno.ELOOP):
+            log("SessionStart", "old session notes not cleaned: the notes folder is a link or not a folder")
+            return
+        raise
+    try:
+        removed = _old_notes(fd, own)
+    finally:
+        os.close(fd)
+    if removed:
+        log("SessionStart", f"{removed} session notes older than {NOTE_DAYS} days removed")
 
 
 def on_start_proposals(payload):
@@ -1340,6 +1406,7 @@ def main(argv):
             + (_safely(event, on_start, payload) or [])
             + (_safely(event, on_start_proposals, payload) or [])
         )
+        _safely(event, on_old_notes, payload)
         context = "\n".join(lines)
         if context:
             _write(context)

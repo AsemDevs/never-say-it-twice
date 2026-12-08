@@ -445,14 +445,19 @@ def marked(marks, path):
 def _ids(prompt):
     """The rule ids the prompt writes as ids: `r2` as a word of its own, in lower case as the plugin shows it; or in
     backticks, or right after "rule"/"rules", in any case. A name that ends in one ("Cloudflare R2") or a word that
-    holds one (`r2.dev`, `s3/r2`) is not an id (the person, 9 Dec: "only count an id that stands as an id")."""
+    holds one (`r2.dev`, `s3/r2`) is not an id (the person, 9 Dec: "only count an id that stands as an id"). The id
+    of a one-use grant, right after "nsit allow", is not counted: the grant lets one call through and names no rule
+    (the person, 9 Dec: "allow is not naming"); another mention of the same id still is."""
     found = {s.strip().lower() for s in _TICKED.findall(prompt) if _RULE_ID.fullmatch(s.strip().lower())}
-    before = ""
+    before = before2 = ""
     for token in prompt.replace("`", " ").split():
         word = token.strip(_EDGE)
-        if _RULE_ID.fullmatch(word) or (before in ("rule", "rules") and _RULE_ID.fullmatch(word.lower())):
+        grant = (before2, before) == ("nsit", "allow")
+        if not grant and (
+            _RULE_ID.fullmatch(word) or (before in ("rule", "rules") and _RULE_ID.fullmatch(word.lower()))
+        ):
             found.add(word.lower())
-        before = word.lower()
+        before2, before = before, word.lower()
     return sorted(found)[:_MARK_TICKED]
 
 

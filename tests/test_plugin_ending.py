@@ -242,6 +242,29 @@ class EndTag(Base2):
         self.assertIn("r1", self.state()["rules"])
         self.assertIn("deny", self.bash("make deploy")[1])
 
+    def test_a_one_use_allow_neither_ends_nor_replaces_the_guarded_rule(self):
+        # the person, 9 Dec: "allow is not naming". The grant lets one call through; the id it names is not the
+        # person naming the rule, so a closing end or replace tag in that turn can't lift the guard
+        for prompt in ("nsit allow r1", "/rules\nnsit allow r1", "Deploy the hotfix.\nnsit allow r1."):
+            for tag in (
+                '<nsit end="r1"></nsit>',
+                '<nsit replace="r1" scope="*">Run make deploy only from CI | why: it ships to production</nsit>',
+            ):
+                with self.subTest(prompt=prompt, tag=tag):
+                    self.tearDown()
+                    self.setUp()
+                    self.keep_guarded()
+                    self.prompt(prompt, prompt_id="p2")
+                    self.stop("Done.\n" + tag, prompt_id="p2")
+                    self.assertEqual(self.state()["rules"]["r1"].get("guard"), "Bash(make deploy*)")
+                    self.assertIn("Never run make deploy", self.live())
+
+    def test_an_allow_and_a_separate_mention_of_the_id_still_names_it(self):
+        self.keep_guarded()
+        self.prompt("nsit allow r1\nThe freeze is over, so r1 can go.", prompt_id="p2")
+        self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2")
+        self.assertNotIn("r1", self.state()["rules"])
+
 
 class IdStandsAsAnId(unittest.TestCase):
     """Only an id written as one names a rule: `r2` as a word of its own (the form the plugin shows), in backticks, or
@@ -277,6 +300,9 @@ class IdStandsAsAnId(unittest.TestCase):
             "r2d2 is a droid",
             "r22 can go",
             "rr2",
+            "nsit allow r2",
+            "NSIT Allow r2.",
+            "/rules\nnsit allow r2",
         ):
             with self.subTest(prompt=prompt):
                 self.assertFalse(self.names(prompt))

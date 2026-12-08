@@ -55,17 +55,17 @@ This is the file from one of the final eval runs. "nsit eval" is the git user na
 
 ## Extensions
 
-Five things the plugin does beyond keeping a rule. Each test is in `tests/`.
+Five things the plugin does beyond keeping a rule. The tests are in `tests/`.
 
-| Feature | What you see happen | The test that proves it |
+| Feature | What you see happen | Test |
 |---|---|---|
-| A rule backed by a check | When you say a kept rule again and it has no guard yet, Claude is asked to add one, which can be a check such as `guard="Edit(shop/**)" check="print("`, and from then on only an edit or write under `shop/` that adds `print(` is blocked, while every other edit goes through. | `test_plugin_clean_hooks.py`: `test_a_restatement_adds_nothing_and_earns_a_check_guard` |
-| A failing command turned into an instruction | When a command fails and a different one then does the job in the same turn, Claude is reminded once and can keep the pair as a rule (network-like failures are skipped); the next run of the failing command is then blocked with "Learned from a failure: `make test` failed here and `make check` worked; run `make check` instead.", and the rule retires if you let it through once and it then works. | `test_plugin_lessons.py`: `test_the_failing_command_is_denied_on_its_first_repeat_naming_the_one_that_works`, `test_the_allowed_command_working_retires_the_rule` |
-| A rule follows moved code | A rule that names the code it depends on (`anchor="shop/config.py::LEGACY_ORDER_ROUTES"`) follows that text to its new file, a `paths:` scope that covered the old file takes in the new one, and the rule retires at the next session start once the text is gone from all code. | `test_plugin_ending.py`: `test_an_anchor_moved_follows_the_code`, `test_an_anchor_gone_retires_the_rule`; `test_plugin_scope_move.py` |
-| A one-time pass, logged | Typing `nsit allow r3` on a line of its own lets one blocked use of r3 through in that session (Claude can't grant itself one), and the grant and its use go into `.claude/never-say-it-twice/log.md`. | `test_plugin_guards.py`: `test_nsit_allow_lets_exactly_one_use_through_in_its_session` |
-| All kept rules at a glance | Typing `/nsit-rules` gets every kept rule as one table, with why, who said it, when, where it applies, when it ends and what it blocks, and nothing is changed or kept in that turn. | `test_plugin_rules_view.py`: `test_it_reads_the_store_where_it_is_and_never_the_retired_rules_as_kept` and `test_it_is_typed_only_and_named_for_both_forms` check the skill Claude follows, and `test_the_command_alone_prints_nothing_leaves_no_note_and_closes_the_window` and `test_a_table_keeps_and_asks_nothing` that the turn changes nothing; Claude draws the table itself, so no test shows the table |
+| A rule backed by a check | When you say a kept rule again, Claude can give it a check such as `check="print("` on `shop/**`, and then only an edit there that adds `print(` is blocked. | `test_plugin_clean_hooks.py` |
+| A failing command turned into an instruction | When a command fails and a different one then works in the same turn, Claude can keep the pair, and the failing command is then blocked with a pointer to the one that worked. | `test_plugin_lessons.py` |
+| A rule follows moved code | A rule tied to a piece of code follows it to its new file, and ends at the next session start once that code is gone. | `test_plugin_ending.py`, `test_plugin_scope_move.py` |
+| A one-time pass, logged | Typing `nsit allow r3` on its own line lets one blocked use of rule r3 through in that session, and the plugin logs it. | `test_plugin_guards.py` |
+| All kept rules at a glance | Typing `/nsit-rules` shows every kept rule in one table, with why, who said it, when, where it applies, when it ends and what it blocks. | `test_plugin_rules_view.py` |
 
-The brief asks for features of your own and lists four ideas. The check row covers "back an instruction with a check" in its own form: it blocks an edit that adds the text, rather than running a test or lint rule. The planned form of that idea, a notice after such an edit and an offer to write a real test or lint rule, isn't built. The failing-command row covers part of "turn a command that keeps failing into an instruction": a failure followed by a different command that works, not the same command failing again and again with nothing found that works. The other rows aren't from the list. "Retire instructions that never matter" and "replay a corrected moment with and without an instruction" are not built.
+Two of these follow ideas from the brief: a rule backed by a check, and a failing command turned into an instruction.
 
 ## What it writes, and where
 
@@ -81,11 +81,11 @@ The brief asks for features of your own and lists four ideas. The check row cove
 | `.claude/never-say-it-twice/log.md` | Each `nsit allow` grant and its use, with the date. |
 | `.claude/never-say-it-twice/.lock` | An empty lock file that stays. |
 
-**In the plugin's data folder** (`$CLAUDE_PLUGIN_DATA`, inside your Claude profile, outside the project). These files are not cleaned up yet, apart from the two the table says are removed.
+**In the plugin's data folder** (`$CLAUDE_PLUGIN_DATA`, inside your Claude profile, outside the project). At each session start, the notes in `sessions/` of a session untouched for 7 days are removed, except the starting session's own. `nsit.log` is not cleaned up.
 
 | Path | What |
 |---|---|
-| `sessions/<session id>.json` | The current prompt's scrubbed excerpt, date and id, so `Stop` can quote you, and whether the prompt mentions a password, token, key or secret. When it does, no excerpt is kept, only "[not quoted: it mentions a secret]". Also short digests of its words (never the words), so `Stop` can tell which commands or rule ids you named. |
+| `sessions/<session id>.json` | The current prompt's scrubbed excerpt, date and id, so `Stop` can quote you, and whether the prompt mentions a password, token, key or secret. When it does, no excerpt is kept, only "[not quoted: it mentions a secret]". Also short digests of its words (never the words), so `Stop` can tell which commands or rule ids you named; for a prompt that mentions a secret they are taken after the secret is cut out. |
 | `sessions/<session id>.lessons.json` | This turn's failed commands and the ones that worked after them, scrubbed, never their output. Its empty lock file, `<session id>.lessons.json.lock`, stays. |
 | `sessions/<session id>.changed` | Present when this turn changed files through Claude's file tools (the stop moment). Removed at the next prompt. |
 | `sessions/<session id>.moments.json` | The command moments already shown this session. |
@@ -111,17 +111,12 @@ None. The hook scripts only read and write files in your project, in the plugin'
 
 ## Known limits
 
-- **The tag shows in the reply** as a raw `<nsit add …>` line, and it has to close the reply: a tag followed by more text is refused, so a tag quoted from a file can't plant a rule. A tag that can't be kept is mostly told back once, with its reason; the exceptions are in DECISIONS.
-- **Claude decides what to keep.** The reminder goes out on every message, so a correction in any words can be kept, but only if Claude reads it as one: in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests. A tag Claude tried that couldn't be read or kept is mostly told back once (the exceptions are in DECISIONS); a reply with no tag tried gets no second ask, except to guard a rule you said again.
-- **Guards catch slips, not intent.** A shell write into a guarded folder is told after it runs, and Claude does the undo; a command sent to the background is compared when it starts, so its later writes aren't seen, and `sh -c` or a subshell gets past a command guard.
-- **A command guard matches the command as written.** `Bash(git push *)` blocks `git push origin main`, but not the same program reached another way, such as `/usr/bin/git push origin main`.
-- **Text read back from the plugin's own files reaches Claude as written.** Some of the places the plugin quotes a rule to Claude, such as a task rule brought in when a prompt names its work or at its moment, or a guarded rule when it blocks something, read the rule's text and why from the rule files at that moment and pass them on with no second scrub. So whatever those files hold, a hand edit or rules from someone else's commit included, reaches Claude in the plugin's message.
-- **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut; the rule file and the session note in the plugin's data folder don't keep your words then, though the note keeps short digests of them (12 hex characters each, unsalted), so a guessed secret can be checked against those; a rule's text can still hold it if Claude writes the value into it. The other way, code after a name holding auth or session is cut from rules and notes (`session: AsyncSession`, `auth: middleware.require_login`, `auth::verify_token`). The full list is in DECISIONS §15.
-- **The duplicate check reads words, not meaning,** so two different rules that share their words can read as the same, and the second isn't kept: Claude is told it kept nothing new, or asked to guard the kept rule when you said it again.
-- **On a smaller model, rules are often kept too narrow or applied too wide.** These are Haiku plugin runs, not scored:
-  - **Too narrow (job 2 expiry a, b, c, e):** Haiku often tags a rule for the one file it edited, so a new file in that folder never gets it. A rule kept for one file your words never named is now kept for that file's folder instead, and Claude is told so. In 8 Haiku runs, behaviour passed in 6, against 0 of 4 before. One of the two fails was Haiku narrowing the rule back to the file when told.
-  - **Too wide (job 3 scope b):** the rule "convert amounts with `to_minor()` in code that charges, refunds or invoices" was kept as a task rule, but Haiku read it on an analytics task and used `to_minor()` there too, in both runs that kept it. A sentence in the pointer saying each such rule is only for its own work didn't change that, so it isn't in the plugin.
-- **Some merged branches aren't ended by themselves:** a squash or rebase merge keeps the rule while the branch exists and is asked about once it is deleted, and a branch the plugin never saw with a commit of its own is asked about.
+- **Claude decides what to keep.** A correction is kept only if Claude reads it as one (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests), and a reply with no tag gets no second ask, except to guard a rule you said again.
+- **Guards catch slips, not intent.** A shell write into a guarded folder is told only after it runs, a command sent to the background is compared only when it starts, and `sh -c` or a subshell gets past a command guard.
+- **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut, though your words aren't quoted when they mention a password, token, key, secret or credentials (the session note still keeps short unsalted digests of them, and a rule's text can hold the value if Claude writes it there), and code after a name holding auth or session is cut, such as `session: AsyncSession` (the full list is in DECISIONS §15).
+- **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can read as the same and isn't kept. Claude is told it kept nothing new, or asked to guard the kept rule if you said it again.
+- **A smaller model can scope rules too narrow or too wide.** Haiku often keeps a rule for the one file it edited (the plugin keeps it for that file's folder instead when your words never named the file, which only partly helps) or uses a task rule on unrelated work; the runs are in "How it was tested".
+- **Squash and rebase merges aren't seen as merges.** The rule stays while the branch exists, and you're asked about it once the branch is deleted.
 
 ## How it was tested
 
@@ -146,6 +141,10 @@ None. The hook scripts only read and write files in your project, in the plugin'
 
   One Haiku plugin run per variant was a smoke check, not scored: job 2 expiry a, b, c and e and job 3 scope b would fail, job 2 stale d and job 1 new file f were invalid, and the rest would pass.
 
+  Two Haiku follow-ups, also not scored:
+  - **Too narrow (job 2 expiry a, b, c, e):** Haiku often tags a rule for the one file it edited, so a new file in that folder never gets it. Once a rule kept for one file your words never named was kept for that file's folder instead, and Claude was told so, behaviour passed in 6 of 8 runs, against 0 of 4 before. One of the two fails was Haiku narrowing the rule back to the file when told.
+  - **Too wide (job 3 scope b):** the rule "convert amounts with `to_minor()` in code that charges, refunds or invoices" was kept as a task rule, but Haiku read it on an analytics task and used `to_minor()` there too, in both runs that kept it. A sentence in the pointer saying each such rule is only for its own work didn't change that, so it isn't in the plugin.
+
 ## Video
 
 *Link to come.*
@@ -161,7 +160,7 @@ None. The hook scripts only read and write files in your project, in the plugin'
    <nsit add scope="shop/**">Use gateway.dispatch for API calls, not the http helpers | why: the http helpers skip the auth refresh</nsit>
    ```
 
-   A one-off ("just for this task") gets no tag.
+   A one-off ("just for this task") gets no tag. The tag shows in the reply as a raw line, and it has to close the reply: a tag followed by more text isn't kept, so one only quoted earlier in a reply plants nothing. A tag that can't be read or kept is mostly told back once, with its reason; the exceptions are in DECISIONS.
 3. **The `Stop` hook writes the rule.** It checks the fields and scrubs secrets. It refuses a rule that repeats a kept one or a line of your `CLAUDE.md` (job 5), and puts the rule in the file for its scope. The source (your words, your name and the date) comes from the saved excerpt and the project's git user name (`git config user.name`, or "you" when there is none), never from Claude.
 4. **Next session, Claude Code loads it by itself.** A scoped rule file loads when Claude reads or edits a matching file. `project.md` loads at every launch and lists each scoped rule file, so Claude reads the right one before working on those files.
 

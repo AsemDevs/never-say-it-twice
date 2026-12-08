@@ -36,13 +36,25 @@ python_version() {
   # only fail; -S also keeps a sitecustomize's output out. The check never reads the hook's stdin. Its output goes
   # to a file, not a pipe: a python3 wrapper whose hanging child outlives the killed pid would hold a pipe open past
   # the limit. The killer's output goes to /dev/null for the same reason.
+  # The killer ends its own `sleep` when it is told to stop, so no timer outlives the hook call. A stop that comes
+  # before the sleep's pid is known is caught by the check after it.
   python3 -E -s -S -c 'import sys; sys.stdout.write("%d.%d" % sys.version_info[:2])' </dev/null >"$1" 2>/dev/null &
   pid=$!
-  ( sleep "$limit"; kill -9 "$pid" ) </dev/null >/dev/null 2>&1 &
+  (
+    timer=
+    stop=
+    trap 'stop=yes; [ -z "$timer" ] || kill "$timer"' TERM
+    sleep "$limit" &
+    timer=$!
+    [ -z "$stop" ] || kill "$timer"
+    wait "$timer"
+    [ -n "$stop" ] || kill -9 "$pid"
+  ) </dev/null >/dev/null 2>&1 &
   killer=$!
   wait "$pid"
   status=$?
   kill "$killer"
+  wait "$killer"
   return "$status"
 }
 

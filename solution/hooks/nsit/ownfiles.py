@@ -44,33 +44,34 @@ _UNMARK = str.maketrans({"": "{", "": "}", "": ","})
 
 
 def _split(command):
-    """[pipeline, …], each [stage, …], each (words, redirected): the command as the shell splits it at `&&`,
-    `||`, `;` and `|` outside quotes. `redirected` is True when a stage writes to a file (a redirect to /dev/null
-    or to another stream doesn't count). None when it holds what this reader doesn't follow."""
+    """[pipeline, …], each [stage, …], each (words, targets): the command as the shell splits it at `&&`,
+    `||`, `;` and `|` outside quotes. `targets` are the files a stage's redirects write to, kept apart from its
+    words (a redirect to /dev/null or to another stream isn't one; a redirect with no file after it is ""). None when
+    it holds what this reader doesn't follow."""
     if any(c in command for c in _REFUSED):
         return None
-    pipelines, stages, words = [], [], []
-    word, quoted, redirected, target = [], False, False, False
+    pipelines, stages, words, targets = [], [], [], []
+    word, quoted, target = [], False, False
     quote, i, n = None, 0, len(command)
 
     def end_word():
-        nonlocal word, quoted, target, redirected
+        nonlocal word, quoted, target
         if word or quoted:
             text = "".join(word)
-            if target:
-                if text != "/dev/null":
-                    redirected = True
-                target = False
-            words.append(text)
+            if not target:
+                words.append(text)
+            elif text != "/dev/null":
+                targets.append(text)
+            target = False
         word, quoted = [], False
 
     def end_stage():
-        nonlocal words, redirected, target
+        nonlocal words, targets, target
         end_word()
         if target:  # a redirect with no file after it
-            redirected = True
-        stages.append((words, redirected))
-        words, redirected, target = [], False, False
+            targets.append("")
+        stages.append((words, targets))
+        words, targets, target = [], [], False
 
     def end_pipeline():
         nonlocal stages
@@ -263,7 +264,7 @@ def denies(command, root):
     if pipelines is None:
         return _crude(command)
     return any(
-        any(any(_names(w) for w in words) for words, _ in stages)
-        and not all(_look(words, redirected) for words, redirected in stages)
+        any(any(_names(w) for w in words + targets) for words, targets in stages)
+        and not all(_look(words, bool(targets)) for words, targets in stages)
         for stages in pipelines
     )

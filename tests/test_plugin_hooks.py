@@ -868,6 +868,27 @@ class Launcher(Base):
         self.assertNotIn("Killed", err)
         self.assertEqual(err, "")
 
+    def test_the_checks_timer_ends_with_the_hook_call(self):
+        # the person, 8 Dec: run.sh left its `sleep` alive after each hook call, up to the check's limit
+        real = which("sleep")
+        # a check that takes a moment, by the real sleep, so the timer has surely started when it ends
+        bin_dir = self.fake_bin(f'[ "$1" = "-E" ] && {{ "{real}" 0.3; printf 3.12; exit 0; }}\nexit 0\n')
+        pids = os.path.join(self.tmp, "sleep-pids")
+        os.remove(os.path.join(bin_dir, "sleep"))
+        with open(os.path.join(bin_dir, "sleep"), "w", encoding="utf-8") as f:
+            f.write(f'#!/bin/sh\necho $$ >> "{pids}"\nexec "{real}" "$@"\n')
+        os.chmod(os.path.join(bin_dir, "sleep"), 0o755)
+        self.env["NSIT_PYTHON_CHECK_SECONDS"] = "9"
+        start = time.monotonic()
+        self.assertEqual(self.hook("UserPromptSubmit", {"session_id": "s1"}), (0, "", ""))
+        self.assertLess(time.monotonic() - start, 5)  # the call doesn't wait out the timer either
+        with open(pids, encoding="utf-8") as f:
+            started = [int(line) for line in f.read().split()]
+        self.assertTrue(started)
+        for pid in started:
+            with self.subTest(pid=pid), self.assertRaises(ProcessLookupError):
+                os.kill(pid, 0)
+
     def test_a_python3_whose_real_call_exits_2_still_exits_0(self):
         # The check passes; the real call exits 2, which on Stop would block the stop.
         self.fake_bin(self.CHECK_OK + 'echo "stub failed" >&2\nexit 2\n')
