@@ -566,6 +566,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - no `prompt`- or `agent`-type hooks (those call a model);
   - no MCP server;
   - no `git fetch` or `push`.
+  - **no second reader at stop** (an opt-in child `claude -p` to catch a correction the tag missed): dropped at the plan, before any code (*the person's call*, 8 Dec: keep the rule, no model call ever). Off could be shown to match main; on needs a child model call. Without `--bare` the child loads hooks as a session would, so this plugin's Stop hook would likely run inside it (doc, headless, inferred); with `--bare` it "doesn't use your subscription login" and needs an API key (doc, headless). A `prompt`- or `agent`-type hook can't be switched off on its own, only with every hook (`disableAllHooks`, doc, hooks). Asking the session's own Claude again doesn't stand in for it: 31 such asks after a reply with no tag kept no rule (§5).
 - **Its scripts only** read and write local files and run local, read-only `git` commands.
 - **Why:**
   - tested: an `ANTHROPIC_API_KEY` in the environment beats the login in `claude -p`, with or without `--bare`, so a child call could bill a different account.
