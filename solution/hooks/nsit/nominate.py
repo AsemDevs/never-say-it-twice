@@ -115,7 +115,10 @@ def no_end_ask(rid, dropped=None):
 
 def wide_scope_ask(rid, glob, base, touched, untouched):
     """The Stop hook's one ask (the person's call, 8 Dec) when folder rule `rid` was kept for `glob`, whose fixed
-    folder `base` holds this session's changed files only in its subfolders `touched`, and also holds `untouched`."""
+    folder `base` holds this session's changed files only in its subfolders `touched`, and also holds `untouched`.
+    It offers a narrower folder, a task rule for words that name a kind of work (the person's call, 8 Dec: "add the
+    task option to the wide scope ask", after job 3 scope b kept the folder in all 3 full-set runs), or the whole
+    folder."""
 
     def names(dirs):
         shown = ", ".join(f"`{base}/{d}/`" for d in dirs[:3])
@@ -126,8 +129,9 @@ def wide_scope_ask(rid, glob, base, touched, untouched):
         f"never-say-it-twice: rule {rid} was kept for `{glob}`, but this session changed files only in "
         f"{names(touched)}; that scope also covers {names(untouched)}. If the person's words name only the part "
         f'you worked in, end this reply with <nsit replace="{rid}" scope="{narrower}">the rule | why: the reason'
-        f"</nsit>, with the same task attribute as before if it had one. If the rule is meant for all of `{base}/`, "
-        "say so in one line."
+        "</nsit>. If they name a kind of work wherever it happens rather than a folder, end it with "
+        f'<nsit replace="{rid}" task="a few cue words for that work, with commas between them">the rule | why: the '
+        f"reason</nsit>. If the rule is meant for all of `{base}/`, say so in one line."
     )
 
 

@@ -73,6 +73,24 @@ class WideScope(Base):
         (entry,) = self.live().values()
         self.assertEqual(entry["scope"], ["app/payments/**"])
 
+    def test_the_ask_offers_the_task_form_for_a_kind_of_work(self):
+        # Job 3 scope b, full set on 893e5bc: all 3 runs answered "a kind of work, not a folder" and kept the folder
+        # rule, since the ask offered only a narrower folder or the whole one (the person's call, 8 Dec: "add the task
+        # option to the wide scope ask")
+        reason = self.keep("app/**", "app/payments/charge.py")
+        self.assertIn('<nsit replace="r1" task="', reason)
+        self.assertIn("kind of work", reason)
+        task_at, all_at = reason.index('task="'), reason.index("meant for all of `app/`")
+        self.assertLess(task_at, all_at)  # offered before keeping the whole folder
+
+    def test_a_task_answer_turns_the_rule_kept_this_turn_into_a_task_rule(self):
+        self.keep("app/**", "app/payments/charge.py")
+        answer = f'<nsit replace="r1" task="charges, refunds, invoices">{RULE}</nsit>'
+        self.assertIsNone(self.block(self.stop("Done.\n\n" + answer, stop_hook_active=True)))
+        (entry,) = self.live().values()
+        self.assertEqual(entry["task"], ["charges", "refunds", "invoices"])
+        self.assertIn(entry["file"], self.rules())
+
     def test_two_touched_subfolders_are_both_named(self):
         reason = self.keep("app/**", "app/payments/charge.py", "app/reports/summary.py")
         self.assertIn('scope="app/payments/**, app/reports/**"', reason)
