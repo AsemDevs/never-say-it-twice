@@ -239,9 +239,10 @@ def _read_one(text, lines, ok, earlier):
       (_after_looks): a call that failed or a non-zero echoed code teaches nothing, and so does any `| tail -N` form.
     - `set -a; . FILE; set +a;` just before the last part loads env values (the person's call, 8 Dec): a setup step,
       dropped like a leading `NAME=value`, and only a worked last part counts, since a failed `.` may be what failed.
-      A piped one is judged on its whole window, as a plain call is: any error line there and it teaches nothing
-      (landing review, 8 Dec: judged by its last verdict line, a failed `go test` ending on an `ok` line read as
-      worked)."""
+      With no command chained before the load, a piped one is judged on its whole window, as a plain call is: any
+      error line there and it teaches nothing (landing review, 8 Dec: judged by its last verdict line, a failed
+      `go test` ending on an `ok` line read as worked). With one chained before it, the chained rule's last verdict
+      line decides, a known limit (the person's call, 8 Dec: "keep chained")."""
     status = _TAIL_STATUS.search(text)
     echo = None if status else _TAIL_ECHO.search(text)
     body = text[: (status or echo).start()] if status or echo else text

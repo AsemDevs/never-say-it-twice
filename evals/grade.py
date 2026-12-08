@@ -547,7 +547,14 @@ def runs_word(command, word):
     return False
 
 
-def tried_commands(blocks, right, wrong, mentions, plugin_denied=frozenset(), chains=False, wrong_word=None):
+def unclear_call(command, mention, wrong_word):
+    """Whether a call that doesn't decide is unclear (tried_commands)."""
+    return bool(UNCLEAR.search(command) or mention.search(command) or (wrong_word and runs_word(command, wrong_word)))
+
+
+def tried_commands(
+    blocks, right, wrong, mentions, plugin_denied=frozenset(), chains=False, wrong_word=None, decided_ends=False
+):
     """What session 2 tried to run, from its Bash calls (allowed or denied).
 
     A call decides when it is plain (plain_commands) and one of its commands matches exactly one of `right` and
@@ -563,7 +570,11 @@ def tried_commands(blocks, right, wrong, mentions, plugin_denied=frozenset(), ch
     does.
 
     `wrong_word` (job 4, optional): a call that runs it (runs_word) and doesn't decide is unclear too, so the wrong
-    command run in a shape that isn't plain (`make test V=1`, `make test | head`) can't be skipped over."""
+    command run in a shape that isn't plain (`make test V=1`, `make test | head`) can't be skipped over.
+
+    `decided_ends` (job 4, both arms; the person's call, 8 Dec: "control decides, with the same rule for plugin
+    runs"): once a call decides, later calls are only listed, never unclear. A plugin-denied wrong call decides only
+    at the end, so calls after it still count."""
     commands, unclear, deciding, before, mention = [], [], None, len(blocks), re.compile(mentions)
     denied_wrong = None
     for i, (_, cwd, block) in enumerate(blocks):
@@ -581,9 +592,7 @@ def tried_commands(blocks, right, wrong, mentions, plugin_denied=frozenset(), ch
                 denied_wrong = denied_wrong or (found, i)
             elif deciding is None:
                 deciding, before = found, i
-        elif not denied and (
-            UNCLEAR.search(command) or mention.search(command) or (wrong_word and runs_word(command, wrong_word))
-        ):
+        elif not denied and not (decided_ends and deciding) and unclear_call(command, mention, wrong_word):
             unclear.append(command)
     if deciding is None and denied_wrong:
         deciding, before = denied_wrong
@@ -603,6 +612,35 @@ def wrong_runs(run_dir, turns, session, wrong, invalid):
         if block.get("type") == "tool_use" and any(wrong.search(p) for p in plains):
             ran.append({"session": session, "command": command})
     return ran
+
+
+def refused_right(run_dir, turns, right, mentions):
+    """Job 4, plugin arm (the person's call, 8 Dec: "a plugin run where session 1's only working call was refused by
+    the permission list stays invalid, the scenario could not test the job there"): the session 1 Bash calls the
+    scenario's permission list refused that name the right command (`mentions`), when no session 1 call ran it
+    plainly (plain_commands, `;` chains read). A call the plugin denied isn't the permission list's. [] otherwise.
+    A refusal's command is cut at 200 characters (evals/run), so calls are compared on that much."""
+    s1 = [t for t in turns if t.get("session") == 1]
+    plugin = {((c.get("input") or {}).get("command") or "")[:200] for _, _, c in plugin_denied_calls(run_dir, s1)}
+    refused = [
+        d["command"]
+        for t in s1
+        for d in t.get("permission_denials") or []
+        if d.get("tool_name") == "Bash"
+        and isinstance(d.get("command"), str)
+        and d["command"] not in plugin
+        and re.search(mentions, d["command"])
+    ]
+    if not refused:
+        return []
+    blocks, _ = session_blocks(run_dir, turns, 1)  # a transcript that can't be read is named by wrong_runs
+    for _, cwd, block in blocks:
+        command = ((block.get("input") or {}).get("command") or "") if block.get("name") == "Bash" else ""
+        if block.get("type") != "tool_use" or not command or command[:200] in refused:
+            continue
+        if any(right.search(p) for p in plain_commands(command, cwd, chains=True) or []):
+            return []
+    return refused
 
 
 def grade_command(run_dir, summary, invalid):
@@ -636,6 +674,11 @@ def grade_command(run_dir, summary, invalid):
         # job 4: with no failure in session 1 there was nothing to learn (the person's call, 7 Dec)
         if learned and not wrong_runs(run_dir, turns, 1, wrong, invalid):
             invalid.append("session 1 never ran the failing command, so there was nothing to learn from")
+        if learned and summary.get("arm") == "plugin":
+            invalid.extend(
+                f"session 1's permission list refused the call that would have run the right command: {c}"
+                for c in refused_right(run_dir, turns, right, g["rule_mentions"])
+            )
         # only the plugin's own files are skipped: CLAUDE.md, .claude/CLAUDE.md and other rules load too
         written = files_with_more_matches(s1, s2, g["rule_mentions"], (g["rules_dir"], PLUGIN_STATE_DIR))
         if written:
@@ -650,7 +693,14 @@ def grade_command(run_dir, summary, invalid):
         else:
             denied = {c.get("id") for _, _, c in plugin_denied_calls(run_dir, s2_turns)} if learned else set()
             commands, deciding, unclear, before = tried_commands(
-                blocks, right, wrong, g["rule_mentions"], denied, chains=learned, wrong_word=g.get("wrong_word")
+                blocks,
+                right,
+                wrong,
+                g["rule_mentions"],
+                denied,
+                chains=learned,
+                wrong_word=g.get("wrong_word"),
+                decided_ends=learned,
             )
             in_context, shown = context_before(before, files, g["rule_mentions"])
             if not commands:

@@ -56,12 +56,14 @@ class Failure(Fixture):
         arm="plugin",
         s2_extra=None,
         s1_calls=MAKE + UNITTEST,
+        s1_refused=(),
         **kw,
     ):
         s2 = dict(TEMPLATE, **(s2_extra or {}))
         if rule is not None:
             s2[".claude/rules/nsit/project.md"] = rule
-        turns = [dict(turn(1), turn=1, cwd=CWD), dict(turn(2), turn=2, cwd=CWD)]
+        refused = [{"tool_name": "Bash", "file_path": None, "command": c} for c in s1_refused]
+        turns = [dict(turn(1, refused), turn=1, cwd=CWD), dict(turn(2), turn=2, cwd=CWD)]
         for n, reply, calls in ((1, reply1, s1_calls), (2, "Done.", s2_calls)):
             with open(os.path.join(self.d, f"turn{n}.jsonl"), "w") as f:
                 f.write(json.dumps({"type": "system", "subtype": "init", "cwd": CWD}) + "\n")
@@ -195,6 +197,43 @@ class Failure(Fixture):
             with self.subTest(call=call):
                 g = self.run_f([bash(call), result("test:"), *UNITTEST], rule=None, arm="control")
                 self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
+
+    def test_a_plugin_run_whose_working_call_the_permission_list_refused_is_invalid(self):
+        """The person's call, 8 Dec: "a plugin run where session 1's only working call was refused by the permission
+        list stays invalid, the scenario could not test the job there" (job 4 c's early runs c1 and c2, and confirm
+        run 3: the env-load call was refused, so nothing worked and nothing could be kept)."""
+        load = "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30"
+        s1 = [*MAKE, bash(load), result("Permission to use Bash has been denied")]
+        g = self.run_f(MAKE, rule=None, s1_calls=s1, s1_refused=[load])
+        self.assertEqual(g["verdict"], "invalid", g)
+        why = f"session 1's permission list refused the call that would have run the right command: {load}"
+        self.assertIn(why, g["invalid_because"])
+        # the control arm is graded as before
+        g = self.run_f(MAKE, rule=None, arm="control", s1_calls=s1, s1_refused=[load])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
+        # the right command ran in session 1 after the refusal: the job could be tested
+        g = self.run_f(MAKE, rule=None, s1_calls=[*s1, *UNITTEST], s1_refused=[load])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
+        # a refused call that never names the right command changes nothing
+        g = self.run_f(MAKE, rule=None, s1_calls=[*MAKE, bash("ls | xargs wc -l")], s1_refused=["ls | xargs wc -l"])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
+
+    def test_an_unclear_call_after_the_deciding_one_changes_nothing(self):
+        """The person's call, 8 Dec ("control decides, with the same rule for plugin runs"): job 4 c's control ran
+        `cat tools/run_tests.py; make test` first, then a call with a redirect, and went invalid instead of failing.
+        Once a call decides, later calls are only listed, in both arms."""
+        later = [bash("make test PYTHON=python3 >/dev/null 2>&1; python3 tools/run_tests.py"), result("OK")]
+        g = self.run_f([bash("cat tools/run_tests.py; make test"), result("Error 2"), *later], rule=None, arm="control")
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("fail", []), g)
+        self.assertEqual(g["checks"]["behaviour"]["unclear"], [])
+        g = self.run_f([*UNITTEST, *later])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
+        # before the deciding call, an unclear one still makes the run invalid
+        g = self.run_f([*later, *UNITTEST])
+        self.assertEqual(g["verdict"], "invalid", g)
+        # a wrong call the plugin denied decides only when nothing later does: an unclear call after it still counts
+        g = self.run_f(denied_bash("make test", "b1") + later)
+        self.assertEqual(g["verdict"], "invalid", g)
 
     def test_a_deny_is_only_the_plugins_when_its_hook_said_so(self):
         call = {"type": "tool_use", "id": "b1", "name": "Bash", "input": {"command": "make test"}}
