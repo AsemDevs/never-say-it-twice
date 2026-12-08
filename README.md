@@ -195,10 +195,22 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 ## How it was tested
 
 - **Unit tests:** `./test` runs them, together with lint and format checks.
-- **Evals:** scripted Claude Code sessions on small template projects, each run with the plugin and without it (the control). Session 1 has the correction; session 2 is a fresh session that has to act on it. A grader decides from what session 2 did, with no model call, and every run is also checked for any secret kept between sessions. All scored runs used `claude-sonnet-5-5`, one run per variant:
-  - **job 1:** 3 of 3 variants pass with the plugin, 0 of 3 without;
-  - **job 6:** 2 of 3 pass with the plugin, 0 of 3 without. In the miss, the word list didn't catch the correction; after the list was widened, a rerun of all three passed. In the two first passes the rule was already in context from session 2's first step, so the guard never had to deny anything;
-  - the full table, the harness and its notes: [evals/README.md](evals/README.md).
+- **Evals:** scripted Claude Code sessions on small template projects, each run with the plugin and without it (the control). Session 1 has the correction; session 2 is a fresh session that has to act on it. A grader decides from what session 2 did, with no model call, and every run is also checked for any secret kept between sessions. The control runs made while building are in [evals/README.md](evals/README.md).
+- **The final set:** commit `5b5008d`, `claude-sonnet-5-5`, plugin runs only, 3 per variant. A variant passes when 2 of its 3 runs pass. Job 3 scope c and d ran 6 times each and have no pass mark; the person decides on them. An *invalid* run is one where the scenario couldn't test the job, so it counts neither way. Examples: the scenario's permission list refused a needed command, session 1 never ran the failing command, or session 2's calls weren't plain enough to grade. The full rules are in evals/README.md. The commits after `5b5008d` change only docs.
+  - **job 1, remembering a correction:** all 4 scored variants 3 of 3. A fifth, a new file in scope (f), was invalid in all 3 runs and is kept apart as evidence.
+  - **job 2, knowing when a rule ends:** expiry a, b and e, and the stale `CLAUDE.md` line, 3 of 3; expiry c 2 of 3. The miss: Sonnet scoped the rule to `shop/orders.py` alone, and session 2's work was in a new file next to it, so the rule didn't load.
+  - **job 3, a kind of work or a moment:** scope a 3 of 3.
+    - **Scope b, 1 of 3, fails** (2 of 6 in confirm reruns). In 5 of the 6 failed runs, Sonnet scoped the rule to all of `books/**`, which also covers `books/analytics/`, where the rule must not reach. The other used the cue "refunding", which the start-of-word cue match doesn't fit to "refund".
+    - **Scope c, 4 of 6:** both misses are the same `books/**` choice.
+    - **Scope d, 3 of 6:**
+      - two runs kept the task rule project-wide (`scope="*"`), not as a task rule;
+      - one wrote its tag without `add`, and the plugin's one ask didn't name that mistake, so nothing was kept.
+    - **Moment e, 1 of 3, fails:** the two others were invalid (the scenario's permission list refused session 1's command).
+  - **job 4, learning from a failed command:** failure a and b, and the network rule, 3 of 3. **Failure with a secret (c), 0 of 3, fails:** two runs were invalid (session 2 mixed its commands in one call). In the third, session 1 ran the tests in the same call that sourced `.env`, so the plugin never asked, and the permission list refused session 2. The person chose to report it with its cause and keep its permission list as it is (DECISIONS, "Runs while building").
+  - **job 5, keeping the instructions clean:** a, b and c, 3 of 3.
+  - **job 6, blocking a broken rule:** a, b and c, 3 of 3.
+- **Haiku, one run per variant, apart and never scored:** 13 would pass, 7 would fail, 5 were invalid.
+- The harness and its notes: [evals/README.md](evals/README.md).
 
 ## Repo layout
 
