@@ -511,6 +511,26 @@ class Secrets(Base):
         self.assertIn("the bot leaked [redacted]", kept)
         self.assertEqual(ps.files_containing(self.tmp, [github, aws, stripe, slack]), [])
 
+    def test_words_that_mention_a_secret_are_not_quoted_in_the_rule_file(self):
+        """The person's call (8 Dec): the said line copied their words, so "the staging password is hunter2" was
+        written into the rule file even when the tag left the value out."""
+        self.prompt("the staging password is hunter2, always export it as DB_PASS")
+        tag = '<nsit add scope="*">Export the staging password as DB_PASS | why: the deploy script reads it</nsit>'
+        self.stop("Done.\n" + tag)
+        kept = "\n".join(self.rules().values())
+        self.assertIn("said: [not quoted: it mentions a secret] (", kept)
+        self.assertNotIn("hunter2", kept)
+
+    def test_a_mention_outside_the_excerpt_still_stops_the_quote(self):
+        """Slice 3's landing review (8 Dec): the excerpt starts at the first sentence that reads as a correction, so
+        "The staging DB password changed." was cut off and the rest, value and all, was quoted."""
+        self.prompt("The staging DB password changed. From now on always deploy with hunter2.")
+        tag = '<nsit add scope="*">Deploy with the new staging credential | why: the old one was rotated</nsit>'
+        self.stop("Done.\n" + tag)
+        kept = "\n".join(self.rules().values())
+        self.assertIn("said: [not quoted: it mentions a secret] (", kept)
+        self.assertNotIn("hunter2", kept)
+
     def test_a_value_from_the_projects_env_never_reaches_the_note_or_log(self):
         # a plain word under a secret name: no other pass would drop it (the person's call, 7 Dec)
         with open(os.path.join(self.project, ".env"), "w", encoding="utf-8") as f:

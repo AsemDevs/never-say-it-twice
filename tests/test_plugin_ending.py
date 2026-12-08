@@ -116,6 +116,22 @@ class EndTag(Base2):
         self.assertIn('the person said it ended: "The order cut-over finished this morning.', retired)
         self.assertNotIn("r1", self.state()["rules"])
 
+    def test_an_end_tag_whose_words_mention_a_secret_does_not_quote_them(self):
+        # the person's call, 8 Dec, for the said line: the retired why quotes the person's words the same way
+        self.keep(' until="the cut-over"')
+        self.prompt("The cut-over finished, the new token is live. Add a gift-wrap function.", prompt_id="p2")
+        self.assertQuiet(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2"))
+        retired = self.retired()
+        self.assertIn("the person said it ended: [not quoted: it mentions a secret]", retired)
+        self.assertNotIn("the new token is live", retired)
+
+    def test_an_end_tag_whose_prompt_mentions_a_secret_outside_the_excerpt_does_not_quote_it(self):
+        self.keep(' until="the cut-over"')
+        words = "The token rotated. " + "x " * 120 + "The order cut-over finished this morning, use Zz9."
+        self.prompt(words, prompt_id="p2")
+        self.assertQuiet(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2"))
+        self.assertIn("the person said it ended: [not quoted: it mentions a secret]", self.retired())
+
     def test_an_end_tag_from_another_turn_or_for_no_rule_changes_nothing(self):
         self.keep()
         self.assertIsNone(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="old")[1] or None)

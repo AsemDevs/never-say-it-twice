@@ -11,6 +11,96 @@ import unittest
 import plugin_support as ps
 from nsit import scrub
 
+
+class MentionsSecret(unittest.TestCase):
+    """Words that mention a password, token, key or secret are not quoted in the said line (the person's call, 8 Dec).
+    Hiding more costs only a quote; where it can't tell, it hides (the person: "only skip quoting my words")."""
+
+    def test_mentions(self):
+        for text in [
+            "the password is hunter2",
+            "PGPASSWORD",
+            "MySQLPassword",
+            "the passphrase",
+            "a token",
+            "Secrets go in the vault",
+            "use the APIKEY",
+            "apikey",
+            "APIKey",
+            "the privatekey is in the vault",
+            "sshkey",
+            "rotate the keys",
+            "DB_PASS",
+            "db_pw",
+            "dbPass",
+            "DB_PWD",
+            # the unit's review, 8 Dec: a key inside a camelCase name, and pass or pw joined without `_`
+            "the privateKeyPem is hunter2hunter2",
+            "the apiKeyValue is abc123",
+            "always export DBPASS=hunter2 before the deploy",
+            "the dbpass is hunter2",
+            "the DBPass is hunter2",
+            "the userPW is hunter2",
+            "the dbPassValue is x",
+            # the fix check, 8 Dec: joined by `-` or `.`, standing alone as a name, and pw (the last round: pass, pw
+            # and pwd count anywhere but in the plain English words, the person's call)
+            "always run it with --db-pass hunter2",
+            "db-pass: hunter2",
+            "DB-PASS=hunter2",
+            "smtp.pass = hunter2",
+            "db.pw = x",
+            "db-pwd x",
+            "the pw is hunter2",
+            "PW=hunter2",
+            "PASS=hunter2",
+            "export PASS=hunter2",
+            "pass: 'hunter2'",
+            "PWD=hunter2",
+            "--pwd hunter2",
+            "--pass hunter2",
+            "passFile",
+            "pass1=hunter2",
+        ]:
+            with self.subTest(text=text):
+                self.assertTrue(scrub.mentions_secret(text))
+
+    def test_no_mention(self):
+        for text in [
+            "tests pass on main",
+            "the tests pass.",
+            "it passed",
+            "it passes now",
+            "passing tests",
+            "Pass the flag through",
+            "run pwd before the build",
+            "PWD",
+            "",
+        ]:
+            with self.subTest(text=text):
+                self.assertFalse(scrub.mentions_secret(text))
+
+    def test_listed_limits_are_still_quoted(self):
+        # the last fix check, 8 Dec; the person's call: "if the check finds anything, send it with those listed as
+        # limits" (DECISIONS §6)
+        for text in [
+            "the staging pass is hunter2",  # a plain word, then a value with no `=` or `:`
+            "the db pwd is hunter2",
+            "pass：hunter2",  # a full-width colon
+            "the db pswd is hunter2",  # other short forms and look-alike spellings
+            "p@ssword x",
+            "pa55word x",
+            "Ｐａｓｓｗｏｒｄ",  # another script
+        ]:
+            with self.subTest(text=text):
+                self.assertFalse(scrub.mentions_secret(text))
+
+    def test_a_long_text_is_read_fast(self):
+        started = time.monotonic()
+        for unit in ("pass", "pw", "pass ", "a-pass.", "pwd "):
+            scrub.mentions_secret(unit * 200000)
+        self.assertLess(time.monotonic() - started, 5.0)
+
+
 # Random tokens (seeded) that survive after an unnamed key like `value:`, out of 500 each. Measured 6 Dec 2026.
 MISSED_OF_500 = {"alnum-20": 37, "base64-22": 20}
 # Random values (seeded) that survive standing alone in a sentence, out of 500 each. Measured 7 Dec 2026. A base64

@@ -510,6 +510,37 @@ def _bare(m):
     return REDACTED if _looks_random(value) or (has_letter and len(_DIGIT_RUN.findall(value)) >= 3) else m.group(0)
 
 
+# Words that mention a password, token, key or secret: the person's words are then not quoted in the rule file at all
+# (the person's call, 8 Dec: "when my words mention a password, token, key or secret, don't quote them in the said
+# line at all, keep who and when"). Hiding a quote costs little, so where a word can't be told it counts: password,
+# passphrase, passwd, token, secret and key anywhere (`PGPASSWORD`, `privateKeyPem`; `tokenizer`, `monkey` and
+# `keyboard` too), and pass, pw or pwd anywhere in a word (`--db-pass`, `smtp.pass`, `DBPASS`, `userPW`, `pw`; also
+# `bypass`, `compass`, `upward`), except the plain English words "pass", "passes", "passed", "passing" and the command
+# "pwd" when no `=` or `:` follows ("tests pass", "run pwd"; `PASS=…`, `pass: …` count). Two review rounds found name
+# forms missed one by one, so the last round counts every form but those words (the person's call, 8 Dec).
+_MENTIONS_SECRET = re.compile(r"pass(?:word|phrase|wd)|token|secret|key", re.IGNORECASE)
+_NAME_RUN = re.compile(r"[A-Za-z0-9_.-]+")
+_PLAIN_WORDS = frozenset(["pass", "passes", "passed", "passing", "pwd"])
+_ASSIGNED = re.compile(r"[ \t]*[=:]")
+
+
+def mentions_secret(text):
+    """True when `text` mentions a password, passphrase, token, key or secret (_MENTIONS_SECRET, _PLAIN_WORDS)."""
+    if not text:
+        return False
+    if _MENTIONS_SECRET.search(text):
+        return True
+    for m in _NAME_RUN.finditer(text):
+        word = m.group(0).lower()
+        if "pass" not in word and "pw" not in word:
+            continue
+        core = word.rstrip(".-")
+        if core in _PLAIN_WORDS and not _ASSIGNED.match(text, m.start() + len(core)):
+            continue  # "tests pass.", "run pwd"
+        return True
+    return False
+
+
 def scrub(text, bare=True, source=None):
     """`text` with every secret replaced by REDACTED. None stays None. `bare=False` skips the bare pass, for a
     scope glob or an anchor's path, so a path is never redacted out of a scope. `source` is the text as it was

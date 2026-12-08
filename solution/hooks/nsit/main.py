@@ -206,6 +206,9 @@ def on_prompt(payload):
     note = {
         "prompt_id": _prompt_id(payload),
         "excerpt": nominate.excerpt(prompt),
+        # judged on the whole prompt, not the excerpt, which may start after the sentence naming the secret or stop
+        # before it (slice 3's landing review, 8 Dec): then the excerpt is not quoted anywhere (store.quoted)
+        "mentions_secret": scrub.mentions_secret(prompt),
         # digests of the prompt's word runs, never its text: Stop checks which commands the person named (job 4)
         "prompt_marks": lessons.prompt_marks(prompt),
         "date": datetime.date.today().isoformat(),
@@ -930,7 +933,7 @@ def _end(root, rid, note):
     guarded = isinstance(entry, dict) and guards.parse(entry.get("guard")) is not None
     if guarded and not lessons.prompt_names(note.get("prompt_marks"), rid):
         return f"end tag for {rid} refused: it is guarded, and only a prompt that names its id ends it"
-    why = f'the person said it ended: "{note["excerpt"]}"'
+    why = f"the person said it ended: {store.quoted(note['excerpt'], note.get('mentions_secret') is not False)}"
     return store.retire(root, rid, why, datetime.date.today().isoformat())[1]
 
 
@@ -1045,6 +1048,7 @@ def on_stop(payload, event, kept=None):
     carry = {}  # a guard a replace of this turn's own rule keeps (review, 8 Dec)
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
+        item["said_mentions_secret"] = note.get("mentions_secret") is not False  # an older note: hide, to be safe
         if a.get("replace"):  # a guarded rule is replaced only when the prompt names its id, as for `end`
             # or when it was kept this very turn: the end ask's answer re-tags it (review, 8 Dec)
             own = a["replace"] in this_turn

@@ -62,7 +62,20 @@ _GLOB_CHARS = re.compile(r"[*?\[\]{}]")
 # the sources only the hook writes (§6): `said:` and the lesson's
 _SOURCE = re.compile(r"\b(said|learned from a failure)\s*:", re.IGNORECASE)
 _WHY_END = re.compile(r" · (?:said|learned from a failure):")
-_SAID = re.compile(r' · said: "(.*)" \([^()]*, \d{4}-\d{2}-\d{2}\)')  # (you, date) or (the git user name, date)
+# Words that mention a password, token, key or secret are not quoted at all; who and when stay (the person's call,
+# 8 Dec: "don't quote them in the said line at all, keep who and when").
+NOT_QUOTED = "[not quoted: it mentions a secret]"
+_SAID = re.compile(r' · said: (?:"(.*)"|' + re.escape(NOT_QUOTED) + r") \([^()]*, \d{4}-\d{2}-\d{2}\)")  # (who, date)
+
+
+def quoted(words, whole_mentions=False):
+    """The person's words in quotes for a source line, or NOT_QUOTED when they mention a secret. `whole_mentions`:
+    the whole prompt the words were cut from mentions one (main.on_prompt), as the excerpt may leave it out."""
+    if whole_mentions or scrub.mentions_secret(words):
+        return NOT_QUOTED
+    return '"' + words.replace('"', "'") + '"'
+
+
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
@@ -553,7 +566,7 @@ def add(root, items, today, who=None, files=None):
         if lesson is not None:
             source = f"{LESSON_SOURCE} `{lesson['failed']}` failed, `{lesson['worked']}` worked ({today})"
         else:
-            source = 'said: "' + said.replace('"', "'") + f'" ({_who(who)}, {today})'
+            source = f"said: {quoted(said, it.get('said_mentions_secret') is True)} ({_who(who)}, {today})"
         line = f"  why: {why} · {source}"
         if it.get("until"):
             line += " · until: " + _one_line(it["until"])

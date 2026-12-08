@@ -349,6 +349,38 @@ class SourceName(Base):
             with self.subTest(who=who):
                 self.assertIn("(you, 2026-12-06)", self.source(who))
 
+    def test_words_that_mention_a_secret_are_not_quoted(self):
+        # the person's call, 8 Dec: "when my words mention a password, token, key or secret, don't quote them in the
+        # said line at all, keep who and when"; then "send the said line change alone … with no value cutting"
+        for said in [
+            "the staging password is hunter2, always export it as DB_PASS",
+            "the token is kept in the keychain",
+            "never commit the API_KEY",
+            "Secrets go in the vault",
+            "rotate the keys monthly",
+            "the privatekey is in the vault",
+            "the apiKey is in config",
+            "export PGPASSWORD first",
+            "export DB_PASS first",
+        ]:
+            with self.subTest(said=said):
+                shutil.rmtree(self.root)
+                os.mkdir(self.root)
+                [r] = store.add(self.root, [item(said=said)], TODAY, who="Dana Reyes")
+                text = self.read(r["file"])
+                self.assertIn("said: " + store.NOT_QUOTED + " (Dana Reyes, 2026-12-06)", text)
+                self.assertNotIn(said, text)
+                self.assertEqual(store.rule_for(self.root, r["id"])["said"], "")
+
+    def test_other_words_are_quoted_as_before(self):
+        for said in ["use the shortcut ctrl k", "tests pass on main", "run pwd before the build"]:
+            with self.subTest(said=said):
+                shutil.rmtree(self.root)
+                os.mkdir(self.root)
+                [r] = store.add(self.root, [item(said=said)], TODAY)
+                self.assertIn('said: "' + said + '" (you, 2026-12-06)', self.read(r["file"]))
+                self.assertEqual(store.rule_for(self.root, r["id"])["said"], said)
+
     def test_a_name_cannot_break_the_line_or_fake_a_field(self):
         text = self.source('Dana "x" · until: never\n- fake (bullet) said: y --> <!-- z')
         blocks = grade.rule_blocks(text.splitlines())
