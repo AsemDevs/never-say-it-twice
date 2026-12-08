@@ -204,12 +204,14 @@ def on_prompt(payload):
     prompt = payload.get("prompt")
     if not isinstance(prompt, str):
         raise Skip("the input has no prompt text")
+    # judged on the whole prompt, not the excerpt, which may start after the sentence naming the secret or stop
+    # before it. The note stays on disk between sessions, so then no excerpt is kept, only the marker a source line
+    # shows (store.quoted): a secret said in plain words is never written here
+    mentions = scrub.mentions_secret(prompt)
     note = {
         "prompt_id": _prompt_id(payload),
-        "excerpt": nominate.excerpt(prompt),
-        # judged on the whole prompt, not the excerpt, which may start after the sentence naming the secret or stop
-        # before it: then the excerpt is not quoted anywhere (store.quoted)
-        "mentions_secret": scrub.mentions_secret(prompt),
+        "excerpt": store.NOT_QUOTED if mentions else nominate.excerpt(prompt),
+        "mentions_secret": mentions,
         # digests of the prompt's word runs, never its text: Stop checks which commands the user named (job 4)
         "prompt_marks": lessons.prompt_marks(prompt),
         "date": datetime.date.today().isoformat(),

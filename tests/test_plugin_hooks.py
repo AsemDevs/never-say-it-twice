@@ -599,12 +599,33 @@ class Secrets(Base):
         self.assertIn("said: [not quoted: it mentions a secret] (", kept)
         self.assertNotIn("hunter2", kept)
 
+    def test_a_prompt_that_mentions_a_secret_keeps_no_excerpt_in_the_session_note(self):
+        """The note outlives the session in the plugin's data folder, so a secret said in plain words isn't kept
+        there either: the excerpt is only the not-quoted marker, and the rule is still kept from it."""
+        for prompt in (
+            "the staging password is hunter2, always export it as DB_PASS",
+            "The staging DB password changed. From now on always deploy with hunter2.",
+        ):
+            with self.subTest(prompt=prompt):
+                self.prompt(prompt)
+                note = self.note()
+                self.assertIs(note["mentions_secret"], True)
+                self.assertEqual(note["excerpt"], "[not quoted: it mentions a secret]")
+                with open(os.path.join(self.data, "sessions", "s1.json"), encoding="utf-8") as f:
+                    self.assertNotIn("hunter2", f.read())
+
+    def test_a_prompt_with_no_secret_word_keeps_its_excerpt(self):
+        self.prompt("No, always deploy with the blue pipeline from now on.")
+        self.assertIs(self.note()["mentions_secret"], False)
+        self.assertIn("blue pipeline", self.note()["excerpt"])
+
     def test_a_value_from_the_projects_env_never_reaches_the_note_or_log(self):
-        # a plain word under a secret name: no other pass would drop it
+        # a plain word under a secret name: no other pass would drop it. The prompt has no secret word, so the
+        # excerpt is kept and the .env pass alone must drop the value
         with open(os.path.join(self.project, ".env"), "w", encoding="utf-8") as f:
             f.write("APP_ENV=production\nSMTP_PASS=" + "tangerine\n")
         os.mkfifo(os.path.join(self.project, ".env.pipe"))  # logged by name, never opened
-        code, _, err = self.prompt("No, the mail password is tangerine in production. Remember to use the relay.")
+        code, _, err = self.prompt("No, the mail relay is tangerine in production. Remember to use the relay.")
         self.assertEqual(code, 0)
         note = self.note()["excerpt"]
         self.assertNotIn("tangerine", note)
