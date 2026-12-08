@@ -603,7 +603,9 @@ def _no_tag(payload, event, rejects):
             return nominate.MISPLACED_ASK
         if rejects:  # a closing tag refused when parsed: its own reason, not "misplaced" (landing review)
             log(event, f"a closing tag refused ({rejects[0]['reason']}); asked once")
-            return f"never-say-it-twice: your tag was refused: {rejects[0]['reason']}. {nominate.RETRY}"
+            # each refused tag is told back, once (the person's call, 8 Dec: "each should be told back once")
+            reasons = list(dict.fromkeys(r["reason"] for r in rejects))
+            return "\n\n".join(f"never-say-it-twice: your tag was refused: {r}. {nominate.RETRY}" for r in reasons)
         if _earlier_tag(payload):
             log(event, "a tag before the end of the reply; asked once")
             return nominate.MISPLACED_ASK
@@ -909,6 +911,15 @@ def on_stop(payload, event, kept=None):
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
     if not adds and not guard_tags and not ends:
         return _no_tag(payload, event, rejects)
+    # a tag of the closing block refused when parsed is told back once even when another was kept, so none is lost
+    # silently (the person's call, 8 Dec: "a good add followed by one of those … both are lost"). One earlier in the
+    # reply is only logged, as before: it is often prose or a quote, and the rule was kept (review, 8 Dec)
+    told_back = [
+        f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}"
+        for r in rejects
+        if r.get("closing", True)
+    ]
+    told_back = list(dict.fromkeys(told_back))
     note = _load_note(payload)
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")
@@ -936,10 +947,11 @@ def on_stop(payload, event, kept=None):
         else:
             log(event, f"guard tag for {g['id']} refused: this turn's words forbid no file change or command")
     if not adds:
-        if payload.get("stop_hook_active") is True or not refused:
+        if payload.get("stop_hook_active") is True or not (refused or told_back):
             return None
         told = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
-        return "\n\n".join(told + [_twice_ask(root, rid) for rid in _unguarded(root, restated)])
+        twice = [_twice_ask(root, rid) for rid in _unguarded(root, restated)] if refused else []
+        return "\n\n".join(told + told_back + twice)
     record, items = _turn_lessons(payload, note), []
     files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
@@ -974,7 +986,7 @@ def on_stop(payload, event, kept=None):
         results = store.add(root, items, note["date"], who=expiry.user_name(root), files=files)
     except OSError as e:
         raise Skip(f"could not keep the rules: {e}")
-    unguarded, asks, raised = [], [], []
+    unguarded, asks, raised = [], list(told_back), []
     after_block = payload.get("stop_hook_active") is True
     # only before a block: its answer, in the stop after it, is never asked about again
     touched = [] if after_block else _touched(_note_path(payload.get("session_id"), TOUCHED))

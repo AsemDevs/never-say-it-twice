@@ -171,12 +171,13 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 
 ## Known limits
 
-- **The tag shows in the reply** as a raw `<nsit add …>` line. A short "kept: …" receipt is planned. It has to stay at the very end of the reply: a tag followed by more text is ignored, so a tag merely quoted from a file can't plant a rule.
+- **The tag shows in the reply** as a raw `<nsit add …>` line. A short "kept: …" receipt is planned. It has to stay at the very end of the reply: a tag followed by more text is refused, so a tag merely quoted from a file can't plant a rule. One exception: an unfinished tag on the reply's last line, after a good one (`…</nsit>` then `<nsit>the rule | why: …` with no close), counts as closing the reply, so the good tag is kept and the unfinished one is told back.
 - **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a fresh set written blind it caught 15 of the 20 corrections its words weren't chosen from (16 counting one phrase that wasn't chosen blind), and 2 of 20 plain tasks set it off (that costs one reminder line, and Claude decides).
 - **If Claude tried a tag that couldn't be kept, the stop is blocked once with the ask again** when the word list flagged that turn, at the cost of one short extra turn. A reply with no tag at all, in the reply or earlier in the turn, isn't asked again: in every recorded run that ask kept no rule after such a reply, and it fired on plain requests. The one exception is a rule said a second time, whose guard is still asked for. If Claude still adds none, nothing is kept. What else is told back, once, at the turn's first stop:
   - when no tag closes the reply: a tag followed by more text, with that reason. A tag written in an earlier message of the turn (before its tool calls) is named as misplaced in a turn the word list didn't flag; in a flagged turn it gets the plain ask again;
   - a closing `add` tag the store refuses, with its reason, except four: an unusable date, no source, and a lesson with no command, which come from the plugin's own record, and a repeat of a rule that already has a guard;
-  - **only logged:** a misplaced or malformed tag next to a closing tag that was read, a refused `guard` tag, and a refused `end` tag.
+  - any other tag among the closing tags that can't be read (a malformed one, a refused `guard` or `end` tag), with its reason and the right form, also when another closing tag was kept; when no tag was kept, every distinct reason is told;
+  - **only logged:** a tag earlier in the reply, before the closing tags, when a closing tag was read. A new shape there (`<nsit>`, `<nsit-add>`, another verb) is plain text.
 
   **After that one block, a tag Claude adds in answer that is then refused, or that contradicts a kept rule, is only logged.** The one exception is a proposal to change a `CLAUDE.md` line raised in that stop, which blocks once more.
 - **Guards are best-effort.** A path guard doesn't look at Bash, so `sed -i` or a shell redirect can still change a guarded file. `sh -c` or a subshell can get past a command guard. Guards catch slips, not intent.

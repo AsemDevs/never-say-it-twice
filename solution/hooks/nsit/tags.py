@@ -4,22 +4,39 @@ Only the tags that close the reply count: one after another at its very end, wit
 them. A tag earlier in the reply (quoted from a file, inside a code fence, followed by more text) is refused, so
 text Claude merely shows can't plant a rule. It knows `add`; `replace="rN"`, an add that ends rule rN (job 5), and `apart="rN"`, an add that is a different rule
 from rN though the two read as contradicting (job 5); and
-`guard`, which gives a rule kept without a guard its guard (§12), optionally with `check="…"` (job 5). Other verbs
-are ignored. An add may also come in two shapes Haiku writes (§4): a why inside the opening tag, and the rule text as
-a `rule="…"` attribute. The hook fills in the source, never Claude.
+`guard`, which gives a rule kept without a guard its guard (§12), optionally with `check="…"` (job 5); `end="rN"`,
+also written `remove` or `retire`. An add may also come in two shapes Haiku writes (§4): a why inside the opening tag,
+and the rule text as a `rule="…"` attribute. An add may leave out the word `add` when its first attribute is scope,
+task, moment or rule, and may be written `<nsit-add`. Any other `<nsit` opening in the closing block is refused with
+its form, so it is told back, never unseen (DECISIONS, "No nsit tag is unseen").
+The hook fills in the source, never Claude.
 """
 
 import re
 
 from . import scrub
 
-_START = re.compile(r"<nsit\s+(?:add\b|guard\s*=|end\s*=|replace\s*=)", re.IGNORECASE)
+# An add may leave out the word `add` when its first attribute is scope, task, moment or rule: the final set's
+# job3-scope d run 2 wrote `<nsit task="…">`, the plugin saw no tag and nothing was kept; and `add` may be joined on
+# (`<nsit-add`, `<nsit_add`). The person's call, 8 Dec: "no nsit tag may be unseen … kept if it is clear"; how is mine.
+_ADD = r"(?:add\b|(?=(?:scope|task|moment|rule)\s*=))"
+_OPEN = r"<nsit(?:\s+|[-_:](?=add\b))"
+# every opening of an nsit tag, known or not: what isn't a well-formed tag is told back with its form, never unseen
+_START = re.compile(r"<nsit(?=[\s>/:_-]|$)", re.IGNORECASE)
+# the openings read before 8 Dec: a broken one of these is told about wherever it is, as before; any other opening
+# only in the closing block, so `<nsit>` in prose or a code block earlier in the reply stays plain text (review)
+_OLD_START = re.compile(r"<nsit\s+(?:add\b|(?=(?:scope|task|moment)\s*=)|guard\s*=|end\s*=|replace\s*=)", re.IGNORECASE)
+_VERB = re.compile(r"<nsit[\s:_-]*(\w*)", re.IGNORECASE)
+_ENDS = ("end", "remove", "retire")
+ADD_FORM = '<nsit add scope="…">the rule | why: the reason</nsit>'
+_HAS_ADD = re.compile(r"<nsit[\s:_-]+add\b", re.IGNORECASE)
+END_FORM = '<nsit end="rN"></nsit>'
 # `<nsit add …>` or `<nsit replace="r4" …>` (job 5: an add that retires the rule it replaces, §4). Two shapes Haiku
 # writes are kept too (the person's call, 8 Dec): a why inside the opening tag, before it closes (`| why: …` or
 # `| why="…"`, group 2 or 3/4), and the rule text as a `rule="…"` attribute. Group 5, the body, is None when the tag
 # ends the reply unclosed; parse_every keeps that only when the rule text is in `rule="…"`.
 _TAG = re.compile(
-    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)"""
+    _OPEN + r"""(?:""" + _ADD + r"""|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)"""
     # the colon form runs straight to the `>`, and the unclosed form ends at the `>` with only whitespace after it, so
     # the match never takes the reply's trailing whitespace (review) and never backtracks a whitespace run twice
     r"""(?:\s*\|\s*why\s*(?::([^<>"]*)|=\s*(?:"([^"]*)"|'([^']*)')\s*)|\s*)"""
@@ -32,8 +49,11 @@ _GUARD_TAG = re.compile(
     r"""<nsit\s+guard\s*=\s*(?:"([^"]*)"|'([^']*)')(?:\s+check\s*=\s*(?:"([^"]*)"|'([^']*)'))?\s*>(.*?)</nsit>""",
     re.DOTALL | re.IGNORECASE,
 )
-# `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored
-_END_TAG = re.compile(r"""<nsit\s+end\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE)
+# `<nsit end="r5"></nsit>`: the rule ended (§9, job 2); any words inside are ignored. `remove="r5"` and `retire="r5"`
+# mean the same (the person's call, 8 Dec)
+_END_TAG = re.compile(
+    r"""<nsit\s+(?:end|remove|retire)\s*=\s*(?:"([^"]*)"|'([^']*)')\s*>(.*?)</nsit>""", re.DOTALL | re.IGNORECASE
+)
 # Haiku's commonest mistake (final set, 8 Dec): the why inside the opening tag and no rule text anywhere. Its retry
 # repeated it when told only "no closing </nsit>", so the reason names the mistake and where the rule text goes (the
 # person's call, 8 Dec). It never quotes the tag's own words.
@@ -46,7 +66,8 @@ WHY_IN_OPENING_TAG = (
 WHY_IN_OPENING_TAG_REPLACE = WHY_IN_OPENING_TAG.replace('<nsit add scope="…">', '<nsit replace="rN" scope="…">')
 # the opening of an add whose attributes are followed straight by `| why:` or `| why=`
 _WHY_OPENING = re.compile(
-    r"""<nsit\s+(?:add\b|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\|\s*why\s*[:=]""", re.IGNORECASE
+    _OPEN + r"""(?:""" + _ADD + r"""|(?=replace\s*=))((?:\s*\w+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*\|\s*why\s*[:=]""",
+    re.IGNORECASE,
 )
 _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
@@ -163,25 +184,34 @@ def valid_globs(globs):
 
 
 NOT_AT_END = "not at the end of the reply"
+_WHY_MARK = re.compile(r"\|\s*why\b", re.IGNORECASE)
 
 
 def _closing_tags(reply):
     """[(start, match or None)] for every `<nsit add` or `<nsit guard=`, and the set of starts that belong to the
     closing block."""
-    found = [
-        (
-            s.start(),
-            _TAG.match(reply, s.start()) or _GUARD_TAG.match(reply, s.start()) or _END_TAG.match(reply, s.start()),
-        )
-        for s in _START.finditer(reply)
-    ]
+    found, covered = [], 0
+    for s in _START.finditer(reply):
+        m = _TAG.match(reply, s.start()) or _GUARD_TAG.match(reply, s.start()) or _END_TAG.match(reply, s.start())
+        if m is None and s.start() < covered:  # a broken one inside a tag's own text (a rule about `<nsit>` tags)
+            continue
+        covered = max(covered, m.end()) if m else covered
+        found.append((s.start(), m))
     closing, boundary = set(), len(reply.rstrip())
     for start, m in reversed(found):
         end = m.end() if m else None
         if end is None:
             close = _CLOSE.search(reply, start)
-            end = close.end() if close else None
-        if end is None or end > boundary or reply[end:boundary].strip():
+            # an unclosed one that looks like a tag (nothing after it but attributes, or a `| why` after its `>`) runs
+            # to the end of the reply: it closes the reply too, so a good tag before it isn't refused as not at the end
+            # (the person's call, 8 Dec). Any other ends at its `>`, so `an <nsit> rule if you like` stays prose.
+            # It must also sit on the reply's last line: an example followed by more lines of prose, or a code block
+            # that closes after it, is never the reply's closing tag (landing review, 8 Dec)
+            gt = reply.find(">", start)
+            last_line = "\n" not in reply[start:boundary]
+            looks = last_line and (gt < 0 or _WHY_MARK.search(reply, gt, boundary))
+            end = close.end() if close else (boundary if looks else gt + 1)
+        if end > boundary or reply[end:boundary].strip():
             break
         closing.add(start)
         boundary = start
@@ -190,20 +220,23 @@ def _closing_tags(reply):
 
 def _malformed(reply, start):
     """Why the tag at `start` doesn't parse."""
-    opening = _START.match(reply, start)
-    word = opening.group(0).lower().replace(" ", "") if opening else ""
-    if word.endswith("end="):
-        form = '<nsit end="rN"></nsit>'
-    elif word.endswith("replace="):
+    verb = _VERB.match(reply, start).group(1).lower()
+    if verb in _ENDS:
+        form = END_FORM
+    elif verb == "replace":
         form = '<nsit replace="rN" scope="…">the rule | why: the reason</nsit>'
-    elif word.endswith("="):
+    elif verb == "guard":
         form = '<nsit guard="rN">Edit(glob)</nsit>'
     else:
-        form = '<nsit add scope="…">the rule | why: the reason</nsit>'
+        form = ADD_FORM
     close = _CLOSE.search(reply, start)
     if _why_without_rule(reply, start, close):
-        return WHY_IN_OPENING_TAG_REPLACE if word.endswith("replace=") else WHY_IN_OPENING_TAG
-    if close is None:
+        return WHY_IN_OPENING_TAG_REPLACE if verb == "replace" else WHY_IN_OPENING_TAG
+    if verb in ("remove", "retire"):
+        problem = "an end is written with the id of a kept rule"
+    elif verb not in ("add", "end", "replace", "guard", "scope", "task", "moment", "rule"):
+        problem = "the tag names no add, end, guard or replace"
+    elif close is None:
         problem = "no closing </nsit>"
     elif ">" not in reply[start : close.start()]:
         problem = "the opening tag has no >"
@@ -244,16 +277,18 @@ def parse_every(reply):
     adds, guards, ends, rejects = [], [], [], []
     for start, m in found:
         raw = m.group(0) if m else reply[start : start + 200]
-        if m is None:  # its shape is wrong wherever it is: say what's wrong, not where it is
-            rejects.append({"tag": raw, "reason": _malformed(reply, start)})
+        at_end = start in closing
+        if m is None:  # its shape is wrong: say what's wrong, not where it is
+            if at_end or _OLD_START.match(reply, start):
+                rejects.append({"tag": raw, "reason": _malformed(reply, start), "closing": at_end})
             continue
-        if start not in closing:
-            rejects.append({"tag": raw, "reason": NOT_AT_END})
+        if not at_end:
+            rejects.append({"tag": raw, "reason": NOT_AT_END, "closing": False})
             continue
         if m.re is _END_TAG:
             rid = (m.group(1) or m.group(2) or "").strip().lower()
             if not _RULE_ID.fullmatch(rid):
-                rejects.append({"tag": raw, "reason": "an end tag needs a rule id"})
+                rejects.append({"tag": raw, "reason": f"an end tag needs a rule id; the form is {END_FORM}"})
             elif rid not in ends:
                 ends.append(rid)
             continue
@@ -315,6 +350,9 @@ def parse_every(reply):
                 reason = WHY_IN_OPENING_TAG_REPLACE if replace is not None else WHY_IN_OPENING_TAG
         elif not why:
             reason = "no why"
+        # a tag without the word add is shown its form (the person's call, 8 Dec)
+        if reason and replace is None and ADD_FORM not in reason and not _HAS_ADD.match(raw):
+            reason += f"; the form is {ADD_FORM}"
         if reason:
             rejects.append({"tag": raw, "reason": reason})
             continue

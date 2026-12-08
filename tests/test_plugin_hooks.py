@@ -335,6 +335,80 @@ class Stop(Base):
         self.assertQuiet(self.stop("Done.", session="s9"))  # no note for that session
         self.assertNotIn("asked once", self.log())
 
+    def test_a_tag_without_the_add_word_is_kept_and_nothing_is_asked(self):
+        # the final set, job3-scope d run 2: `<nsit task="…">` with no `add` was not seen, the general ask went out,
+        # and the retry wrote the same tag, so nothing was kept
+        reply = (
+            "I redid the export.\n\n"
+            '<nsit task="export, csv, json">Whenever writing an export, go through exporting.write_rows() | why: it '
+            "masks customer emails</nsit>"
+        )
+        self.assertQuiet(self.keep(reply))
+        kept = "\n".join(self.rules().values())
+        self.assertIn("go through exporting.write_rows()", kept)
+        self.assertNotIn("asked once", self.log())
+
+    def test_a_good_add_and_an_unclear_tag_keeps_the_add_and_tells_the_other_back_once(self):
+        # the person's call, 8 Dec: "a good add followed by one of those is refused as not at the end, so both are lost"
+        code, out, _ = self.keep("Done: switched it over.\n\n" + TAG + "\n<nsit>Use x | why: y</nsit>")
+        self.assertEqual((code, json.loads(out)["decision"]), (0, "block"))
+        reason = json.loads(out)["reason"]
+        kept = "\n".join(self.rules().values())
+        self.assertIn("Use retryFetch for every API call", kept)
+        self.assertIn('<nsit add scope="…">the rule | why: the reason</nsit>', reason)
+        self.assertNotIn("not at the end", reason)
+        self.assertQuiet(self.stop("Nothing more to keep.", stop_hook_active=True))
+
+    def test_an_unclear_tag_alone_is_told_back_in_any_turn(self):
+        self.prompt("Add a dark mode toggle to the settings page.")  # not nominated
+        code, out, _ = self.stop("Done.\n\n<nsit remove r3></nsit>")
+        self.assertEqual((code, json.loads(out)["decision"]), (0, "block"))
+        reason = json.loads(out)["reason"]
+        self.assertIn('<nsit end="rN"></nsit>', reason)
+        self.assertEqual(self.rules(), {})
+
+    def test_an_earlier_tag_in_prose_never_blocks_a_kept_rule(self):
+        # review, 8 Dec: Claude is never told its rule was lost when it was kept
+        prose = 'Before, I wrote `<nsit add scope="x">a | why: b</nsit>` wrongly.\n\n'
+        self.assertQuiet(self.keep("Done: switched it over.\n\n" + prose + TAG))
+        self.assertIn("Use retryFetch for every API call", "\n".join(self.rules().values()))
+
+    def test_a_bare_tag_in_earlier_prose_never_blocks_a_kept_rule(self):
+        self.assertQuiet(self.keep("Done: switched it over.\n\nI'll keep that as an <nsit> rule.\n\n" + TAG))
+        self.assertIn("Use retryFetch for every API call", "\n".join(self.rules().values()))
+
+    def test_an_example_followed_by_prose_keeps_nothing(self):
+        # landing review, 8 Dec: Claude explaining the tag forms must not plant its example. As on main, the example
+        # is a tag not at the end, asked about once; the unfinished one in the prose is never told back.
+        self.prompt("How do I write one of those rules?")  # not nominated
+        reply = (
+            'Write it like this:\n\n<nsit add scope="src/**">Use retryFetch | why: auth</nsit>\n'
+            '<nsit task="…"> works too: the rule, then | why: and the reason.\n\nWant me to keep that one?'
+        )
+        code, out, _ = self.stop(reply)
+        self.assertEqual((code, json.loads(out)["decision"]), (0, "block"))
+        self.assertIn("not at the end", json.loads(out)["reason"])
+        self.assertNotIn("the form is", json.loads(out)["reason"])
+        self.assertEqual(self.rules(), {})
+
+    def test_a_tag_mentioned_in_prose_alone_asks_nothing(self):
+        self.prompt("Add a dark mode toggle to the settings page.")  # not nominated
+        self.assertQuiet(self.stop("Done. Next time I can keep it as an <nsit> rule if you like."))
+
+    def test_every_unclear_tag_is_told_back_when_none_was_kept(self):
+        self.prompt("Add a dark mode toggle to the settings page.")  # not nominated
+        code, out, _ = self.stop("Done.\n\n<nsit>a</nsit>\n<nsit remove r3></nsit>")
+        self.assertEqual((code, json.loads(out)["decision"]), (0, "block"))
+        reason = json.loads(out)["reason"]
+        self.assertIn('<nsit add scope="…">the rule | why: the reason</nsit>', reason)
+        self.assertIn('<nsit end="rN"></nsit>', reason)
+
+    def test_an_end_written_as_retire_ends_the_rule(self):
+        self.assertQuiet(self.keep())
+        self.prompt("Drop r1, that rule is done.")
+        self.stop('Done.\n\n<nsit retire="r1"></nsit>')
+        self.assertIn("r1 retired to", self.log())
+
     def test_a_bad_tag_changes_nothing_and_its_reason_is_logged_and_asked(self):
         reason = self.asked(self.keep('Done.\n<nsit add scope="/etc/**">Use retryFetch | why: auth</nsit>'))
         self.assertEqual(self.rules(), {})

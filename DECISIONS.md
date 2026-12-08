@@ -141,6 +141,19 @@ Doc pages used:
   - `scope` is a glob, or `*` for everywhere.
   - `until`, `anchor` and `guard` are optional.
   - Claude never writes the source: the hook fills it in (§6).
+- **An add without the word `add` is kept** (*the person's call*, 8 Dec: "make that shape not lose the rule"; how is *mine*).
+  - **Why:** in the final set, job 3 scope d run 2, Sonnet ended its reply with `<nsit task="…">the rule | why: …</nsit>`. The plugin saw no tag and sent the general ask. Its retry wrote the same tag, so nothing was kept. The general ask says to write `task="…"` "in place of scope", and that probably led it to drop `add` too.
+  - **What counts:** a tag whose first attribute is `scope`, `task`, `moment` or `rule` is read as an add, and so is `<nsit-add …>` or `<nsit_add …>`. The usual checks, the two Haiku shapes and the at-the-end rule all apply.
+- **No nsit tag is unseen** (*the person's call*, 8 Dec: "no nsit tag may be unseen … each should be told back once with the right form, or kept if it is clear"; how is *mine*):
+  - **Kept, as clear:** the adds above, and an end written `remove="rN"` or `retire="rN"`, which is read as `end="rN"`.
+  - **Told back once with the right form:** every other `<nsit` opening in the closing block (`<nsit>`, `<nsit/>`, `<nsit why=…>`, an unknown verb, `remove` without an id, a `<nsit` cut off as the reply's last characters). The reason names what is wrong and gives the form: the end form for `remove`/`retire`, the add form otherwise. It goes out in any turn, nominated or not, never after a block, and when no tag was kept every distinct reason is told.
+  - **A good tag followed by an unclear one:** an unclosed tag on the reply's last line that looks like a tag (only attributes after it, or a `| why` after its `>`) runs to the end of the reply, so the good tag before it is still at the end. On an earlier line it never does: an example followed by more prose, or a code block that closes after it, plants no rule (landing review, 8 Dec). The good tag is kept, and the unclear one is told back in the same single ask; neither is refused as "not at the end".
+  - **Prose stays prose** (review, 8 Dec): a new shape (`<nsit>`, `<nsit-add>`, another verb) earlier in the reply, in a sentence or a code block, is plain text, and so is a broken `<nsit>` inside a kept tag's own text. A broken old shape earlier in the reply, or a good tag there, is logged as before, never asked about when a rule was kept: Claude is never told its rule was lost when it was kept.
+  - **Not a tag:** words that only look like one (`<nsitx>`, `<nsit2>`, a bare `</nsit>`) stay plain text.
+  - **Known limits** (the fix check, 8 Dec):
+    - in a turn flagged as a correction with no tag kept, the general ask names only the first refused tag's reason;
+    - prose that ends the reply with a cut-off `<nsit` or `<nsit> … | why` is told back once as a tag;
+    - an unclosed tag *before* a good one runs to the good one's `</nsit>`, so it is only logged, as before.
 - **Two shapes Haiku writes are kept too** (*the person's call*, 8 Dec: "accept the two malformed tag shapes haiku writes, a why written inside the opening tag before it closes, and the rule text given as a rule attribute. anything else stays refused"). Taken from the final set's Haiku runs. How is *mine*:
   - **A why inside the opening tag:** `<nsit add scope="…" | why: the reason>the rule</nsit>`, or `| why="the reason"` with quotes. It comes after the attributes and before the `>`.
   - **The rule text as an attribute:** `<nsit add scope="…" rule="the rule" | why="the reason">`. Haiku wrote it with no `</nsit>`, so such a tag may end unclosed. It must still be the last thing in the reply. An unclosed tag without `rule="…"` is still refused.

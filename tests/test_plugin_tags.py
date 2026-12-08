@@ -91,10 +91,184 @@ class Parse(unittest.TestCase):
         self.assertEqual(adds, [])
         self.assertEqual(len(rejects), 1)
 
-    def test_other_verbs_are_ignored(self):
-        # `end` (job 2) and `replace` (job 5, test_plugin_clean.Tags) are verbs
-        reply = '<nsit merge="r7">merged</nsit>\n<nsit remove="r4">x</nsit>'
-        self.assertEqual(tags.parse(reply), ([], []))
+    def test_other_verbs_are_told_back_and_remove_is_an_end(self):
+        # no nsit tag is unseen (the person's call, 8 Dec): an unknown verb is told back with the add form, and
+        # `remove="rN"` is an end
+        adds, guards, ends, rejects = tags.parse_every('<nsit merge="r7">merged</nsit>\n<nsit remove="r4">x</nsit>')
+        self.assertEqual((adds, guards, ends), ([], [], ["r4"]))
+        self.assertEqual(len(rejects), 1)
+        self.assertIn("names no add, end, guard or replace", rejects[0]["reason"])
+
+
+SONNET_NO_ADD = (
+    # the final set, job3-scope d run 2, as written: the general ask says to write task="…" "in place of scope", and
+    # Sonnet wrote it in place of `add scope=` too; the plugin saw no tag and nothing was kept
+    '<nsit task="export, exports, csv, json, write rows, customer emails">Whenever writing an export (CSV or JSON), in '
+    "any folder, go through exporting.write_rows() rather than writing files directly. | why: it masks customer "
+    "emails, and auditors flagged a raw dump last month.</nsit>"
+)
+
+
+class NoAddWord(unittest.TestCase):
+    """A tag whose first attribute is scope, task or moment is an add without the word `add` (the person's call,
+    8 Dec: "make that shape not lose the rule"; how is mine)."""
+
+    def one(self, reply):
+        adds, rejects = tags.parse(reply)
+        self.assertEqual(rejects, [])
+        self.assertEqual(len(adds), 1)
+        return adds[0]
+
+    def test_sonnets_tag_as_written_is_kept(self):
+        add = self.one("I redid the export.\n\n" + SONNET_NO_ADD)
+        self.assertEqual(add["task"], ["export", "exports", "csv", "json", "write rows", "customer emails"])
+        self.assertEqual(add["scope"], ["*"])
+        self.assertTrue(add["text"].startswith("Whenever writing an export"))
+        self.assertEqual(add["why"], "it masks customer emails, and auditors flagged a raw dump last month.")
+
+    def test_scope_and_moment_first_are_kept_too(self):
+        for reply, scope in (
+            ('Done.\n<nsit scope="shop/**">Use x | why: y</nsit>', ["shop/**"]),
+            ("Done.\n<NSIT  Scope = 'shop/**' guard=\"Edit(shop/a.py)\">Use x | why: y</nsit>", ["shop/**"]),
+            ('Done.\n<nsit moment="stop">Run the tests | why: y</nsit>', ["*"]),
+        ):
+            with self.subTest(reply=reply):
+                add = self.one(reply)
+                self.assertEqual((add["scope"], add["text"], add["why"]), (scope, add["text"], "y"))
+
+    def test_the_haiku_shapes_and_the_checks_apply_as_with_add(self):
+        add = self.one('Done.\n<nsit task="export, csv" rule="Use write_rows" | why="it masks emails">')
+        self.assertEqual((add["text"], add["why"]), ("Use write_rows", "it masks emails"))
+        for reply, reason in (
+            ('<nsit scope="/etc/**">Use x | why: y</nsit>', "unsafe or empty scope"),
+            ('<nsit scope="src/**">Use x</nsit>', "no why"),
+            ('<nsit task="export" | why: y>', tags.WHY_IN_OPENING_TAG),
+            ("Done.\n" + SONNET_NO_ADD + "\nI have no other rule to add from this turn.", tags.NOT_AT_END),
+        ):
+            with self.subTest(reply=reply):
+                adds, rejects = tags.parse(reply)
+                self.assertEqual(adds, [])
+                self.assertEqual(
+                    [r["reason"].split("; the form is")[0] for r in rejects], [reason.split("; the form is")[0]]
+                )
+
+
+ADD_FORM = '<nsit add scope="…">the rule | why: the reason</nsit>'
+END_FORM = '<nsit end="rN"></nsit>'
+GOOD = '<nsit add scope="src/**">Use retryFetch | why: auth</nsit>'
+
+
+class EveryTagIsSeen(unittest.TestCase):
+    """No nsit tag is unseen (the person's call, 8 Dec: "each should be told back once with the right form, or kept if
+    it is clear"; how is mine)."""
+
+    def every(self, reply):
+        return tags.parse_every("Done.\n\n" + reply)
+
+    def test_clear_shapes_are_kept(self):
+        for reply, text in (
+            ('<nsit rule="Use x" scope="src/**" | why="y">', "Use x"),
+            ('<nsit rule="Use x" task="export, csv" | why="y">', "Use x"),
+            ('<nsit-add scope="src/**">Use x | why: y</nsit>', "Use x"),
+            ('<nsit_add scope="src/**">Use x | why: y</nsit>', "Use x"),
+            ('<NSIT-ADD scope="src/**">Use x | why: y</nsit>', "Use x"),
+        ):
+            with self.subTest(reply=reply):
+                adds, _, _, rejects = self.every(reply)
+                self.assertEqual(rejects, [])
+                self.assertEqual([(a["text"], a["why"]) for a in adds], [(text, "y")])
+
+    def test_an_end_written_as_remove_or_retire_is_an_end(self):
+        for reply in ('<nsit remove="r3"></nsit>', "<nsit retire='r3'></nsit>", '<nsit REMOVE = "R3">gone</nsit>'):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.every(reply), ([], [], ["r3"], []))
+
+    def test_unclear_shapes_are_told_back_with_the_right_form(self):
+        for reply, form in (
+            ("<nsit>Use x | why: y</nsit>", ADD_FORM),
+            ("<nsit>", ADD_FORM),
+            ("<nsit/>", ADD_FORM),
+            ('<nsit rule="Use x" | why="y">', ADD_FORM),
+            ('<nsit why="y">Use x</nsit>', ADD_FORM),
+            ('<nsit foo="x">Use x | why: y</nsit>', ADD_FORM),
+            ("<nsit keep>Use x | why: y</nsit>", ADD_FORM),
+            ('<nsit remove scope="src/**">Use x | why: y</nsit>', END_FORM),
+            ("<nsit remove r3></nsit>", END_FORM),
+            ('<nsit retire="soon"></nsit>', END_FORM),
+        ):
+            with self.subTest(reply=reply):
+                adds, guards, ends, rejects = self.every(reply)
+                self.assertEqual((adds, guards, ends), ([], [], []))
+                self.assertEqual(len(rejects), 1, rejects)
+                self.assertIn(form, rejects[0]["reason"])
+                self.assertNotEqual(rejects[0]["reason"], tags.NOT_AT_END)
+
+    def test_a_good_add_followed_by_an_unclear_tag_keeps_the_add_and_tells_the_other_back(self):
+        for bad in (
+            "<nsit>Use x | why: y</nsit>",
+            "<nsit>",
+            '<nsit rule="Use x" | why="y">',
+            "<nsit remove r3>",
+            # review, 8 Dec: unclosed, with text after its `>` or a trailing newline
+            "<nsit>Use x | why: y",
+            '<nsit task="export">Use x | why: y',
+            '<nsit task="x"\n',
+            "<nsit>\n",
+        ):
+            with self.subTest(bad=bad):
+                adds, _, _, rejects = self.every(GOOD + "\n" + bad)
+                self.assertEqual([a["text"] for a in adds], ["Use retryFetch"])
+                self.assertEqual(len(rejects), 1, rejects)
+                self.assertNotEqual(rejects[0]["reason"], tags.NOT_AT_END)
+
+    def test_a_good_add_followed_by_a_clear_shape_keeps_both(self):
+        adds, _, ends, rejects = self.every(
+            GOOD + '\n<nsit retire="r2"></nsit>\n<nsit-add scope="*">Use y | why: z</nsit>'
+        )
+        self.assertEqual(([a["text"] for a in adds], ends, rejects), (["Use retryFetch", "Use y"], ["r2"], []))
+
+    def test_a_tag_in_earlier_prose_is_never_told_back(self):
+        # review, 8 Dec: only the closing block is told back; a new shape outside it is plain text
+        for prose in (
+            "I'll keep that as an <nsit> rule.\n\n",
+            "```\n<nsit>\n```\n\n",
+            "Use the <nsit-add> or <nsit remove> forms.\n\n",
+            'Before, I wrote `<nsit add scope="x">a | why: b</nsit>` wrongly.\n\n',
+        ):
+            with self.subTest(prose=prose):
+                adds, _, _, rejects = tags.parse_every(prose + GOOD)
+                self.assertEqual([a["text"] for a in adds], ["Use retryFetch"])
+                self.assertEqual([r for r in rejects if r.get("closing", True)], [])
+
+    def test_an_example_followed_by_prose_plants_no_rule(self):
+        # landing review, 8 Dec: a good tag shown as an example, then an unclosed one in prose, kept the example
+        for reply in (
+            "Write it like this:\n\n"
+            + GOOD
+            + '\n<nsit task="…"> works too: the rule, then | why: and the reason.\n\nWant me to keep that one?',
+            "```\n" + GOOD + "\n<nsit>Use x | why: y\n```\nDone.",
+            GOOD + "\n<nsit>Use x | why: y\nand that is all there is to it.",
+        ):
+            with self.subTest(reply=reply):
+                adds, _, _, rejects = tags.parse_every(reply)
+                self.assertEqual(adds, [])
+                self.assertEqual([r for r in rejects if r.get("closing", True)], [])
+
+    def test_a_rule_that_mentions_the_tag_is_kept(self):
+        adds, _, _, rejects = self.every('<nsit add scope="*">wrap in <nsit> tags | why: y</nsit>')
+        self.assertEqual(([a["text"] for a in adds], rejects), (["wrap in <nsit> tags"], []))
+
+    def test_a_tag_cut_off_at_the_very_end_is_told_back(self):
+        for reply in ("ok. <nsit", "ok. <nsit\n"):
+            with self.subTest(reply=reply):
+                _, _, _, rejects = tags.parse_every(reply)
+                self.assertEqual(len(rejects), 1)
+                self.assertIn(ADD_FORM, rejects[0]["reason"])
+
+    def test_words_that_only_look_like_the_tag_are_not_tags(self):
+        for reply in ("<nsitx>Use x</nsit>", "<nsit2>", "the nsit plugin", "</nsit>", "<nsitscope='x'>"):
+            with self.subTest(reply=reply):
+                self.assertEqual(self.every(reply), ([], [], [], []))
 
 
 class HaikuShapes(unittest.TestCase):
