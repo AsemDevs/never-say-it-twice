@@ -184,6 +184,7 @@ def on_prompt(payload):
         "date": datetime.date.today().isoformat(),
         "forbids": nominate.forbids(prompt),
         "nominated": nominate.hits(prompt),
+        "lasts": nominate.lasts(prompt),  # said how long a rule holds: a rule kept with no end gets one ask
     }
     about = []
     if note["nominated"]:
@@ -847,10 +848,17 @@ def on_stop(payload, event, kept=None):
         return "\n\n".join(told + [_twice_ask(root, rid) for rid in _unguarded(root, restated)])
     record, items = _turn_lessons(payload, note), []
     files, dropped = expiry.Files(root), []
+    this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
+    carry = {}  # a guard a replace of this turn's own rule keeps (review, 8 Dec)
     for a in adds:
         item = dict(a, said=note["excerpt"], guard=a.get("guard") if forbids else None)
         if a.get("replace"):  # a guarded rule is replaced only when the prompt names its id, as for `end`
-            item["named"] = lessons.prompt_names(note.get("prompt_marks"), a["replace"])
+            # or when it was kept this very turn: the end ask's answer re-tags it (review, 8 Dec)
+            own = a["replace"] in this_turn
+            item["named"] = own or lessons.prompt_names(note.get("prompt_marks"), a["replace"])
+            entry = store.read_state(root).get("rules", {}).get(a["replace"]) if own else None
+            if isinstance(entry, dict) and entry.get("guard"):
+                carry[a["replace"]] = (entry["guard"], entry.get("check"))
         changes, why = _checked_end(root, a, files)
         item.update(changes)
         dropped.append(why)
@@ -878,6 +886,11 @@ def on_stop(payload, event, kept=None):
         if r["note"]:
             log(event, r["note"])
         log(event, f"kept {r['id']} in {r['file']}" if r["ok"] else f"rule refused: {r['reason']}")
+        if r["ok"] and r.get("replaced") in carry and not r["guard"]:
+            guard, check = carry[r["replaced"]]
+            ok, message = store.set_guard(root, r["id"], guard, check=check)
+            log(event, message)
+            r["guard"] = guard if ok else None
         for what, detail in why if r["ok"] else []:
             log(event, f"{what} for {r['id']} left off: {detail}")
         if r.get("retired"):
@@ -888,13 +901,20 @@ def on_stop(payload, event, kept=None):
             log(event, f"guard for {r['id']} dropped: not a usable guard")
         if forbids and r["ok"] and not r["guard"] and guards.names_command_or_path(a["text"], root):
             unguarded.append(r["id"])
+        # judged on what was kept, so an anchor left off as the rule is kept still gets the ask (review, 8 Dec)
+        no_end = not a.get("until") and item.get("anchor") is None and "lesson" not in item
+        if r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True:
+            log(event, f"rule kept with no end; asked once ({r['id']})")
+            asks.append(nominate.no_end_ask(r["id"], next((d for w, d in why if w == "anchor"), None)))
         if r["ok"] and r.get("overrides"):  # §14: a hand-written line it contradicts becomes a proposal
+            was_open = {p for p, _ in proposals.pending(root)}
             pid = proposals.raise_remove(root, r["overrides"], r["id"], note["prompt_id"], note["date"])
             ask = _proposal_ask(root, pid, r["id"]) if pid else None
             if ask:
                 log(event, f"proposal {pid} raised for {r['id']}")
                 asks.append(ask)
-                raised.append(ask)
+                if pid not in was_open:  # only a new proposal blocks after a block (review, 8 Dec)
+                    raised.append(ask)
         if r.get("conflicts"):
             asks.append(f"never-say-it-twice: your tag was refused: it {r['reason']}.")
         if r.get("guarded"):
@@ -909,8 +929,10 @@ def on_stop(payload, event, kept=None):
             # every other refusal is told back once, so a tag is never dropped silently (the person's call, 8 Dec)
             asks.append(f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}")
     asks.extend(_twice_ask(root, rid) for rid in _unguarded(root, restated))
-    if restated != list(note.get("restated") or []):
+    turn_kept = this_turn + [r["id"] for r in results if r["ok"] and r["id"] not in this_turn]
+    if restated != list(note.get("restated") or []) or turn_kept != this_turn:
         note["restated"] = restated  # so the guard tag that answers the ask, in the stop after the block, counts
+        note["kept"] = turn_kept  # so the end ask's replace, in the stop after the block, may re-tag its own rule
         store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
     if payload.get("stop_hook_active") is True:
         # after a block, only a proposal raised in this very stop is still asked about: it must be shown this turn

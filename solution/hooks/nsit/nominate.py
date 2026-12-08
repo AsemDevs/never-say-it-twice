@@ -89,6 +89,24 @@ LASTS_ASK = (
 )
 
 
+def lasts(prompt):
+    """True when the prompt has words about how long something holds (the ones that bring LASTS_ASK)."""
+    return bool(prompt) and bool(_LASTS.search(prompt))
+
+
+def no_end_ask(rid, dropped=None):
+    """The Stop hook's one ask (the person's call, 8 Dec) when a rule was kept with no until or anchor from a
+    message that said how long it holds: nothing would ever end it. `dropped` is why its anchor was left off."""
+    why = f" Its anchor was left off: {dropped}." if dropped else ""
+    return (
+        f"never-say-it-twice: this message said how long a rule holds, and rule {rid} was kept with no until or "
+        f"anchor, so nothing will end it.{why} If it ends when something happens, or holds only while some code is "
+        f'there, end this reply with <nsit replace="{rid}" until="…" anchor="path/of/the/file::the exact text of '
+        'that code">the rule | why: the reason</nsit>, with the same scope, task or moment attribute as before and '
+        "only the end attributes that apply. If not, say so in one line."
+    )
+
+
 def hits(prompt):
     """True when the prompt may hold a correction or a lasting preference."""
     return bool(prompt) and bool(_WORDS.search(prompt))
@@ -113,7 +131,7 @@ def reminder(prompt, has_rules=False):
     """The reminder for this prompt: with the guard ask only when its words forbid something, the ask for `until`
     and `anchor` only when they say how long something holds, and the end ask only when a rule has been kept."""
     text = REMINDER + " " + GUARD_ASK if forbids(prompt) else REMINDER
-    text = text + " " + LASTS_ASK if prompt and _LASTS.search(prompt) else text
+    text = text + " " + LASTS_ASK if lasts(prompt) else text
     return text + " " + END_ASK if has_rules else text
 
 
