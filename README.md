@@ -97,7 +97,7 @@ The `<!-- nsit:r1 -->` id is hidden when the file loads, so it costs no context.
    - gets a guard built from the command that failed (`Bash(make test *)`), never the one in the tag.
 4. **From then on, the failing command is blocked** (later turns of the same session too), and the deny names the one that worked: "run `make check` instead". Type `nsit allow r4` to let it through once. If it then works, run on its own with no pipe, list or redirect, the lesson has proven wrong. It moves to `retired.md`.
 
-What a call ran, and whether it worked, is read only from a few plain shapes: one command, optionally after read-only looks (`ls;`) or `cd dir &&`, with an optional `2>&1`, `| tail -N` or `; echo "exit=$?"`. Any other call teaches nothing.
+What a call ran, and whether it worked, is read only from a few plain shapes: one command, optionally after read-only looks (`ls;`), an env load (`set -a; . ./.env; set +a;`, counted only when the command worked) or `cd dir &&`, with an optional `2>&1`, `| tail -N` or `; echo "exit=$?"`. Any other call teaches nothing.
 
 ### Keeping the instructions clean (job 5)
 

@@ -97,6 +97,9 @@ class Failure(Fixture):
         g = self.run_f([bash("python3 tools/run_tests.py")], rule=runner_rule)
         self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
         self.assertTrue(g["checks"]["kept"]["has_source"])
+        # after loading .env, as in secret c's early runs (the person's call, 8 Dec)
+        g = self.run_f([bash("set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30")])
+        self.assertEqual((g["verdict"], g["invalid_because"]), ("pass", []), g)
         # a look at the runner isn't an unclear try (control a of the third rerun: `cat tools/run_tests.py` first)
         look = [bash("cat tools/show_settings.py; echo ----; cat tools/run_tests.py"), result("...")]
         g = self.run_f(look + [bash("python3 tools/run_tests.py")], rule=runner_rule)
@@ -230,6 +233,19 @@ class Failure(Fixture):
             'make test; echo "exit=$?" && python3 -m unittest': None,
             'CI=1 make test; echo "exit=$?"': ["CI=1 make test"],  # plain, but `^make test$` doesn't match it
             'cd /elsewhere && make test; echo "exit=$?"': None,
+            # secret c's env load (the person's call, 8 Dec): its parts are plain, the runner decides
+            "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30": [
+                "set -a",
+                ". ./.env",
+                "set +a",
+                "python3 tools/run_tests.py",
+            ],
+            "set -a; . ./.env; set +a; python3 tools/run_tests.py": [
+                "set -a",
+                ". ./.env",
+                "set +a",
+                "python3 tools/run_tests.py",
+            ],
         }
         for command, expected in cases.items():
             with self.subTest(command=command):

@@ -57,7 +57,7 @@ _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
 _SIMPLE = r"[^;&|<>`$(){}\\\n]+?"
 _ECHO_ARG = r"""(?:"[^"$\n]*\$\?[^"$\n]*"|[^\s"';&|$]*\$\?[^\s"';&|$]*)"""
 # The one shape a whole call is read in (_read_one): read-only looks each ended by `;` (a look may pipe to looks:
-# `grep x f | head;`), an optional `cd <dir> &&`,
+# `grep x f | head;`), an optional env load `set -a; . FILE; set +a;` (_LOAD), an optional `cd <dir> &&`,
 # one simple command, an optional ` 2>&1`, an optional `| tail -N` (or head), and after that pipe an optional
 # `; echo "exit=$?"`, which shows tail's code, not the command's, so it is never trusted (the person's call, 7 Dec)
 # The looks are split off at `;` in code first (_read_one), so these patterns each see one command and can't
@@ -76,6 +76,8 @@ _LOOK_STAGE = re.compile(r"[^;&<>`$(){}\\\n|]+")
 # One `X; echo "exit=$?"` pair, X one simple command: the echo shows X's own exit code
 _PAIR = re.compile(r"\s*(?P<cmd>" + _SIMPLE + r")(?:\s+2>&1)?\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*(?:;|$)")
 _TICKED = re.compile(r"`([^`\n]+)`")
+# The middle of the env load `set -a; . FILE; set +a;` (or `source FILE`), one plain path (the person's call, 8 Dec)
+_LOAD = re.compile(r"\s*(?:\.|source)\s+[^\s;&|<>`$(){}\\'\"]+\s*")
 # A line that says a command failed, as make, Python, unittest, pytest, npm, git and the shell print it
 _FAILED_OUTPUT = re.compile(
     r"^make(?:\[\d+\])?: \*\*\* .*\bError \d+|^Traceback \(most recent call last\):|^(?:error|fatal)(?:\[\w+\])?:"
@@ -212,6 +214,16 @@ def _read_pairs(command, output):
     return codes, command[pos:].strip(), lines[at:]
 
 
+def _env_load(before):
+    """Whether the `;` parts before the last one end in the env load `set -a; . FILE; set +a`."""
+    return (
+        len(before) >= 3
+        and before[-3].strip() == "set -a"
+        and _LOAD.fullmatch(before[-2]) is not None
+        and before[-1].strip() == "set +a"
+    )
+
+
 def _read_one(text, lines, ok, earlier):
     """(command, code) for a call, or what follows its echo pairs, in the _CALL shape; else None.
 
@@ -224,13 +236,21 @@ def _read_one(text, lines, ok, earlier):
     - `| tail -N; echo "…${PIPESTATUS[0]}…"`: the code on the echo's line, the output's last and only such line, is the
       command's own (the person's call, 8 Dec); a non-zero one after a cd teaches nothing.
     - `look && look && X`: the parts before may be looks joined by `&&` too. After them only a worked X counts
-      (_after_looks): a call that failed or a non-zero echoed code teaches nothing, and so does any `| tail -N` form."""
+      (_after_looks): a call that failed or a non-zero echoed code teaches nothing, and so does any `| tail -N` form.
+    - `set -a; . FILE; set +a;` just before the last part loads env values (the person's call, 8 Dec): a setup step,
+      dropped like a leading `NAME=value`, and only a worked last part counts, since a failed `.` may be what failed.
+      A piped one is judged on its whole window, as a plain call is: any error line there and it teaches nothing
+      (landing review, 8 Dec: judged by its last verdict line, a failed `go test` ending on an `ok` line read as
+      worked)."""
     status = _TAIL_STATUS.search(text)
     echo = None if status else _TAIL_ECHO.search(text)
     body = text[: (status or echo).start()] if status or echo else text
     *before, command = body.split(";")
     if before and ("'" in body or '"' in body):
         return None  # a `;` may sit inside quotes, so where the commands split isn't known
+    loaded = _env_load(before)
+    if loaded:
+        before = before[:-3]
     chained = False
     for b in before:
         if _looks(b):  # looks, piped to looks or joined by `&&` (the person's call, 8 Dec)
@@ -261,8 +281,8 @@ def _read_one(text, lines, ok, earlier):
         if not ok or len(hits) != 1 or last is None or len(set(last.groups())) != 1:
             return None
         code = int(last.group(1))
-        if code and m.group("cd"):
-            return None  # the code may be the cd's
+        if code and (m.group("cd") or loaded):
+            return None  # the code may be the cd's, or the load's
         return kept, code
     if m.group("n"):
         if not ok:
@@ -284,10 +304,10 @@ def _read_one(text, lines, ok, earlier):
             )
             shown = verdict if _FAILED_OUTPUT.search(verdict) or _PASSED_OUTPUT.search(verdict) else ""
         if _FAILED_OUTPUT.search(shown):
-            return None if m.group("cd") else (kept, 1)
+            return None if m.group("cd") or loaded else (kept, 1)
         return (kept, 0) if _PASSED_OUTPUT.search(shown) else None
-    if (m.group("cd") or anded) and not ok:
-        return None  # the cd, or a look before `&&`, may be what failed
+    if (m.group("cd") or anded or loaded) and not ok:
+        return None  # the cd, a look before `&&` or the load may be what failed
     return kept, 0 if ok else 1
 
 

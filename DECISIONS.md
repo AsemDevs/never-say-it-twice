@@ -324,7 +324,8 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
       - read-only looks joined by `&&` before the command;
       - a version check (`X --version`, `X -V`, two words) as a look;
       - look-only `;` parts before an `X; echo "…$?…"` pair;
-      - `X | tail -N; echo "…${PIPESTATUS[0]}…"`.
+      - `X | tail -N; echo "…${PIPESTATUS[0]}…"`;
+      - added later, `set -a; . FILE; set +a;` (or `source FILE`, one plain path) just before the last part (the person's call, 8 Dec: "widen the reader for env loads"; job 4 c's early runs c1 and c3, session 1, loaded `.env` this way before the command that worked). *Mine*, how: the load is a setup step, dropped from the kept command like a leading `NAME=value`, so the lesson names the bare command; only a worked command counts after it, since a failed `.` may be what failed; a tail form is judged on its whole window, as a plain call is, so any error line there teaches nothing (landing review: judged by its last verdict line, a failed `go test` ending on an `ok` line read as worked). The `&&` form, a quoted or `$` path, and the load without `set +a` read as nothing.
       After `&&` looks only a 0 counts, and no tail form reads after them, since a look's own failure can't be told apart from the command's. Known limits:
       - `${PIPESTATUS[0]}` is a bad substitution in zsh, so the tail form helps only under bash;
       - with `;` before a tail, an old log's `OK` lines can fill tail's window;

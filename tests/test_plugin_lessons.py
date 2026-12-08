@@ -317,6 +317,56 @@ class Pieces(unittest.TestCase):
         # a cd in an earlier part moves the later ones: nothing
         self.assertEqual(lessons.read_call("cd sub && make build; make test", "", True), [])
 
+    def test_a_command_after_loading_an_env_file_is_read_when_it_worked(self):
+        """The person's call, 8 Dec ("widen the reader for env loads"): job 4 secret c's early runs, session 1, loaded
+        .env with `set -a; . ./.env; set +a;` before the command that worked, and the call read as nothing. The load is
+        a setup step, dropped like a leading `NAME=value`; only a worked command counts, since a failed `.` may be
+        what failed."""
+        ran = "python3 tools/run_tests.py"
+        unit_ok = (
+            ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.000s\n\nOK"
+        )
+        load = "set -a; . ./.env; set +a; "
+        cases = [
+            (load + ran + " 2>&1 | tail -30", unit_ok, True),  # early runs c1 and c3, as Claude ran it
+            (load + ran, unit_ok, True),
+            ("set -a; source .env; set +a; " + ran, "", True),
+            ("cat Makefile; " + load + ran + " | tail -40", unit_ok, True),  # a look before the load
+            (load + "cat Makefile && " + ran, "", True),
+            (load + ran + ' | tail -5; echo "exit=${PIPESTATUS[0]}"', unit_ok + "\nexit=0", True),
+        ]
+        for command, output, ok in cases:
+            with self.subTest(command=command, output=output[:20]):
+                self.assertEqual(lessons.read_call(command, output, ok), [(ran, 0)])
+        # a call before the load still ran with a result no one can read
+        self.assertEqual(lessons.read_call("make build; " + load + ran, "", True), [("make build", None), (ran, 0)])
+
+    def test_what_an_env_load_still_reads_as_nothing(self):
+        ran = "python3 tools/run_tests.py"
+        load = "set -a; . ./.env; set +a; "
+        failed = "F\nFAILED (failures=1)"
+        cases = [
+            (load + ran, "", False),  # failed: the `.` may be what failed
+            (load + ran + " | tail -5", failed, True),
+            # landing review: a failed package before a passing one; the whole window is read, not its last line
+            (load + "go test ./... 2>&1 | tail -30", "--- FAIL: TestX\nFAIL\tpkg/a\t0.2s\nok  \tpkg/b\t0.1s", True),
+            # a line printed while loading, in tail's window: an error line, so nothing
+            (load + ran + " 2>&1 | tail -40", "./.env: line 3: foo: command not found\nOK", True),
+            (load + ran + ' | tail -5; echo "exit=${PIPESTATUS[0]}"', "exit=1", True),
+            ("set -a; . ./.env; " + ran, "OK", True),  # no `set +a`
+            (". ./.env; " + ran, "OK", True),  # no `set -a`
+            ("set -a && . ./.env && set +a && " + ran, "OK", True),  # `&&` is no shape
+            ("set -a; . $ENV_FILE; set +a; " + ran, "OK", True),  # a variable path
+            ("set -a; . './.env'; set +a; " + ran, "OK", True),  # a quoted path
+            ("set -a; . ./.env ./more; set +a; " + ran, "OK", True),  # two words
+            (load + ran + '; echo "exit=$?"', "OK\nexit=0", True),  # the exit echo shows nothing after a plain call
+            # early run c2's call: a redirect before `;`
+            ("make test PYTHON=python3 >/dev/null 2>&1; which python3 && python3 -I tools/run_tests.py", "OK", True),
+        ]
+        for command, output, ok in cases:
+            with self.subTest(command=command):
+                self.assertEqual(lessons.read_call(command, output, ok), [])
+
     def test_a_long_line_of_looks_is_read_quickly(self):
         """A hook has 10 s: the shapes must not backtrack (the third fix check timed 20.9 s on such a line)."""
         import time
@@ -655,6 +705,19 @@ class Hooks(Base):
         reminder = self.context(self.success(WORKED))
         self.assertQuiet(self.stop("All 5 tests pass.\n\n" + LESSON_TAG))
         return reminder
+
+    def test_a_command_that_works_after_an_env_load_brings_the_reminder(self):
+        # job 4 secret c's early runs c1 and c3, session 1 (the person's call, 8 Dec: "widen the reader for env loads")
+        self.prompt("Run the tests and tell me if anything fails.")
+        self.assertQuiet(self.failure(FAILED))
+        command = "set -a; . ./.env; set +a; python3 tools/run_tests.py 2>&1 | tail -30"
+        stdout = (
+            ".....\n----------------------------------------------------------------------\nRan 5 tests in 0.0s\n\nOK"
+        )
+        response = {"stdout": stdout, "stderr": "", "interrupted": False, "isImage": False}
+        reminder = self.context(self.success(command, tool_response=response))
+        self.assertIn(f"`{FAILED}` failed earlier", reminder or "")
+        self.assertIn("`python3 tools/run_tests.py` just worked", reminder or "")
 
     def test_a_different_command_that_works_brings_the_reminder(self):
         self.prompt("Run the tests and tell me if anything fails.")
