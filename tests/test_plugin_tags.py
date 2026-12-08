@@ -465,6 +465,76 @@ class WhyInsideTheOpeningTag(unittest.TestCase):
         self.assertNotIn("Zq9pLm4secretish", reason)
 
 
+class QuoteInsideAValue(unittest.TestCase):
+    """A double-quoted value that holds a double quote ends early, and the tag is refused naming that, not "no
+    closing </nsit>" (the Haiku smoke runs, 8 Dec: job 2 expiry b's first tag, whose anchor quoted an f-string)."""
+
+    REASON = "malformed tag: a value in double quotes holds a double quote, which ends it early"
+
+    def reason(self, reply):
+        adds, rejects = tags.parse(reply)
+        self.assertEqual(adds, [])
+        self.assertEqual(len(rejects), 1, rejects)
+        return rejects[0]["reason"]
+
+    def test_haikus_tags_as_written(self):
+        for reply in (
+            (
+                '<nsit add scope="shop/orders.py" until="the cut-over" anchor="shop/orders.py::return get_json('
+                'f"/legacy/orders/{order_id}")">Order calls go to /legacy/orders/ | why: not live yet</nsit>'
+            ),
+            (
+                '<nsit add scope="shop/orders.py" until="branch-merged:new-orders" anchor="shop/orders.py::'
+                'ORDERS_PATH = "/legacy/orders"">Order calls use /legacy/orders | why: not live yet</nsit>'
+            ),
+            '<nsit replace="r1" scope="shop/**" anchor="a.py::X = "1"">Use /legacy | why: y</nsit>',
+        ):
+            with self.subTest(reply=reply):
+                self.assertTrue(self.reason("Done.\n\n" + reply).startswith(self.REASON))
+
+    def test_the_way_out_parses(self):
+        for reply in (
+            '<nsit add scope="shop/**" anchor=\'shop/x.py::get_json(f"/a")\'>Use /a | why: b</nsit>',
+            '<nsit add scope="shop/**" anchor="shop/x.py::get_json(f\'/a\')">Use /a | why: b</nsit>',
+        ):
+            with self.subTest(reply=reply):
+                adds, rejects = tags.parse("Done.\n\n" + reply)
+                self.assertEqual((len(adds), rejects), (1, []))
+
+    def test_quotes_in_the_rule_text_are_the_rules_own(self):
+        adds, rejects = tags.parse('Done.\n\n<nsit add scope="shop/**">Write "full" paths, x="1"y | why: b</nsit>')
+        self.assertEqual((len(adds), rejects), (1, []))
+        # a tag refused for another reason keeps that reason, though its rule text holds a quoted value
+        reason = self.reason('Done.\n\n<nsit add scope="*">Set x="1"y | why: b')
+        self.assertTrue(reason.startswith("malformed tag: no closing </nsit>"), reason)
+
+    def test_other_mistakes_keep_their_own_reason(self):
+        # the unit's review, round 1: a double quote inside a single-quoted value, two values with no space between
+        # them, rule text after an opening tag with no >, and an unknown verb are not this mistake
+        for reply, start in (
+            (
+                '<nsit add scope="shop/**" anchor=\'shop/x.py::get_json(path="/a")\'>Use /a | why: b',
+                "malformed tag: no closing </nsit>",
+            ),
+            ('<nsit add scope="shop/**" anchor=\'shop/x.py::get_json(path="/a")\'>', "malformed tag: no closing"),
+            (
+                '<nsit add scope="shop/**" anchor=\'f(x="1")\' bogus>Use /a | why: b</nsit>',
+                'malformed tag: the opening tag holds something other than name="value" attributes',
+            ),
+            ('<nsit add scope="a"until="b">Use /a | why: b', "malformed tag: no closing </nsit>"),
+            ('<nsit add scope="a" Set x="1"y | why: b</nsit>', "malformed tag: the opening tag has no >"),
+            ('<nsit foo scope="a"b">x</nsit>', "malformed tag: the tag names no add, end, guard or replace"),
+        ):
+            with self.subTest(reply=reply):
+                reason = self.reason("Done.\n\n" + reply)
+                self.assertTrue(reason.startswith(start), reason)
+
+    def test_a_guard_tags_check_is_told_too(self):
+        reason = self.reason('Done.\n\n<nsit guard="r5" check="print("x")">Edit(a.py)</nsit>')
+        self.assertTrue(reason.startswith(self.REASON), reason)
+        self.assertIn("name='…'", reason)
+
+
 class Reject(unittest.TestCase):
     def assertRejected(self, reply):
         adds, rejects = tags.parse(reply)

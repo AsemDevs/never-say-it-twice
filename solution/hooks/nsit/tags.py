@@ -74,6 +74,41 @@ _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
+# the opening tag read one attribute at a time: a first bare word (the verb), then name= and a quoted value each
+_OPEN_WORD = re.compile(r"\s*\w+(?=[\s>]|$)")
+_OPEN_NAME = re.compile(r"\s*\w+\s*=\s*")
+_NEXT_NAME = re.compile(r"\w+\s*=")
+
+
+def _quote_in_value(reply, start):
+    """True when the opening tag at `start`, read attribute by attribute as the parser reads it, has a double-quoted
+    value cut short by a double quote inside it: right after the closing quote comes more text, not a space, a `>`
+    or the next name=. A single-quoted value is skipped whole, and the reading stops at the first `>` outside a
+    value or at anything that isn't an attribute, so rule text after the opening tag is never read."""
+    i = start + len("<nsit")
+    word = _OPEN_WORD.match(reply, i)  # the verb, when it is a bare word; no other bare word is read
+    if word:
+        i = word.end()
+    while i < len(reply):
+        name = _OPEN_NAME.match(reply, i)
+        if not name:
+            return False
+        i = name.end()
+        quote = reply[i : i + 1]
+        if quote not in ("'", '"'):
+            return False
+        end = reply.find(quote, i + 1)
+        if end < 0:
+            return False
+        i = end + 1
+        rest = reply[i:]
+        if quote == '"' and rest and not (rest[0].isspace() or rest.startswith((">", "/>")) or _NEXT_NAME.match(rest)):
+            return True
+        if rest.startswith((">", "/>")):
+            return False
+    return False
+
+
 # one space inside a folder or file name is fine (`Assets/My Scripts/**`); never at a name's
 # start or end, never two, never a tab or a newline
 _GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+(?: [^\s\"'\\`<>|]+)*$")
@@ -239,6 +274,11 @@ def _malformed(reply, start):
         problem = "an end is written with the id of a kept rule"
     elif verb not in ("add", "end", "replace", "guard", "scope", "task", "moment", "rule"):
         problem = "the tag names no add, end, guard or replace"
+    elif _quote_in_value(reply, start):
+        problem = (
+            "a value in double quotes holds a double quote, which ends it early; put that value in single quotes "
+            "(name='…') or use single quotes inside it"
+        )
     elif close is None:
         problem = "no closing </nsit>"
     elif ">" not in reply[start : close.start()]:
