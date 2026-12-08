@@ -1,6 +1,6 @@
-"""Nomination (DECISIONS §5, §11): a cheap word list spots a possible correction or lasting preference, and the
-hook adds one reminder line. A false hit costs only that line; Claude decides. Also the excerpt (§6): the part
-of the prompt quoted as the rule's source.
+"""Nomination (DECISIONS §5, §11): the hook adds the reminder to every prompt; a cheap word list spots a possible
+correction or lasting preference, which marks the turn nominated, so the Stop hook may insist. Claude decides. Also
+the excerpt (§6): the part of the prompt quoted as the rule's source.
 """
 
 import re

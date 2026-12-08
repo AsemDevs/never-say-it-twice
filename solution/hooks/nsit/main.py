@@ -2,7 +2,8 @@
 
 - SessionStart: the `moment="start"` rules as context (job 3).
 - UserPromptSubmit: saves the prompt's excerpt (§6), the date and the prompt_id as this session's note in the
-  plugin data folder, and prints the reminder as plain-text context when the prompt may hold a correction (§5).
+  plugin data folder, and prints the reminder as plain-text context on every prompt; the word list marks the note
+  `nominated`, which decides when Stop insists (§5).
   A line `nsit allow rN` records a one-use grant for that guarded rule (§13). A task rule whose cue words the
   prompt holds comes in as context (job 3).
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (§12), or would change the plugin's
@@ -227,9 +228,10 @@ def on_prompt(payload):
         store.write_file(path, json.dumps(note) + "\n")
     except OSError as e:
         raise Skip(f"could not save the prompt note: {e}")
-    # Only with a saved note: without one, a tag Claude adds couldn't be kept.
-    if not nominate.hits(prompt):
-        return None
+    # Only with a saved note: without one, a tag Claude adds couldn't be kept. On every message, the word list only
+    # sets `nominated`, which decides when the Stop hook insists (the person's call, 8 Dec: "send the reminder on
+    # every message, the word list only decides when to insist at stop"; in real sessions it kept 22 of 30
+    # corrections and 0 of 12 plain requests, where widening the word list kept 10 of 30).
     root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
     return "\n".join([nominate.reminder(prompt, has_rules=_has_rules(root))] + about)
 
@@ -695,8 +697,8 @@ def _no_tag(payload, event, rejects):
         return _twice_ask(_project_root(payload), unguarded[0])
     # Only a tag tried and not kept is asked about (the person's call, 8 Dec: the ask fired on plain requests and
     # after "nothing to keep"). In the recorded runs, a block after a reply with no tag in it never kept a rule (31
-    # of 31, Sonnet and Haiku); every rule the ask saved came after a broken or refused tag. The reminder still goes
-    # out on every nominated prompt.
+    # of 31, Sonnet and Haiku); every rule the ask saved came after a broken or refused tag. The reminder goes out on
+    # every prompt (the person's call, 8 Dec).
     reply = payload.get("last_assistant_message") or ""
     if not rejects and "<nsit" not in reply.lower() and not _earlier_tag(payload):
         log(event, "no tag in a nominated turn and none tried; not asked")
@@ -1139,10 +1141,19 @@ def on_stop(payload, event, kept=None):
             )
         if r.get("duplicate_of") and note.get("nominated") is True and r["duplicate_of"] not in restated:
             restated.append(r["duplicate_of"])  # said again: its second correction (job 5)
-        told = r.get("conflicts") or r.get("guarded") or r.get("duplicate_of") in restated
+        # an exact repeat of a kept rule or a hand-written line is only logged: the reminder goes on every message,
+        # so Claude re-tags rules it has in context (review). Any other duplicate is told back, never asked to be
+        # written again, which invited a reworded copy past the dedupe (landing review, reminder unit)
+        told = r.get("conflicts") or r.get("guarded") or r.get("repeat") or r.get("duplicate_of") in restated
         if not r["ok"] and not told and not (r["reason"] or "").startswith(_NOT_THE_TAGS):
             # every other refusal is told back once, so a tag is never dropped silently (the person's call, 8 Dec)
-            asks.append(f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}")
+            if "repeat" in r:
+                asks.append(
+                    f"never-say-it-twice: your tag kept nothing new: {r['reason']}. If it is the same rule, there is "
+                    "nothing to do; if it says something that rule doesn't, say how in one line."
+                )
+            else:
+                asks.append(f"never-say-it-twice: your tag was refused: {r['reason']}. {nominate.RETRY}")
     asks.extend(_twice_ask(root, rid) for rid in _unguarded(root, restated))
     turn_kept = this_turn + [r["id"] for r in results if r["ok"] and r["id"] not in this_turn]
     if restated != list(note.get("restated") or []) or turn_kept != this_turn:

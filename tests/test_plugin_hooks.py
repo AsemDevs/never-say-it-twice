@@ -131,10 +131,77 @@ class Prompt(Base):
         self.assertEqual(code, 0)
         self.assertEqual(out.strip(), nominate.REMINDER)
 
-    def test_a_non_hit_prints_nothing_but_still_saves_the_excerpt(self):
-        result = self.prompt("Add a function that lists the users.")
-        self.assertQuiet(result)
+    def test_every_message_gets_the_reminder_and_the_word_list_only_marks_it_nominated(self):
+        # the person's call, 8 Dec: "send the reminder on every message, the word list only decides when to insist
+        # at stop" (measured in real sessions: 22 of 30 corrections kept, 0 of 12 plain requests)
+        for prompt in ("one correction: tests go in tests/unit", "dates are stored in UTC", "fix the typo"):
+            with self.subTest(prompt=prompt):
+                code, out, _ = self.prompt(prompt)
+                self.assertEqual((code, out.strip()), (0, nominate.REMINDER))
+                self.assertFalse(self.note()["nominated"])
+        self.prompt("No, use pnpm, not npm.")
+        self.assertTrue(self.note()["nominated"])
+
+    def test_a_plain_request_still_saves_the_excerpt_and_no_backstop_asks(self):
+        self.prompt("Add a function that lists the users.")
         self.assertEqual(self.note()["excerpt"], "Add a function that lists the users.")
+        self.assertFalse(self.note()["nominated"])
+        self.assertQuiet(self.stop("Added list_users()."))
+
+    def test_a_kept_rule_tagged_again_in_a_plain_turn_is_no_block(self):
+        # review (reminder on every message): the duplicate fell to "your tag was refused … end this reply with it
+        # again, fixed", an extra turn that invites a reworded copy past the dedupe
+        tag = '<nsit add scope="*">Dates are stored in UTC | why: the person said so</nsit>'
+        self.prompt("dates are stored in UTC")
+        self.assertQuiet(self.stop("Noted.\n" + tag))
+        self.prompt("dates are stored in UTC", prompt_id="p2")
+        self.assertQuiet(self.stop("Noted.\n" + tag, prompt_id="p2"))
+        self.assertIn("duplicate of r1", self.log())
+
+    def test_a_line_already_in_claude_md_tagged_in_a_plain_turn_is_no_block(self):
+        # landing review (reminder unit): "already said in CLAUDE.md line N" carries no duplicate_of and still blocked
+        with open(os.path.join(self.project, "CLAUDE.md"), "w", encoding="utf-8") as f:
+            f.write("# Project\n\n- Use pnpm, never npm\n")
+        self.prompt("fix the typo in the README")
+        self.assertQuiet(self.stop('Fixed.\n<nsit add scope="*">Use pnpm, never npm | why: the project says so</nsit>'))
+        self.assertIn("already said in CLAUDE.md", self.log())
+
+    def told_back(self, first, second):
+        self.prompt("No, keep it that way from now on.")
+        self.assertQuiet(self.stop("Noted.\n" + first))
+        self.prompt("fix the typo in the README", prompt_id="p2")
+        out = self.stop("Fixed.\n" + second, prompt_id="p2")[1]
+        reason = json.loads(out)["reason"]
+        self.assertIn("kept nothing new", reason)
+        self.assertNotIn("again, fixed", reason)  # never invites a reworded copy
+        return reason
+
+    def test_the_same_words_for_another_scope_are_told_back_not_lost(self):
+        # landing review (reminder unit): a new rule read as a duplicate was dropped silently in a plain turn
+        rule = "Dates are stored in UTC | why: the person said so"
+        reason = self.told_back(
+            f'<nsit add scope="src/db/**">{rule}</nsit>', f'<nsit add scope="src/api/**">{rule}</nsit>'
+        )
+        self.assertIn("duplicate of r1", reason)
+
+    def test_the_same_words_with_another_moment_or_task_are_told_back(self):
+        # landing fix check (reminder unit r2): `repeat` checked the scope only, and a task or moment rule reads as
+        # scope "*", so widening a push-only rule to always-on was only logged
+        rule = "Run make test before you finish | why: the person said so"
+        reason = self.told_back(
+            f'<nsit add moment="Bash(git push*)">{rule}</nsit>', f'<nsit add scope="*">{rule}</nsit>'
+        )
+        self.assertIn("duplicate of r1", reason)
+
+    def test_the_same_words_without_their_task_are_told_back(self):
+        rule = "Run the smoke tests first | why: the person said so"
+        reason = self.told_back(f'<nsit add task="deploy, release">{rule}</nsit>', f'<nsit add scope="*">{rule}</nsit>')
+        self.assertIn("duplicate of r1", reason)
+
+    def test_a_rule_with_more_words_read_as_a_duplicate_is_told_back(self):
+        first = '<nsit add scope="*">Run the tests with make test | why: the person said so</nsit>'
+        second = '<nsit add moment="Bash(git push*)">Run the tests with make test before every push | why: x</nsit>'
+        self.assertIn("duplicate of r1", self.told_back(first, second))
 
     def test_a_curly_apostrophe_works_in_the_c_locale(self):
         self.env["LC_ALL"] = "C"

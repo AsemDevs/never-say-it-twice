@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 import plugin_support as ps
-from nsit import lessons, store
+from nsit import lessons, nominate, store
 from test_plugin_hooks import Base
 
 FAILED = "make test"
@@ -700,7 +700,8 @@ class Hooks(Base):
 
     def learn(self):
         """Session 1: make test fails, python3 -m unittest works, Claude closes with the lesson tag."""
-        self.assertQuiet(self.prompt("Run the tests and tell me if anything fails."))
+        # the reminder goes on every message (the person's call, 8 Dec); this one isn't nominated
+        self.assertEqual(self.prompt("Run the tests and tell me if anything fails.")[1].strip(), nominate.REMINDER)
         self.assertQuiet(self.failure(FAILED))
         reminder = self.context(self.success(WORKED))
         self.assertQuiet(self.stop("All 5 tests pass.\n\n" + LESSON_TAG))

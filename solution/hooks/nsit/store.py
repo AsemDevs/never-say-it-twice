@@ -409,7 +409,9 @@ def _clean_check(text, globs, live, replace, lines, apart=None, root=None, files
             continue
         verdict = dedupe.compare(text, r["text"])
         if verdict == "duplicate":
-            return f"duplicate of {r['id']}", {"duplicate_of": r["id"]}
+            # `repeat`: the same words and scope; any other duplicate is told back (landing review, reminder unit)
+            repeat = normalise(text) == normalise(r["text"]) and sorted(r["scope"]) == sorted(globs)
+            return f"duplicate of {r['id']}", {"duplicate_of": r["id"], "repeat": repeat}
         if verdict == "contradicts" and r["id"] != apart:
             said = _flat(r["text"])[:120]
             reason = (
@@ -424,7 +426,7 @@ def _clean_check(text, globs, live, replace, lines, apart=None, root=None, files
     for rel, n, line in lines:
         verdict = dedupe.compare(text, line)
         if verdict == "duplicate":
-            return f"already said in {rel} line {n}", {}
+            return f"already said in {rel} line {n}", {"repeat": normalise(text) == normalise(line.lstrip("-* "))}
         if verdict == "contradicts" and overrides is None:
             covers = covers_the_project(root, globs, files) if covers is None else covers
             if covers:
@@ -545,11 +547,22 @@ def add(root, items, today, who=None, files=None):
             copy_of = seen[normalise(text)]
             reason = f"duplicate of {copy_of or 'an existing rule'}"
             fields = {"duplicate_of": copy_of} if copy_of else {}
+            # an exact repeat: the same words, and for a kept rule the same scope (landing review, reminder unit)
+            same = [r for r in live if r["id"] == copy_of]
+            fields["repeat"] = not copy_of or bool(same and sorted(same[0]["scope"]) == sorted(globs))
         if not reason:
             apart = it.get("apart") if isinstance(it.get("apart"), str) else None
             reason, fields = _clean_check(text, globs, live, replace, lines, apart, root, files)
         # checked here too; a task in one folder stays in that folder's file (it already applies only there)
         cues = tags.cues(", ".join(it["task"])) if isinstance(it.get("task"), list) else None
+        if fields.get("repeat") and fields.get("duplicate_of"):
+            # a task or moment rule reads as scope "*": a repeat also has the kept rule's task and moment, or widening
+            # a push-only rule to always-on was only logged (landing fix check, reminder unit r2)
+            kept_as = state["rules"].get(fields["duplicate_of"])
+            kept_as = kept_as if isinstance(kept_as, dict) else {}
+            fields["repeat"] = (kept_as.get("task") or None) == (cues or None) and (kept_as.get("moment") or None) == (
+                when or None
+            )
         if not reason:
             globs = [scrub.scrub(g, bare=False) for g in globs]  # a glob is a path: never redacted out of its scope
             task_rule = bool(cues or when) and globs == ["*"]

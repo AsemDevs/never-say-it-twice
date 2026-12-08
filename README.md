@@ -19,7 +19,7 @@ It's built entirely from hooks. It calls no model and makes no network calls (se
 
 ### Remembering a correction (job 1)
 
-1. **You say something that sounds like a correction or a lasting preference.** A cheap word list (*no, don't, instead, always, never, because, from now on* and similar) spots it, and the `UserPromptSubmit` hook adds one line of context asking Claude to close its reply with a tag if the remark is worth keeping. It also saves a short, scrubbed excerpt of what you said.
+1. **You say something.** On every message, the `UserPromptSubmit` hook adds a short reminder asking Claude to close its reply with a tag if the message corrects how work is done or states a lasting preference, and to add none for a plain request. A cheap word list (*no, don't, instead, always, never, because, from now on* and similar) marks the messages that sound like a correction: only those can make the Stop hook insist. The hook also saves a short, scrubbed excerpt of what you said.
 2. **Claude decides.** If the remark is worth keeping, it ends its reply with a tag such as:
 
    ```
@@ -173,10 +173,10 @@ The plugin makes no network calls and no model calls of its own. Its hook script
 ## Known limits
 
 - **The tag shows in the reply** as a raw `<nsit add …>` line. A short "kept: …" receipt is planned. It has to stay at the very end of the reply: a tag followed by more text is refused, so a tag merely quoted from a file can't plant a rule. One exception: an unfinished tag on the reply's last line, after a good one (`…</nsit>` then `<nsit>the rule | why: …` with no close), counts as closing the reply, so the good tag is kept and the unfinished one is told back.
-- **The word list is fixed**, so a correction phrased without any of its words isn't picked up. On a fresh set written blind it caught 15 of the 20 corrections its words weren't chosen from (16 counting one phrase that wasn't chosen blind), and 2 of 20 plain tasks set it off (that costs one reminder line, and Claude decides).
+- **Claude decides what to keep.** The reminder goes out on every message, so a correction in any words can be kept, but only if Claude reads it as one. In real sessions on a scratch copy (the person's measure, 8 Dec), 22 of 30 corrections were kept and 0 of 12 plain requests. The word list only decides when the Stop hook insists, and a correction phrased without its words gets no second ask.
 - **If Claude tried a tag that couldn't be kept, the stop is blocked once with the ask again** when the word list flagged that turn, at the cost of one short extra turn. A reply with no tag at all, in the reply or earlier in the turn, isn't asked again: in every recorded run that ask kept no rule after such a reply, and it fired on plain requests. The one exception is a rule said a second time, whose guard is still asked for. If Claude still adds none, nothing is kept. What else is told back, once, at the turn's first stop:
   - when no tag closes the reply: a tag followed by more text, with that reason. A tag written in an earlier message of the turn (before its tool calls) is named as misplaced in a turn the word list didn't flag; in a flagged turn it gets the plain ask again;
-  - a closing `add` tag the store refuses, with its reason, except four: an unusable date, no source, and a lesson with no command, which come from the plugin's own record, and a repeat of a rule that already has a guard;
+  - a closing `add` tag the store refuses, with its reason, except four: an unusable date, no source, and a lesson with no command, which come from the plugin's own record, and a repeat of a kept rule, which is only logged (a rule said again in correction words still gets its guard ask);
   - any other tag among the closing tags that can't be read (a malformed one, a refused `guard` or `end` tag), with its reason and the right form, also when another closing tag was kept; when no tag was kept, every distinct reason is told;
   - **only logged:** a tag earlier in the reply, before the closing tags, when a closing tag was read. A new shape there (`<nsit>`, `<nsit-add>`, another verb) is plain text.
 

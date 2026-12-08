@@ -175,9 +175,24 @@ Doc pages used:
   - Claude, which has the context, decides and writes the tag.
   - The script validates fields, scrubs secrets, dedupes, checks caps and picks the file.
 - **Reminder in the same turn:** the nominating hook adds one short line of context asking Claude to close with a tag if this is worth keeping. `UserPromptSubmit` does this for remarks, `PostToolUse` for a failed command followed by one that worked. When the person's words forbid changing files or running a command, the reminder also asks for a `guard` (§12).
+- **On every message** (*the person's call*, 8 Dec: "send the reminder on every message, the word list only decides when to insist at stop"):
+  - `UserPromptSubmit` adds the reminder to every prompt. The word list only sets `nominated`, which decides when the Stop hook insists (the backstop below) and when a prompt is compared with kept rules as said again (job 5).
+  - **Why:** a correction in words the list misses ("one correction: tests go in tests/unit", "dates are stored in UTC", "heads up, this repo is on pnpm") got no reminder, so Claude added no tag.
+  - **The person's measure,** in real sessions on a scratch copy: this kept 22 of 30 corrections and 0 of 12 plain requests. Widening the word list instead kept 10 of 30; that patch was dropped.
+  - **Bar:** plain tasks keep nothing in real sessions. The reminder's lean already says a plain request with no correction or preference gets no tag.
+  - **Cost:** the reminder's few lines on every prompt.
+  - **Duplicates** (review and landing review, 8 Dec): with a reminder on every prompt, Claude may tag a rule it already has in context.
+    - An exact repeat is only logged: the same words, scope, task and moment as a kept rule, or the same words as a hand-written line (the store marks it `repeat`). A task or moment rule reads as scope `*`, so the task and moment are checked from `state.json` (landing fix check, round 3).
+    - Any other duplicate is told back once as "your tag kept nothing new: …; if it says something that rule doesn't, say how in one line". Examples are the same words for another scope, or a rule read as a duplicate because its words are a subset. It is never told "end this reply with it again, fixed", which cost an extra turn and invited a reworded copy past the dedupe.
+    - A nominated restatement still gets job 5's guard ask.
+  - **Proof on this patch** (screen run 4, 8 Dec, Sonnet 5.5): the person's three examples kept three rules, and six plain turns kept nothing (a typo fix, a docstring, a question, a rename, a new test, "thanks").
+  - **Known limits:**
+    - a correction in a plain turn is quoted from the prompt's start, cut at 200 characters, so a long task before it can leave it out of the rule's `said` line;
+    - job 5 b's turn 4 (a plain request after the rule is settled) now gets the reminder too, so a tag there would fail its no-growth check. Only a run can show it;
+    - a `replace` whose new text is an exact repeat of another kept rule with the same scope is only logged: the old rule stays, with nothing said (fix check). Any other duplicate there is told back.
 - **Backstop:** if a turn was nominated and the final reply has no tag, the Stop hook blocks the stop **once**, guarded by `stop_hook_active`. That costs one short extra turn, and only when Claude tried a tag that wasn't kept (below). Built 7 Dec with job 3's reminder change (*the person's call*; details *mine*):
   - the prompt note records `nominated`; the block needs this turn's note (same `prompt_id`), nominated, and a reply that kept no add or guard tag;
-  - **only a tag tried and not kept** (*the person's call*, 8 Dec: "the stop text fires too much on a real project … cut that down without losing real corrections"): a reply with no `<nsit` in it, no refused tag and no `<nsit` in an earlier message of the turn is not asked (any `<nsit` counts, broken shapes too: landing review, 8 Dec). The ask for a rule said a second time (job 5) still goes out with no tag. In every recorded run, 31 blocks after such a reply (23 Sonnet, 8 Haiku) kept no rule; all 19 rules the backstop saved came after a broken or refused tag. The reminder still goes out on every nominated prompt;
+  - **only a tag tried and not kept** (*the person's call*, 8 Dec: "the stop text fires too much on a real project … cut that down without losing real corrections"): a reply with no `<nsit` in it, no refused tag and no `<nsit` in an earlier message of the turn is not asked (any `<nsit` counts, broken shapes too: landing review, 8 Dec). The ask for a rule said a second time (job 5) still goes out with no tag. In every recorded run, 31 blocks after such a reply (23 Sonnet, 8 Haiku) kept no rule; all 19 rules the backstop saved came after a broken or refused tag. The reminder goes out on every prompt (below); a tag that only repeats a kept rule is never asked to be written again;
   - its ask repeats the tag's form and the lean below, adds the guard ask when the turn's words forbid (§12), names a refused tag's reason (a malformed tag, a scope, a tag not at the end), and offers "if there is nothing to keep, say so in one line";
   - it never meets the missing-guard ask in one Stop: that one needs a rule kept this turn. `moment="stop"` (job 3) has to merge into the same single block.
   - tested (job 3's probe, 7 Dec, Haiku): the Stop after a block carries the same `prompt_id` as the blocked one, so its tags find the turn's note.
@@ -256,8 +271,8 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
   - **Job 2 e** (*the person's call*, 7 Dec: "yes job 2 e scenario. no f"): a real merge commit between sessions 2 and 3, graded on the plugin's own retire reason, so ending by tag doesn't pass. A fast-forward is covered by the unit tests only. How the harness and grader do it: `evals/README.md`.
 - **How Claude ends a rule:** `<nsit end="rN"></nsit>` closing the reply, in the form the ask line teaches. The turn's excerpt becomes the why in `retired.md`.
   - **A guarded rule ends by tag only when that turn's prompt names its id** (*the person's call*, 7 Dec: "yes guarded end by id"), so Claude's word alone never disarms a guard. The id is checked against the prompt note's word digests (job 4's `prompt_marks`), never its text.
-- **The end ask** (*mine*, from job 2's review): once a rule has been kept (`state.json` exists), a nominated prompt's reminder also says how to end one, and where to read its id (the `<!-- nsit:rN -->` line under it), since §8 hides ids when rule files load. Without it, only a rule with an ask line could be ended by saying so. A fresh project's reminder is unchanged.
-- **A tag written partway through a turn** (before a tool call) isn't read, as only the tags closing the reply are (§4). Seen in job 2 b: the rule stayed while Claude said it had ended it. Reading them is its own unit after job 2 (*the person's call*, 7 Dec: "yes read mid-turn tags"). The end ask goes on every prompt once a rule exists in that same unit (*the person's call*, 7 Dec), since an end said without a correction word ("the release freeze is over") isn't nominated and gets no reminder.
+- **The end ask** (*mine*, from job 2's review): once a rule has been kept (`state.json` exists), the reminder also says how to end one, and where to read its id (the `<!-- nsit:rN -->` line under it), since §8 hides ids when rule files load. Without it, only a rule with an ask line could be ended by saying so. A fresh project's reminder is unchanged.
+- **A tag written partway through a turn** (before a tool call) isn't read, as only the tags closing the reply are (§4). Seen in job 2 b: the rule stayed while Claude said it had ended it. Reading them is its own unit after job 2 (*the person's call*, 7 Dec: "yes read mid-turn tags"). The end ask goes on every prompt once a rule exists in that same unit (*the person's call*, 7 Dec), since an end said without a correction word ("the release freeze is over") wasn't nominated and got no reminder. Since 8 Dec every prompt gets the reminder (§5).
 - **The ask for an end** (*mine*): the reminder adds the `until`/`anchor` ask only when the prompt has a duration word (until, while, for now, once, temporary …), so every other job's reminder is unchanged. Measured on the three blind sets (*the person's call*, "yes measure lasts words, on the existing blind set"): 3 of 150 get it, one a real "until the rewrite ships", two false hits. The sets hold no other rule that ends, so this says nothing about how many real ends it catches (`tests/test_plugin_lasts_blind.py`).
 - **Checked as kept** (*mine*): an anchor is kept only when it is in the code now, and an end that has already come is left off, or the next session start would retire a fresh rule.
 - **An anchor gone after an Edit or Write** (*mine*) only brings a context line; the rule retires at the next session start, where every ending is decided.
@@ -281,7 +296,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 
 - **Choice:**
   - A broad, cheap word list in `UserPromptSubmit`: no, don't, instead, we use, actually, stop, always, never, until, because, and similar.
-  - A false hit costs only the one reminder line, and Claude decides.
+  - A false hit costs nothing in the reminder, which goes on every prompt since 8 Dec (§5); it only lets the Stop hook insist, and Claude decides.
   - One-off remarks ("just for now", "for this task") are dropped, or kept with an expiry.
 - **Not used:** treating a denied tool call as a correction. In the strictest mode every call that isn't allowed is denied, so that signal is mostly noise.
 
@@ -520,7 +535,7 @@ Applies when working on files matching `src/api/**`. Kept by never-say-it-twice.
 
 **Cost:**
 - No extra model calls.
-- Context is added only when a nomination fires, at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons. Added with job 3: a task rule when a prompt holds its cue words, and a moment rule at its moment. Planned (7 Dec, `notes/spec.md`), not built yet: extension 3's notice after an edit.
+- Context is added on every prompt (the reminder, since 8 Dec, §5), at session start (pending proposals, "ask" items, rules learned last session) and in deny reasons. Added with job 3: a task rule when a prompt holds its cue words, and a moment rule at its moment. Planned (7 Dec, `notes/spec.md`), not built yet: extension 3's notice after an edit.
 - Scoped rules cost tokens only where they apply.
 
 ## 17. Hook language — *agreed, with conditions*
@@ -779,7 +794,7 @@ The working rules are in [CLAUDE.md](CLAUDE.md). The test and harness notes are 
   - `hooks.json` with `UserPromptSubmit` and `Stop` only;
   - the launcher with the timed `python3 -c ''` check, uncached (§17);
   - the entry point that never blocks;
-  - an excerpt saved on every prompt, with the reminder line on a word hit (§5, §6, §11);
+  - an excerpt saved on every prompt, with the reminder line on a word hit (§5, §6, §11; since 8 Dec the reminder goes on every prompt);
   - Stop parsing `add` tags and writing the §8 format, once per turn;
   - `state.json` storing `until`, `anchor` and `guard` raw, unchecked and unused until a later slice needs them;
   - the full scrubber (§15);
