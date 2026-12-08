@@ -6,7 +6,7 @@ import json
 import os
 
 import plugin_support as ps
-from nsit import nominate, store, tags
+from nsit import store, tags
 from test_plugin_hooks import Base
 
 RULE = "Run python3 tools/lint_docs.py before finishing any change"
@@ -131,8 +131,9 @@ class Hooks(Base):
         self.keep()
         self.prompt("No, don't do it that way, use the helper instead.", prompt_id="p2")
         self.pretool()
-        reason = self.blocked(self.stop("Switched to the helper.", prompt_id="p2"))
-        self.assertIn(nominate.no_tag_ask(False), reason)
+        broken = 'Switched to the helper.\n\n<nsit add scope="*">Use the helper | why: x'
+        reason = self.blocked(self.stop(broken, prompt_id="p2"))
+        self.assertIn("your reply kept no rule", reason)
         self.assertIn(f"Rule r1: {RULE}", reason)
 
     def test_a_rule_deleted_from_tasks_md_stops_nothing(self):

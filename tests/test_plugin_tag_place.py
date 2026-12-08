@@ -10,6 +10,7 @@ import plugin_support  # noqa: F401  (import path)
 from test_plugin_hooks import Base
 
 PLAIN = "The redesign shipped last week. Add a dark mode toggle to the settings page."  # no correction words
+FLAGGED = "No, use retryFetch here, because plain fetch skips the auth refresh."
 END = '<nsit end="r1"></nsit>'
 ADD = '<nsit add scope="src/api/**">Use retryFetch for every API call | why: plain fetch skips the auth refresh</nsit>'
 
@@ -113,6 +114,36 @@ class TagPlace(Base):
         with open(os.path.join(self.tmp, "t.jsonl"), encoding="utf-8") as f:
             self.assertIn(" ", f.read())  # written raw, as JSON.stringify does
         self.assertQuiet(self.stop("Done: added the toggle."))
+
+    def earlier(self, prompt, tag):
+        self.prompt(prompt)
+        use, result = self.tool_turn()
+        self.transcript(self.user(prompt), self.said(self.text(tag), use), result, self.said(self.text("Done.")))
+        code, out, _ = self.stop("Done.")
+        self.assertEqual(code, 0)
+        return json.loads(out)["reason"] if out.strip() else None
+
+    def test_a_broken_tag_before_the_tool_calls_in_a_flagged_turn_gets_the_ask(self):
+        """Landing review, 8 Dec: with the ask only for a tried tag, a broken earlier tag the strict check couldn't see was
+        dropped silently in a flagged turn."""
+        broken = "<nsit add scope=src/api/**>Use retryFetch for API calls | why: auth refresh</nsit>"
+        reason = self.earlier(FLAGGED, broken)
+        self.assertIn("your reply kept no rule", reason or "")
+        self.assertIn("no tag in a nominated turn; asked once", self.log())
+
+    def test_a_well_formed_tag_before_the_tool_calls_in_a_flagged_turn_gets_the_plain_ask(self):
+        self.assertIn("your reply kept no rule", self.earlier(FLAGGED, ADD) or "")
+
+    def test_a_broken_tag_before_the_tool_calls_in_an_unflagged_turn_is_named_as_misplaced(self):
+        for tag in (
+            "<nsit add scope=src/api/**>Use retryFetch | why: auth</nsit>",
+            '<nsit end="r5"/>',
+            '<nsit guard="r1">Edit(src/**)',
+            '<nsit add scope="src/**">Use retryFetch | why: auth\nThen I read the file.',
+            "<nsit>",
+        ):
+            with self.subTest(tag=tag):
+                self.assertIn("not at the end of the reply", self.earlier(PLAIN, tag) or "")
 
     def test_no_tag_anywhere_asks_nothing_and_a_missing_transcript_is_no_reason_to_block(self):
         self.prompt(PLAIN)

@@ -592,6 +592,14 @@ def _no_tag(payload, event, rejects):
     if unguarded:  # a second correction (job 5): the ask is for its guard, not for a new rule
         log(event, f"no guard tag for restated {unguarded[0]}; asked once")
         return _twice_ask(_project_root(payload), unguarded[0])
+    # Only a tag tried and not kept is asked about (the person's call, 8 Dec: the ask fired on plain requests and
+    # after "nothing to keep"). In the recorded runs, a block after a reply with no tag in it never kept a rule (31
+    # of 31, Sonnet and Haiku); every rule the ask saved came after a broken or refused tag. The reminder still goes
+    # out on every nominated prompt.
+    reply = payload.get("last_assistant_message") or ""
+    if not rejects and "<nsit" not in reply.lower() and not _earlier_tag(payload):
+        log(event, "no tag in a nominated turn and none tried; not asked")
+        return None
     log(event, "no tag in a nominated turn; asked once")
     return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
 
@@ -603,8 +611,9 @@ _TRANSCRIPT_TAIL = 4 * 1024 * 1024  # bytes read from the end of the transcript:
 
 def _earlier_tag(payload):
     """True when one of Claude's messages in this turn holds a tag: only the tags closing the last one are read.
-    The turn starts at the person's prompt, the last user entry with text; a transcript that can't be read is no
-    reason to ask."""
+    Any `<nsit` counts, broken shapes too (an unquoted attribute, a self-closing or unclosed tag), so a tag tried
+    anywhere in the turn is never dropped silently (landing review, 8 Dec). The turn starts at the person's prompt,
+    the last user entry with text; a transcript that can't be read is no reason to ask."""
     path = payload.get("transcript_path")
     if not isinstance(path, str) or not path:
         return False
@@ -628,7 +637,7 @@ def _earlier_tag(payload):
         blocks = [b for b in listed if isinstance(b, dict) and b.get("type") == "text"]
         if entry.get("type") == "user" and (isinstance(content, str) or blocks):
             return False  # the person's prompt: anything before it is another turn
-        if entry.get("type") == "assistant" and any(tags.has_tag(b.get("text")) for b in blocks):
+        if entry.get("type") == "assistant" and any("<nsit" in str(b.get("text") or "").lower() for b in blocks):
             return True
     return False
 

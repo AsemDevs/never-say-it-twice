@@ -207,11 +207,6 @@ def _malformed(reply, start):
     return f"malformed tag: {problem}; the form is {form}"
 
 
-def has_tag(text):
-    """True when `text` holds a well-formed tag anywhere, at its end or not."""
-    return isinstance(text, str) and any(m for _, m in _closing_tags(text)[0])
-
-
 def _why_without_rule(reply, start, close):
     """True when the tag at `start` is an add whose attributes are followed straight by its why, with no `rule="…"`
     and nothing but whitespace between the end of the opening tag (or the why, when there is no `>`) and its close."""

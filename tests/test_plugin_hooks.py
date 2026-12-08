@@ -299,8 +299,19 @@ class Stop(Base):
         self.assertIn("your reply kept no rule", block["reason"])
         return block["reason"]
 
-    def test_no_tag_in_a_nominated_turn_changes_nothing_and_asks_once(self):
-        reason = self.asked(self.keep("Done: switched the call to retryFetch."))
+    def test_a_reply_with_no_tag_at_all_is_not_asked(self):
+        """The person's call, 8 Dec: the ask fired on plain requests a word like no, not or wrong nominated, and after
+        a reply that had said nothing to keep. In every recorded run (57 blocks), a block after a reply with no tag
+        in it kept no rule (31 of 31); every rule it saved came after a tag that was tried and not kept."""
+        for reply in ("Done: switched the call to retryFetch.", "Done.\n\nNothing to keep: it was a plain request."):
+            with self.subTest(reply=reply):
+                self.assertQuiet(self.keep(reply))
+                self.assertEqual(self.rules(), {})
+        self.assertIn("no tag in a nominated turn and none tried; not asked", self.log())
+        self.assertNotIn("asked once", self.log())
+
+    def test_a_tag_tried_and_not_kept_is_asked_once_with_the_full_form(self):
+        reason = self.asked(self.keep('Done: switched it.\n\n<nsit add scope="src/**">Use retryFetch | why: auth'))
         self.assertEqual(self.rules(), {})
         self.assertIn('<nsit add scope="GLOB">', reason)
         self.assertIn("unsure whether that's lasting, keep it", reason)
@@ -313,7 +324,8 @@ class Stop(Base):
 
     def test_the_no_tag_ask_carries_the_guard_ask_when_the_words_forbid(self):
         self.prompt("No, don't change anything in vendor/, it's synced from upstream.")
-        self.assertIn(nominate.GUARD_ASK, self.asked(self.stop("Done: put it back.")))
+        broken = 'Done: put it back.\n\n<nsit add scope="vendor/**">Leave vendor alone | why: synced'
+        self.assertIn(nominate.GUARD_ASK, self.asked(self.stop(broken)))
 
     def test_no_ask_without_a_nomination_or_for_another_turn(self):
         self.prompt("Add a dark mode toggle to the settings page.")
