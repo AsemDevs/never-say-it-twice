@@ -51,6 +51,26 @@ class Merged(Repo):
         self.assertEqual(status, "met")
         self.assertEqual(reason, "branch `new-orders` is merged into main")
 
+    def test_the_reason_names_the_branch_it_was_merged_into(self):
+        """A real project (8 Dec): the reason said main on a repo whose branch is master."""
+        self.repo(base="master")
+        self.checkout("new-orders", new=True)
+        self.commit("b.txt", "two\n")
+        record = self.observe()
+        self.checkout("master")
+        self.merge("new-orders")
+        self.assertEqual(self.check(self.observe(record)), ("met", "branch `new-orders` is merged into master"))
+
+    def test_a_main_branch_name_that_could_break_the_reason_is_not_written(self):
+        """Slice 3's landing review (8 Dec): a remote's default branch name went into the reason unchecked."""
+        record = self.own_work()
+        tip = git(self.root, "rev-parse", "new-orders").strip()
+        git(self.root, "update-ref", "refs/remotes/origin/we`ird", tip)
+        git(self.root, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/we`ird")
+        self.assertEqual(
+            self.check(self.observe(record)), ("met", "branch `new-orders` is merged into the main branch")
+        )
+
     def test_a_fast_forward_into_main_ends_it(self):
         record = self.own_work()
         self.merge("new-orders", ff=True)

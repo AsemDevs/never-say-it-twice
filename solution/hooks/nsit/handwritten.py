@@ -130,6 +130,20 @@ def _folder_has_own(line, files, names):
     return False
 
 
+def _moved_with_its_folder(clean, elsewhere):
+    """The one same-named file whose path ends with the most of `clean`'s folders, at least one: `docs/README.md`
+    is now `site/docs/README.md` though other README.md files exist (a real project, 8 Dec: the folder had moved).
+    None when no such path, or when two share the longest end. A path that is the whole end (moved up to the root)
+    counts too."""
+    parts = clean.split("/")
+    for k in range(len(parts), 1, -1):
+        end = "/".join(parts[-k:])
+        hits = [p for p in elsewhere if p == end or p.endswith("/" + end)]
+        if hits:
+            return hits[0] if len(hits) == 1 else None
+    return None
+
+
 def _file_state(root, rel, files, line):
     """(missing, now) for a project file a line names: None when it's there or when it can't be told (inside an
     installed or built folder, or ignored by git: a fresh clone lacks it; or the line names a folder that holds it,
@@ -145,7 +159,7 @@ def _file_state(root, rel, files, line):
     if any(_names_folder(line, p[: -len(clean) - 1]) for p in elsewhere if p.endswith("/" + clean)):
         return None
     if elsewhere or files.complete:
-        now = elsewhere[0] if len(elsewhere) == 1 else None
+        now = elsewhere[0] if len(elsewhere) == 1 else _moved_with_its_folder(clean, elsewhere)
         # `now` is written to state.json and context as it is, so it gets the anchor's check (§15)
         return clean, (now if now is not None and expiry._flat(now) == now else None)
     return None
@@ -265,4 +279,5 @@ def context_line(item):
         what = ", which is gone"
     if item.get("now"):
         what += f"; `{expiry._flat(item['now'])}` exists"
-    return where + what + ". Don't rely on that line, and tell the person."
+    # that part only: the rest of the line can still be right (a real project, 8 Dec), and the line is kept
+    return where + what + ". Don't rely on that part of the line, and tell the person."

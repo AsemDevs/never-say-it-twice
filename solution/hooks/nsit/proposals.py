@@ -141,6 +141,9 @@ def from_stale(root, items, today):
     """Raise a proposal for each stale line (handwritten.stale_lines items) that has none yet, settled or not, so a
     rejected one isn't raised again. Returns the new ids."""
     new = []
+    stale_on = {}
+    for item in items:
+        stale_on.setdefault((item.get("file"), item.get("line")), set()).add(item.get("span"))
     with store._locked(root):
         state, _ = store._load_state(root)
         known = {(p.get("digest"), p.get("kind"), p.get("old")) for p in _all(state).values() if isinstance(p, dict)}
@@ -154,6 +157,11 @@ def from_stale(root, items, today):
                 continue  # an edit writes these into the file: what the scrubber would change is never written
             if moved and not _alone(span, lines[n - 1]):
                 continue  # an edit that can't tell which copy is stale: no proposal, the line is named stale (_alone)
+            # a line is removed only when all it says is stale: one that also names a path or command still right
+            # keeps it, and job 2's session-start line names the stale part (a real project, 8 Dec)
+            others = {s for _, s in handwritten._spans(lines[n - 1])} - stale_on[(item["file"], n)]
+            if not moved and others:
+                continue
             kind = "edit" if moved else "remove"
             old = scrub.scrub(item["missing"]) if moved else None
             key = (_digest(lines[n - 1]), kind, old)

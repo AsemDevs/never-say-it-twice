@@ -149,9 +149,16 @@ def _is_repo(root, deadline):
 
 
 def _main_targets(root, name, deadline):
-    """The commits of main: local and remote-tracking `main` and `master`, and each remote's default branch (its
-    `HEAD`), never the branch `name` itself and never what's checked out (a branch stacked on another isn't in main).
-    [] when there is none; None when git can't tell."""
+    """The commits of main (_main_refs), without their branch names."""
+    found = _main_refs(root, name, deadline)
+    return None if found is None else [sha for sha, _ in found]
+
+
+def _main_refs(root, name, deadline):
+    """[(commit, branch name)] of main: local and remote-tracking `main` and `master`, and each remote's default
+    branch (its `HEAD`), never the branch `name` itself and never what's checked out (a branch stacked on another
+    isn't in main). The name is the branch's own, without its remote (`master` for `origin/master`), so the reason
+    says the real branch (a real project, 8 Dec). [] when there is none; None when git can't tell."""
     out = _git(root, "for-each-ref", "--format=%(refname)%00%(symref)%00%(objectname)", "refs/heads/",
                "refs/remotes/", deadline=deadline)  # fmt: skip
     if out is None or out[0] != 0:
@@ -165,11 +172,27 @@ def _main_targets(root, name, deadline):
     names.discard(name)
     targets = []
     for ref, _, sha in (r for r in rows if len(r) == 3):
-        local = ref.startswith("refs/heads/") and ref[len("refs/heads/") :] in names
-        remote = ref.startswith("refs/remotes/") and ref.count("/") >= 3 and ref.split("/", 3)[3] in names
-        if (local or remote) and not ref.endswith("/HEAD") and _SHA.fullmatch(sha) and sha not in targets:
-            targets.append(sha)
+        branch = ref[len("refs/heads/") :] if ref.startswith("refs/heads/") else None
+        if branch is None and ref.startswith("refs/remotes/") and ref.count("/") >= 3:
+            branch = ref.split("/", 3)[3]
+        seen = any(sha == s for s, _ in targets)
+        if branch in names and not ref.endswith("/HEAD") and _SHA.fullmatch(sha) and not seen:
+            # the name reaches Claude in the reason: only a plain branch name, else a neutral one (landing review)
+            plain = _BRANCH.fullmatch(branch) and _flat(branch) == branch
+            targets.append((sha, branch if plain else "the main branch"))
     return targets
+
+
+def _merged_into(root, commit, targets, deadline):
+    """The name of the first of `targets` ((commit, name), _main_refs) whose history holds `commit`; False when
+    none does; None when git can't tell."""
+    for sha, branch in targets:
+        found = _in_any(root, commit, [sha], deadline)
+        if found is None:
+            return None
+        if found:
+            return branch
+    return False
 
 
 def _in_any(root, commit, targets, deadline):
@@ -259,9 +282,11 @@ def _branch(root, kind, name, until, deadline, record=None):
     # Ends by itself when main holds the branch's own work, by a fast-forward or a merge commit; asked about only
     # when the plugin can't tell (the person's call, 7 Dec, replacing "yes A").
     late = f"git can't compare commits in time, so {until} can't be checked"
-    targets = _main_targets(root, name, deadline)
-    if targets is None:
+    main_refs = _main_refs(root, name, deadline)
+    if main_refs is None:
         return "unknown", late
+    targets = [sha for sha, _ in main_refs]
+    mains = " or ".join(dict.fromkeys(branch for _, branch in main_refs))
     if not targets:
         return "ask", f"branch `{name}` is merged (there is no main or master here to check)"
     tip = _commit(root, refs[0], deadline) if refs else None
@@ -277,14 +302,14 @@ def _branch(root, kind, name, until, deadline, record=None):
         if have is None:
             return "unknown", late
         proof = proof if have[0] == 0 else None
-    landed = _in_any(root, proof, targets, deadline) if proof else False
+    landed = _merged_into(root, proof, main_refs, deadline) if proof else False
     if landed is None:
         return "unknown", late
     if landed:
-        return "met", f"branch `{name}` is merged into main"
+        return "met", f"branch `{name}` is merged into {landed}"
     if record and proof is None and not record["outside"] and tip == record["seen"]:
         return "not met", None  # never had work of its own: a fresh branch main has moved past
-    return "ask", f"branch `{name}` is merged into main (the plugin can't tell)"
+    return "ask", f"branch `{name}` is merged into {mains} (the plugin can't tell)"
 
 
 def check_until(root, until, today, deadline=None, record=None):

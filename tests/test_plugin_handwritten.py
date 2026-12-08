@@ -52,8 +52,31 @@ class Paths(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 3 names `python3 tools/run_tests.py`, but `tools/run_tests.py` is gone; "
-            "`scripts/run_tests.py` exists. Don't rely on that line, and tell the person.",
+            "`scripts/run_tests.py` exists. Don't rely on that part of the line, and tell the person.",
         )
+
+    def test_a_moved_folder_is_found_by_its_path_not_only_its_file_name(self):
+        """A real project (8 Dec): the docs folder had moved, and its file's name was common, so the line was
+        proposed for removal instead of the new place."""
+        self.write("config/app.toml", "\n")
+        self.write("site/docs/README.md", "\n")
+        self.write("README.md", "\n")
+        self.write("packages/core/README.md", "\n")
+        found = self.stale("# P\n\n- Config is in `config/app.toml`; the guides start at `docs/README.md`.\n")
+        self.assertEqual([(s["span"], s["now"]) for s in found], [("docs/README.md", "site/docs/README.md")])
+
+    def test_a_path_whose_folder_is_found_in_two_places_names_neither(self):
+        self.write("site/docs/README.md", "\n")
+        self.write("old/docs/README.md", "\n")
+        found = self.stale("# P\n\n- The guides start at `docs/README.md`.\n")
+        self.assertEqual([(s["span"], s["now"]) for s in found], [("docs/README.md", None)])
+
+    def test_a_folder_moved_up_to_the_root_counts_as_one_of_the_places(self):
+        # slice 3's landing review, 8 Dec: a root-level copy never matched "/docs/setup.md", so the other was named
+        self.write("docs/setup.md", "\n")
+        self.write("packages/ui/docs/setup.md", "\n")
+        found = self.stale("# P\n\n- Setup is in `apps/web/docs/setup.md`.\n")
+        self.assertEqual([(s["span"], s["now"]) for s in found], [("apps/web/docs/setup.md", None)])
 
     def test_a_path_meant_inside_a_folder_the_line_names_is_not_stale(self):
         # the person's call, 7 Dec: "do not flag a path when the same line names the folder the file is in"
@@ -111,7 +134,7 @@ class Paths(Base):
         )
         self.assertEqual(
             handwritten.context_line(found[0]),
-            "`CLAUDE.md` line 1 names `config/settings.toml`, which is gone. Don't rely on that line, and tell the person.",
+            "`CLAUDE.md` line 1 names `config/settings.toml`, which is gone. Don't rely on that part of the line, and tell the person.",
         )
 
     def test_paths_that_are_there_are_fine(self):
@@ -169,7 +192,7 @@ class Commands(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 1 names `npm run lint`, but `package.json` has no script `lint`. "
-            "Don't rely on that line, and tell the person.",
+            "Don't rely on that part of the line, and tell the person.",
         )
 
     def test_npm_run_stays_silent_without_a_readable_package_json(self):
@@ -188,7 +211,7 @@ class Commands(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 1 names `make docs`, but `Makefile` has no target `docs`. "
-            "Don't rely on that line, and tell the person.",
+            "Don't rely on that part of the line, and tell the person.",
         )
 
     def test_make_stays_silent_when_it_cant_be_sure(self):

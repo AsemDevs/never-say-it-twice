@@ -351,6 +351,23 @@ class Stale(Project):
         proposals.by_number(self.root, "accept 1", TODAY)
         self.assertEqual(self.read("CLAUDE.md"), changed)
 
+    def test_a_line_that_still_says_something_true_is_never_removed(self):
+        """A real project (8 Dec): a line held a config path that was right and a docs path that was gone, and the
+        proposal removed the whole line. Only a line whose every code span is stale is proposed for removal."""
+        line = "- Config is in `config/app.toml`; the guides are in `docs/guide.md`.\n"
+        self.write("CLAUDE.md", "# x\n\n" + line)
+        item = {"file": "CLAUDE.md", "line": 3, "span": "docs/guide.md", "kind": "path", "missing": "docs/guide.md"}
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), [])
+        self.assertEqual(self.read("CLAUDE.md"), "# x\n\n" + line)
+
+    def test_a_line_whose_every_span_is_stale_is_still_proposed_for_removal(self):
+        self.write("CLAUDE.md", "# x\n\n- Build with `make dist`, then `make ship`.\n")
+        items = [
+            {"file": "CLAUDE.md", "line": 3, "span": s, "kind": "target", "missing": s[5:], "now": None}
+            for s in ("make dist", "make ship")
+        ]
+        self.assertEqual(proposals.from_stale(self.root, items, TODAY), ["1"])
+
     def test_stale_lines_become_proposals(self):
         self.write(
             "CLAUDE.md", "# x\n\n- Run the tests with `python3 tools/run_tests.py`.\n- Build with `make dist`.\n"
