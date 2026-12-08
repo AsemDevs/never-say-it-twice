@@ -1,0 +1,7 @@
+# Eval results
+
+- The scored record is the final set on `6f7dbd6`: README.md, "How it was tested", has the table with the cause of each fail; `evals/README.md` has the same counts with run ids and times. Run results themselves (`evals/results/`) are not committed.
+- 3 Sonnet plugin runs per variant; a variant passes when 2 of its first 3 valid runs pass. Every scored variant passed.
+- Job 3 scope c: 7 of 12 on `6f7dbd6`, against 11 of 12 on `6e73aa8`, the commit before the reminder went out on every message. All 5 fails wrote no tag. This points at that change but isn't proven, and the person left the change as landed.
+- Haiku runs are a smoke check, reported apart and never scored.
+- The rules for a run, and the ask-first rule, are in `evals/CLAUDE.md`.

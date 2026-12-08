@@ -1,6 +1,13 @@
 # This repo
 
-A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <folder>` tries it on another project; `./check` checks the repo before hand-in. `./test` is the proof command; `./setup` turns on the git hooks after a clone. Design: `DECISIONS.md`. Evals and harness notes: `evals/README.md`. If `notes/handoff.md` exists, read it first: it's a snapshot as of the time and sha in its header. Only `/checkpoint` writes it. Keep it short: where things stand, what's open and the next step; history stays in git and the work log.
+A hackathon entry: a Claude Code plugin, built in `solution/`. `./test` is the proof command; `./check` checks the repo before hand-in; `./setup` turns on the git hooks after a clone; `./try-plugin <folder>` tries the plugin on another project.
+
+Open:
+- `notes/handoff.md` first, when it exists: a snapshot as of the time and sha in its header. Only `/checkpoint` writes it. Keep it short: where things stand, what's open and the next step; history stays in git and the work log.
+- `memory/MEMORY.md` at the start of a session: short notes on where things are, each with when to open it.
+- `DECISIONS.md` when changing the design, or to find the person's call on something and its reason.
+- `notes/spec.md` when picking up planned or open work.
+- `evals/README.md` when running or grading an eval, or reading a result.
 
 ## Working rules
 
@@ -23,18 +30,24 @@ A hackathon entry: a Claude Code plugin, built in `solution/`. `./try-plugin <fo
 - Commits:
   - conventional commits, straight to `main`, linear history: no branches, squashes, rebases or force-pushes;
   - a commit message makes sense to someone who never saw our evals: say what an eval term means ("session 2, a fresh session after the correction"; "variant e, …") or leave it out;
-  - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked. "Nothing open" means no bug or bypass. The reviewer reports bugs, bypasses and at most three notes, no nits (`reviewer.md`); nothing else from a review is recorded. No edits while a reviewer runs, and never commit or push before it reports nothing open. When a reviewer runs, end your turn and wait for its real notification; never write or guess its result (the person's rule, 7 Dec). The reviewed-tree check (DECISIONS, Repo setup) enforces this. Never run its verdict command yourself;
-  - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec). Once the review has nothing open and `./test` passed, push without asking, then report the CI result (the person's rule, 7 Dec). Never push in any other form, and never force-push (denied in settings). A `/checkpoint` commit stays local until the next unit's push;
-  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends, just before **Waiting on you** and **Next** (above), with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below). A unit is done only when the pushed commit shows all of its checks passing, not only the `test` job. Find the run with `gh run list --commit <full sha>` (the full sha from `git rev-parse HEAD`, never a short one) and wait for it with `gh run watch <id> --exit-status`, never a polling loop (the person's rule, 7 Dec).
+  - commit at the end of each unit of work, once `./test` passes and the `reviewer` agent has nothing open, without waiting to be asked. "Nothing open" means no bug or bypass;
+  - the reviewer reports bugs, bypasses and at most three notes, no nits (`reviewer.md`); nothing else from a review is recorded;
+  - no edits while a reviewer runs, and never commit or push before it reports nothing open;
+  - when a reviewer runs, end your turn and wait for its real notification; never write or guess its result (the person's rule, 7 Dec);
+  - the reviewed-tree check (DECISIONS, Repo setup) enforces the review rules above. Never run its verdict command yourself;
+  - end each unit with `git push origin main` right after its commit, because main is scored as it stands (the person's rule, 6 Dec);
+  - once the review has nothing open and `./test` passed, push without asking, then report the CI result (the person's rule, 7 Dec);
+  - never push in any other form, and never force-push (denied in settings);
+  - a `/checkpoint` commit stays local until the next unit's push;
+  - each unit's report (the reply that closes the unit, echoed in its work-log entry) ends, just before **Waiting on you** and **Next** (above), with the commit gate's exit codes (`./test`, and `git commit`, which runs the git hooks), the reviewer's findings, the number of fix rounds and the escapes (below);
+  - a unit is done only when the pushed commit shows all of its checks passing, not only the `test` job;
+  - find the run with `gh run list --commit <full sha>` (the full sha from `git rev-parse HEAD`, never a short one) and wait for it with `gh run watch <id> --exit-status`, never a polling loop (the person's rule, 7 Dec).
 - Files go through the file tools: Read to look, Grep to search (plain `grep` when the session has no Grep tool), Edit or Write to change, even the same change in many places. Read a big file by range (`offset` and `limit`) once you know where to look, and don't re-read a file you just edited: Edit fails loudly if it didn't apply. Never sed, awk or inline python: they hit the read fence and stop the run until the person approves, and they hide changes from the guards and the diff. A check that needs python goes in a script in the repo.
 - Never `cd`, and never set a variable for a command (`NAME=value …`, `env NAME=value …`, `export NAME=value`). Run commands from the repo root, the session's working directory, as plain `git status`, `./test`, and so on: that's what the allow rules match. Use `git -C` and absolute paths only for another folder, such as a trial project; a `cd` there gets in the way of the read fence. The file-tools hook refuses both, with how to rewrite the command, so the session fixes it itself instead of stopping on a prompt (the person's rule, 7 Dec).
 - Brief subagents with the same rules.
 - Decide details yourself and record them in DECISIONS.md as *mine*. Look facts up (the `researcher` agent) or test them rather than asking. Don't build on unknown answers. For jobs 2–5, show the person each eval scenario in a few lines before building it.
 - The plugin never calls a model or the network. Its hooks only read and write local files and run local, read-only `git` (DECISIONS §18).
-- Evals:
-  - ask the person before any run, smoke runs included; one fixed model, `claude-sonnet-5-5`, for every scored scenario run; `claude-opus-5-5` (`--model opus`) only for side runs the person asks for, reported apart from the scores; Haiku only for harness smoke tests, the separate pre-hand-in check, and one plugin-arm run per variant with the final set only, a smoke check, reported apart and never in the scores (the person's call, 7 Dec: "haiku stays at the end");
-  - every child runs in a throwaway project under `/Users/Shared/nsit-trials`, never inside this repo;
-  - DECISIONS.md keeps the person's call and its reason with a pointer; how a grader or the harness works goes in `evals/README.md` only, never in both.
+- Ask the person before any eval run, smoke runs included; the eval rules load from `evals/CLAUDE.md`.
 - Work log: describe locations in words, not `/Users/...` paths.
 
 <work-log>
