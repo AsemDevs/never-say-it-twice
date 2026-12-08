@@ -191,6 +191,16 @@ def _trim(text):
     return cut.rstrip(" ,;:") + "…"
 
 
+# The plugin's one command, which only the person types: the hook gets the line as typed, by either name (the bare
+# one runs the skill when no other command has it). It reads none of the words after it.
+_RULES_VIEW = re.compile(r"/(?:never-say-it-twice:)?nsit-rules(?=[ \t\r\n]|$)")
+
+
+def typed_rules(prompt):
+    """True when the prompt is the `/nsit-rules` command, typed at its very start."""
+    return isinstance(prompt, str) and _RULES_VIEW.match(prompt) is not None
+
+
 def excerpt(prompt):
     """The prompt from its first hit sentence on (the start of the prompt when nothing hits), scrubbed, with
     whitespace collapsed and trimmed at a word boundary to EXCERPT_MAX characters."""

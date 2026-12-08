@@ -5,7 +5,8 @@
   plugin data folder, and prints the reminder as plain-text context on every prompt; the word list marks the note
   `nominated`, which decides when Stop insists.
   A line `nsit allow rN` records a one-use grant for that guarded rule (DECISIONS, Override). A task rule whose cue
-  words the prompt holds comes in as context (job 3).
+  words the prompt holds comes in as context (job 3). The `/nsit-rules` command, which only shows the kept rules,
+  starts a turn that keeps nothing, and none of the words after it are read.
 - PreToolUse: denies a call that breaks a guarded rule, on its first break (DECISIONS, Failures, lessons and
   blocks), or would change the plugin's own files, with JSON on stdout. The first call in a session matching a
   command moment is denied once with its rule; a file tool call marks the turn as one that changed files (job 3).
@@ -305,6 +306,20 @@ def on_task(payload):
             why = f" (why: {r['why']})" if r["why"] else ""
             lines.append(f"never-say-it-twice: rule {r['id']} applies to this work ({hit}): {r['text']}{why}")
     return lines
+
+
+def _close_window(payload):
+    """`/nsit-rules`: the proposal window closes, as at any prompt, and nothing in it is applied: the words after the
+    command are never read as a yes (job 5)."""
+    proposals.take_window(_project_root(payload), "", datetime.date.today().isoformat())
+
+
+def _drop_note(payload):
+    """`/nsit-rules`: this turn has no prompt note, so it keeps no tag, learns no lesson and asks for none."""
+    try:
+        os.remove(_note_path(payload.get("session_id")))
+    except FileNotFoundError:
+        pass
 
 
 def on_new_turn(payload):
@@ -1237,6 +1252,11 @@ def main(argv):
         context = "\n".join(lines)
         if context:
             _write(context)
+    elif event == "UserPromptSubmit" and nominate.typed_rules(payload.get("prompt")):
+        # the person reads the kept rules: a new turn that keeps nothing, prints nothing, and reads no word after
+        # the command
+        for step in (on_new_turn, _close_window, _drop_note):
+            _safely(event, step, payload)
     elif event == "UserPromptSubmit":
         lines = (
             (_safely(event, on_new_turn, payload) or [])

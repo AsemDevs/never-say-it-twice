@@ -215,10 +215,18 @@ What a call ran, and whether it worked, is read only from a few common shapes, s
 - **A shell command that writes into a guarded folder** (`mkdir` and `cat`, `cp`, a script) can't be stopped before it runs. Instead, the files under each path guard without a `check` are compared before and after every Bash call, and Claude is told right then what changed, with the same `nsit allow` line. It is asked to undo only what it wrote by hand, and to leave generated files (`prisma migrate dev`'s, say) and tell you which tool made them. The command is never read for the files it writes.
 - **The plugin's own files are protected.** Claude's file tools can't change `.claude/rules/nsit/` or `.claude/never-say-it-twice/`, and neither can a Bash command that names those folders, apart from plain reads (`cat`, `ls`, `grep` and the like) and git commands that leave the files alone (`git add`, `commit`, `diff`, …). So you can still commit your rules.
 
+### Seeing what it kept
+
+Type `/nsit-rules` (or `/never-say-it-twice:nsit-rules`) and Claude shows every kept rule as one table: the rule, why, who said it, when, where it applies, when it ends and what it blocks, with the files they're kept in under it. Retired rules aren't listed. Only you can start it: Claude never picks it on its own.
+
+- **It only reads.** The plugin keeps no rule in that turn, and Claude is told to change no file and may only read the rule files.
+- **Words after it do nothing in the plugin.** `/nsit-rules yes` applies no proposal, and a line such as `nsit allow r3` or a correction after it isn't read. Claude still sees those words and is told to ignore them. Type them on their own.
+- **It still counts as a prompt.** As any prompt does, it closes an open proposal (job 5), with nothing applied. To apply one after the table, type `accept N`.
+
 ## Repo layout
 
 ```
-solution/           the plugin: hooks/hooks.json, the sh launcher and the Python package hooks/nsit/
+solution/           the plugin: hooks/hooks.json, the sh launcher, the Python package hooks/nsit/, and skills/nsit-rules/
 .claude-plugin/     the marketplace entry, pointing at solution/
 tests/              unit tests (./test)
 evals/              the eval runner, graders, scenarios and template projects
