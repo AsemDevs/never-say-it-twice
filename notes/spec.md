@@ -2,7 +2,7 @@
 
 **This is the build plan.**
 - **Built:** the six jobs, the `.env` values, the reminder fix's code half and the anchor ask. The final eval set ran on `5b5008d` (README), and the person's interactive run is done.
-- **Landed since `5b5008d`** (8 Dec), every code commit (`git log 5b5008d..`):
+- **Landed since `5b5008d`** (8 Dec), every plugin commit (`git log 5b5008d..`; eval and test-only commits not listed):
   - the scrubber: operators after a secret name (`a6776e1`), three more `.env` value leaks (`1182cc6`), a said line that mentions a secret not quoted (`3cfe8ce`);
   - tags: the replace form shown for a why in the opening tag (`7e317ab`), every `<nsit` tag told back when it can't be kept (`f2d2234`);
   - the reminder and the backstop: ask again only when a tag was tried and not kept (`70165b5`), the reminder on every message, with the word list deciding only when the Stop hook insists (`6f7dbd6`);
@@ -459,7 +459,7 @@ Not planned work: what reviews and fix checks found and left, kept as one list (
   - the gitleaks per-shape speed bound (0.3 s) is proven only twice the old bound, not five times the slowest shape.
 - **The word list** (the widened list's review, 7 Dec):
   - `excerpt()` starts at the first sentence that hits, so an opening "You added a lot of logging…" sentence can push the rule itself past the 200-character trim;
-  - plain tasks it catches by mistake (false hits): "the endpoint you added yesterday", "put a back button on…", "revert this commit". Since the reminder goes on every message, a false hit costs no line; it marks the turn nominated, which lets the Stop hook insist after a tag that was tried and not kept, and compares the prompt with kept rules as said again.
+  - plain tasks it catches by mistake (false hits): "the endpoint you added yesterday", "put a back button on…", "revert this commit". Since the reminder goes on every message, a false hit costs no reminder line. It marks the turn nominated, so the prompt is compared with kept rules: it can add a "this may say rule rN again … give it a guard" or "this may change rule rN" line, and a prompt read as restating an unguarded rule makes the Stop hook block once to ask for a guard, with no tag tried.
 - **The forbids test is per turn, not per rule** (its review and fix check, 7 Dec):
   - in a turn whose words forbid ("don't change shop/platform/. Also, API calls go through shop/gateway.py dispatch"), a how-to rule kept alongside can keep a guard from its tag and draws the backstop's ask;
   - a `<nsit guard>` tag for any older unguarded rule is accepted;
@@ -468,7 +468,7 @@ Not planned work: what reviews and fix checks found and left, kept as one list (
 - **The no-tag backstop** (its review, 7 Dec):
   - the ask names the first refused tag's reason, not always the one that matters;
   - a tag that parses but the store refuses (a duplicate), or a guard tag refused because the words forbid nothing, ends the turn with no rule and no ask;
-  - the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out). Each costs an extra turn only when a tag was tried and not kept, since the ask fires only then.
+  - the word list nominates about 1 plain request in 20 (3 of 40 fresh tasks, 0 of 15 held-out). Such a nominated plain request costs an extra turn when it reads as restating an unguarded kept rule (the ask for a guard), whether or not a tag was tried.
 - **The reminder fix** (its landing review and fix check, 8 Dec):
   - a tag Claude quotes from a file in its own text still draws the ask;
   - a misplaced tag next to a valid closing tag is dropped silently (the ask runs only when no closing tag was read);
