@@ -25,8 +25,7 @@ import time
 from . import scrub
 
 GIT_TIMEOUT = 2.0  # seconds per git call; the hook has 10 in all
-BUDGET = 5.0  # seconds for one review's git calls, walk and reads; the hook has 10 in all
-MAX_FILES = 20000
+BUDGET = 5.0  # seconds for one review's git calls, walk and reads; the hook has 10 in all. The walk's only limit.
 MAX_READ = 8 * 1024 * 1024  # a bigger file can't be searched, so "gone" can't be told
 MIN_LITERAL = 3
 
@@ -344,17 +343,21 @@ def check_until(root, until, today, deadline=None, record=None):
 
 class Files:
     """The project's files and folders, walked once per review in path order, lazily. `complete` is False when the
-    walk stopped early (out of time, or more than `max_files`): then nothing can be called gone."""
+    walk stopped early or a file couldn't be read in full: then nothing can be called gone. The time budget is the
+    only limit, with no file count (the person, 8 Dec: 24,000 files walk in about 0.02 s); `out_of_time` says it was
+    hit, so the hook can log the checks as skipped."""
 
-    def __init__(self, root, deadline=None, max_files=MAX_FILES):
+    def __init__(self, root, deadline=None):
         self.root = root
         self.deadline = time.monotonic() + BUDGET if deadline is None else deadline
-        self.max_files = max_files
         self._paths = None
         self.complete = True
+        self.out_of_time = False
 
     def late(self):
-        return time.monotonic() > self.deadline
+        if time.monotonic() > self.deadline:
+            self.out_of_time = True
+        return self.out_of_time
 
     def paths(self):
         """[(rel path, is a folder)] in path order. Symlinks are skipped, never followed."""
@@ -365,7 +368,7 @@ class Files:
         return self._paths
 
     def _walk(self, rel):
-        if self.late() or len(self._paths) > self.max_files:
+        if self.late():
             self.complete = False
             return
         try:

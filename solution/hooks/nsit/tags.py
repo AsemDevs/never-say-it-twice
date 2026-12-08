@@ -52,7 +52,10 @@ _RULE_ID = re.compile(r"r[1-9]\d{0,8}")
 _CLOSE = re.compile(r"</nsit>", re.IGNORECASE)
 _ATTR = re.compile(r"""(\w+)\s*=\s*(?:"([^"]*)"|'([^']*)')""")
 _WHY = re.compile(r"\|\s*why\s*:", re.IGNORECASE)
-_GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+$")
+# one space inside a folder or file name is fine (`Assets/My Scripts/**`, the person, 8 Dec); never at a name's
+# start or end, never two, never a tab or a newline
+_GLOB_OK = re.compile(r"^[^\s\"'\\`<>|]+(?: [^\s\"'\\`<>|]+)*$")
+_EDGE_SPACE = re.compile(r"(?:^|[/{,]) | (?:$|[/},])")
 _ROOTED = re.compile(r"(?:^|[{,])/")
 _EVERYWHERE = ("*", "**")
 # A task rule's cue words (job 3): a few short words or phrases naming the kind of work, matched in the prompt.
@@ -143,7 +146,8 @@ def valid_scope(scope):
 
 def valid_globs(globs):
     """`globs`, or ["*"] when any of them means everywhere, or None when the list is empty or any glob is unsafe:
-    empty, absolute, `..` or `~` anywhere, quotes, spaces, newlines, unbalanced braces."""
+    empty, absolute, `..` or `~` anywhere, quotes, a space at the start or end of a name or two in a row, tabs,
+    newlines, unbalanced braces. One space inside a name is fine."""
     if (
         not isinstance(globs, (list, tuple))
         or not globs
@@ -152,7 +156,8 @@ def valid_globs(globs):
         return None
     for g in globs:
         # `~` and `..` anywhere, and `/` at the start of the glob or of a brace alternative (`{a,/etc}`)
-        if g not in _EVERYWHERE and (not _GLOB_OK.match(g) or "~" in g or ".." in g or _ROOTED.search(g)):
+        bad = not _GLOB_OK.match(g) or _EDGE_SPACE.search(g)
+        if g not in _EVERYWHERE and (bad or "~" in g or ".." in g or _ROOTED.search(g)):
             return None
     return ["*"] if any(g in _EVERYWHERE for g in globs) else globs
 

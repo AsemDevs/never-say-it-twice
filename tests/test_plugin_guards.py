@@ -66,6 +66,9 @@ class Parse(unittest.TestCase):
             "Edit(./shop/platform/)": ("file", "shop/platform/**"),
             "Edit(README.md)": ("file", "README.md/**"),
             "Edit(src/*/)": ("file", "src/*/**"),
+            # folder names with spaces are normal in some projects (the person, 8 Dec)
+            "Edit(Assets/My Scripts/**)": ("file", "Assets/My Scripts/**"),
+            "Edit(src/my api)": ("file", "src/my api/**"),
         }
         for guard, expected in cases.items():
             with self.subTest(guard=guard):
@@ -88,7 +91,10 @@ class Parse(unittest.TestCase):
             "Edit(/etc/**)",
             "Edit(../x/**)",
             "Edit(~/x)",
-            "Edit(a b/**)",
+            "Edit(a\tb/**)",
+            "Edit(a\nb/**)",
+            "Edit(a /**)",
+            "Edit(a/ b/**)",
             "Edit(src/**) and more",
             "Edit({a,/etc}/**)",
             "Edit(./)",
@@ -390,6 +396,22 @@ class Hooks(Base):
 
     def test_no_rules_means_no_deny(self):
         self.assertQuiet(self.pretool())
+
+    def test_a_folder_name_with_a_space_keeps_its_rule_and_its_block(self):
+        """The person (8 Dec): `Assets/My Scripts/**` was refused as an unsafe scope, so nothing could be kept."""
+        inside = os.path.join(self.project, "Assets", "My Scripts", "Player.cs")
+        os.makedirs(os.path.dirname(inside))
+        tag = (
+            '<nsit add scope="Assets/My Scripts/**" guard="Edit(Assets/My Scripts/**)">Leave Assets/My Scripts/ '
+            f"alone: change nothing in it | why: {WHY}</nsit>"
+        )
+        self.assertQuiet(self.keep(tag, prompt="No, don't change anything in Assets/My Scripts/. " + WHY + "."))
+        [rel] = [f for f in os.listdir(os.path.join(self.project, ".claude", "rules", "nsit")) if f != "project.md"]
+        with open(os.path.join(self.project, ".claude", "rules", "nsit", rel), encoding="utf-8") as f:
+            self.assertIn('  - "Assets/My Scripts/**"\n', f.read())
+        self.assertIn("r1", self.decision(self.pretool(file_path=inside, content="x")))
+        elsewhere = os.path.join(self.project, "Assets", "My Other", "Enemy.cs")
+        self.assertQuiet(self.pretool(file_path=elsewhere, content="x"))
 
     def test_a_guard_whose_rule_is_gone_from_the_rule_file_blocks_nothing(self):
         self.keep()

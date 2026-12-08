@@ -343,11 +343,6 @@ class Anchors(Base):
         self.assertEqual(expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES", index)[0], "unknown")
         self.assertEqual(expiry.check_anchor(self.root, "shop/gone.py", index)[0], "unknown")
 
-    def test_too_many_files_never_retires(self):
-        self.write("shop/config.py", "DEBUG = False\n")
-        index = expiry.Files(self.root, max_files=0)
-        self.assertEqual(expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES", index)[0], "unknown")
-
     def test_anchored_at_finds_the_rules_on_a_file(self):
         rules = {
             "r1": {"anchor": "shop/config.py::LEGACY_ORDER_ROUTES"},

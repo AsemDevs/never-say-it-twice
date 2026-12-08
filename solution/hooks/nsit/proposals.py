@@ -444,10 +444,11 @@ def deny_reason(root, tool, tool_input, prompt_id):
     return None
 
 
-def start_lines(root, today):
-    """SessionStart: stale lines become proposals, settled ones close, and each pending one is listed."""
+def start_lines(root, today, files=None):
+    """SessionStart: stale lines become proposals, settled ones close, and each pending one is listed. `files` is
+    the hook run's one walk (expiry.Files), shared with the end checks."""
     lines = []
-    from_stale(root, handwritten.stale_lines(root), today)
+    from_stale(root, handwritten.stale_lines(root, files), today)
     settle_gone(root, today)
     for pid, p in pending(root):
         lines.append(

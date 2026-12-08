@@ -134,6 +134,28 @@ def _prompt_id(payload):
     return pid
 
 
+_WALKS = {}  # root -> expiry.Files: one walk of the project per hook run, shared by its checks
+
+
+def _files(root):
+    """The hook run's one walk of `root`: every check in a run shares it and its one time budget, so SessionStart
+    no longer walks twice (job 5's edges, Finishing). main() logs it when the budget ran out."""
+    if root not in _WALKS:
+        _WALKS[root] = expiry.Files(root)
+    return _WALKS[root]
+
+
+def _log_skipped(event):
+    """One log line when the run's walk ran out of its time budget: the checks that needed every file were skipped
+    (the person, 8 Dec)."""
+    if any(files.out_of_time for files in _WALKS.values()):
+        log(
+            event,
+            f"the project walk ran out of its time budget ({expiry.BUDGET:g} s); checks that need every file "
+            "(stale CLAUDE.md lines, gone anchors, whether a scope covers the project) were skipped",
+        )
+
+
 def _project_root(payload):
     """CLAUDE_PROJECT_DIR, else the input's cwd; an absolute folder that exists."""
     root = os.environ.get("CLAUDE_PROJECT_DIR") or payload.get("cwd")
@@ -299,7 +321,7 @@ def on_endings(payload):
     deadline and one walk of the project, and a check that can't tell changes nothing."""
     root = _project_root(payload)
     today = datetime.date.today().isoformat()
-    files = expiry.Files(root)
+    files = _files(root)
     lines = []
     try:
         rules = store.read_state(root).get("rules", {})
@@ -348,7 +370,8 @@ def on_start(payload):
 
 def on_start_proposals(payload):
     """SessionStart: stale hand-written lines become proposals, and every pending one is listed (§14, job 5)."""
-    return proposals.start_lines(_project_root(payload), datetime.date.today().isoformat())
+    root = _project_root(payload)
+    return proposals.start_lines(root, datetime.date.today().isoformat(), _files(root))
 
 
 def on_edited(payload):
@@ -796,7 +819,7 @@ def on_file_edit(payload):
         rules = store.read_state(root).get("rules", {})
     except (OSError, ValueError) as e:
         raise Skip(f"state.json can't be read ({type(e).__name__}); no anchor checked")
-    files, lines = expiry.Files(root), []
+    files, lines = _files(root), []
     for rid in expiry.anchored_at(rules, rel):
         anchor = rules[rid]["anchor"]
         status, detail = expiry.check_anchor(root, anchor, files)
@@ -918,7 +941,7 @@ def on_stop(payload, event, kept=None):
         told = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
         return "\n\n".join(told + [_twice_ask(root, rid) for rid in _unguarded(root, restated)])
     record, items = _turn_lessons(payload, note), []
-    files, dropped = expiry.Files(root), []
+    files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
     carry = {}  # a guard a replace of this turn's own rule keeps (review, 8 Dec)
     for a in adds:
@@ -1073,6 +1096,7 @@ def _write(text):
 
 def main(argv):
     event = argv[1] if len(argv) > 1 else "(none)"
+    _WALKS.clear()
     try:
         if event not in ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"):
             raise Skip("unknown event")
@@ -1135,6 +1159,7 @@ def main(argv):
         reason = "\n\n".join(r for r in reasons if r)
         if reason:
             _write(json.dumps({"decision": "block", "reason": reason}))
+    _log_skipped(event)
     return 0
 
 

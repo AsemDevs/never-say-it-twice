@@ -28,7 +28,7 @@ _OPEN = "`'\"([{<"
 
 def parse(guard):
     """("bash", pattern) or ("file", glob) for a usable guard, else None. Refused: any other shape, an unsafe glob
-    (absolute, `..`, `~`, quotes, spaces), and a guard on everything (`Bash(*)`, `Edit(**)`, `Edit(**/*)`), which
+    (absolute, `..`, `~`, quotes, a space at a name's edge; one inside a name is fine), and a guard on everything (`Bash(*)`, `Edit(**)`, `Edit(**/*)`), which
     would block all work."""
     if not isinstance(guard, str):
         return None

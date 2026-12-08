@@ -276,8 +276,15 @@ class Refusals(Base):
                 self.assertIn("source", r["reason"])
         self.assertFalse(os.path.exists(os.path.join(self.root, ".claude/rules/nsit")))
 
+    def test_a_scope_with_a_space_in_a_folder_name_is_kept(self):
+        """The person (8 Dec): `src/my api/**` was refused as an unsafe scope."""
+        [r] = store.add(self.root, [item(scope=["src/my api/**"])], TODAY)
+        self.assertTrue(r["ok"], r)
+
     def test_unsafe_scope_is_refused_by_the_store_itself(self):
-        for scope in [["/etc/**"], ["../other/**"], ['src/"x/**'], ["{~,src}/**"], ["src/\nx"], [""], [], None, "src"]:
+        unsafe = [["/etc/**"], ["../other/**"], ['src/"x/**'], ["{~,src}/**"], ["src/\nx"], ["src/\tx/**"]]
+        unsafe += [[" src/**"], ["src /**"], ["src/ x/**"]]
+        for scope in unsafe + [[""], [], None, "src"]:
             with self.subTest(scope=scope):
                 [r] = store.add(self.root, [item(scope=scope)], TODAY)
                 self.assertFalse(r["ok"])

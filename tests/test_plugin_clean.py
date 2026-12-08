@@ -194,7 +194,7 @@ class HandWrittenScope(Project):
         self.claude_md("# x\n\n" + self.LINE)
         self.touch("app/main.py", "app/sub/util.py")
         r = store.add(
-            self.root, [item(RULE_LOGGING, scope=("app/**",))], TODAY, files=expiry.Files(self.root, max_files=0)
+            self.root, [item(RULE_LOGGING, scope=("app/**",))], TODAY, files=expiry.Files(self.root, deadline=0)
         )[0]
         self.assertTrue(r["ok"], r["reason"])
         self.assertNotIn("overrides", r)
