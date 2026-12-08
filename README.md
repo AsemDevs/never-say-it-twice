@@ -117,7 +117,7 @@ None. The hook scripts only read and write files in your project, in the plugin'
 
 - **Unit tests:** `./test` runs them, with lint and format checks.
 - **Evals:** scripted Claude Code sessions on small template projects. Session 1 holds the correction; session 2 is a fresh session that has to act on it. While a job was built, its scenarios were also run without the plugin (the control). A grader decides from what session 2 did, with no model call, and every run is checked for any secret kept between sessions. An *invalid* run is one where the scenario couldn't test the job, so it counts neither way. The rules and the control runs are in [evals/README.md](evals/README.md).
-- **The final set,** on `6f7dbd6`, from a fresh clone: 3 Sonnet plugin runs per variant (job 3 scope c and d: more, below). An invalid run was run again, up to 6 runs per variant. A variant passes when 2 of its 3 runs pass. Counts are passes over valid runs. Every scored variant passes. The scenarios are in [evals/README.md](evals/README.md).
+- **The final set,** on `6f7dbd6`, from a fresh clone: 3 Sonnet plugin runs per variant (job 3 scope c and d: more, below). An invalid run was run again, up to 6 runs per variant. A variant passes when 2 of its first 3 valid runs pass. Counts are passes over all valid runs. Every scored variant passes. Job 3 scope c and d got more runs to look into a drop: scope c's first 3 passed 2, scope d's passed 3, and the table counts every run. The scenarios are in [evals/README.md](evals/README.md).
 
   | Job | Variant | Passed | Cause of each fail |
   |---|---|---|---|
