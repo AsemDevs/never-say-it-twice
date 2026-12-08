@@ -150,6 +150,74 @@ class EndTag(Base2):
         self.assertIn("names its id", self.log())
         self.assertIn("deny", self.bash("make deploy")[1])
 
+    def refused_end_reason(self, result):
+        code, out, _ = result
+        block = json.loads(out)
+        self.assertEqual((code, block["decision"]), (0, "block"))
+        return block["reason"]
+
+    def test_a_refused_end_of_a_guarded_rule_is_told_back_so_the_person_sees_it(self):
+        # the person's case: Claude said the rule was dropped, the end was refused, and the rule and its guard
+        # stayed with nothing said
+        self.keep_guarded()
+        self.prompt("I changed my mind: make deploy is fine to run from now on.", prompt_id="p2")
+        reason = self.refused_end_reason(self.stop('Dropped that rule.\n<nsit end="r1"></nsit>', prompt_id="p2"))
+        self.assertIn("your end tag for r1 was refused", reason)
+        self.assertIn("still in force", reason)
+        self.assertIn("Don't say it was dropped", reason)
+        self.assertIn('"end r1"', reason)  # how the person confirms, with the id
+        self.assertIn("r1", self.state()["rules"])
+        self.assertIn("deny", self.bash("make deploy")[1])
+        # the reply after the block goes through, even when it tries the end again
+        self.assertQuiet(
+            self.stop(
+                'r1 is still kept; say "end r1" to end it.\n<nsit end="r1"></nsit>',
+                prompt_id="p2",
+                stop_hook_active=True,
+            )
+        )
+        self.assertIn("r1", self.state()["rules"])
+        # the person's word with the id ends it
+        self.prompt("end r1", prompt_id="p3")
+        self.assertQuiet(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p3"))
+        self.assertNotIn("r1", self.state()["rules"])
+        self.assertNotIn("deny", self.bash("make deploy")[1])
+
+    def test_a_refused_end_in_the_reply_after_another_block_is_still_told_back(self):
+        # the review's case: a broken tag is asked about first, and the fixed end tag comes after that block
+        self.keep_guarded()
+        self.prompt("i changed my mind: make deploy is fine to run from now on", prompt_id="p2")
+        first = self.refused_end_reason(self.stop('Dropped it.\n<nsit end="r1"/>', prompt_id="p2"))
+        self.assertNotIn("your end tag for r1 was refused", first)
+        reason = self.refused_end_reason(
+            self.stop('Dropped it.\n<nsit end="r1"></nsit>', prompt_id="p2", stop_hook_active=True)
+        )
+        self.assertIn("your end tag for r1 was refused", reason)
+        self.assertIn("r1", self.state()["rules"])
+        # told once a turn: the next try in that turn goes through quietly
+        self.assertQuiet(self.stop('r1 is still kept.\n<nsit end="r1"></nsit>', prompt_id="p2", stop_hook_active=True))
+        # a new turn that tries again without the id is told again
+        self.prompt("ok so drop it", prompt_id="p3")
+        self.assertIn("r1 was refused", self.refused_end_reason(self.stop('<nsit end="r1"></nsit>', prompt_id="p3")))
+
+    def test_a_refused_end_is_told_back_beside_a_rule_kept_in_the_same_reply(self):
+        self.keep_guarded()
+        self.prompt("Deploys are fine now. Also, always use retryFetch for API calls.", prompt_id="p2")
+        reply = (
+            'Done.\n<nsit end="r1"></nsit>\n'
+            '<nsit add scope="src/**">Use retryFetch for API calls | why: the person said so</nsit>'
+        )
+        reason = self.refused_end_reason(self.stop(reply, prompt_id="p2"))
+        self.assertIn("your end tag for r1 was refused", reason)
+        self.assertIn("Use retryFetch for API calls", self.live())
+        self.assertIn("r1", self.state()["rules"])
+
+    def test_an_end_of_an_unguarded_rule_needs_no_ask(self):
+        self.keep()
+        self.prompt("That legacy orders rule is done with.", prompt_id="p2")
+        self.assertQuiet(self.stop('Done.\n<nsit end="r1"></nsit>', prompt_id="p2"))
+        self.assertNotIn(RULE, self.live())
+
     def test_a_prompt_naming_the_id_ends_the_guarded_rule(self):
         self.keep_guarded()
         self.prompt("The release freeze is over, so R1 can go.", prompt_id="p2")

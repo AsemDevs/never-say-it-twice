@@ -48,6 +48,12 @@ def _lines(root, rel):
         return f.read().splitlines(True)
 
 
+def _file(p):
+    """A proposal's file as the log, retired.md and Claude are told it: a hand-written file's name, never any other
+    value of the field, which state.json from a cloned repo can hold."""
+    return p.get("file") if p.get("file") in handwritten.FILES else "a file it doesn't edit"
+
+
 def _locate(root, p):
     """(index, lines) of a proposal's line, found by its digest (it may have moved), or None."""
     lines = _lines(root, p.get("file"))
@@ -189,7 +195,7 @@ def from_stale(root, items, today):
 
 def describe(pid, p):
     """One line for Claude and the person: what the proposal changes."""
-    where = f"`{p.get('file')}` line {p.get('line')}"
+    where = f"`{_file(p)}` line {p.get('line')}"
     if p.get("kind") == "edit":
         return f"Proposal {pid}: in {where}, replace `{p.get('old')}` with `{p.get('new')}` (`{p.get('old')}` is gone)."
     why = f"kept rule {p['rule']} replaces it" if p.get("rule") else f"`{p.get('span')}` names something that is gone"
@@ -218,8 +224,8 @@ def _apply(root, state, pid, today):
     p = state["proposals"][pid]
     found = _locate(root, p)
     if found is None:
-        _settle(root, state, pid, "closed", f"its line in {p.get('file')} changed", today)
-        return f"Proposal {pid} closed: its line in {p.get('file')} changed, so nothing was applied"
+        _settle(root, state, pid, "closed", f"its line in {_file(p)} changed", today)
+        return f"Proposal {pid} closed: its line in {_file(p)} changed, so nothing was applied"
     i, lines = found
     if p.get("kind") == "edit":
         # the stale span is changed, not the first match on the line: `old` can sit inside an earlier word ("test"
@@ -229,10 +235,10 @@ def _apply(root, state, pid, today):
             _settle(root, state, pid, "closed", "its text is no longer on the line just once", today)
             return f"Proposal {pid} closed: its text is no longer on that line just once, so nothing was edited"
         lines[i] = lines[i].replace(span, span.replace(old, p["new"], 1), 1)
-        done = f"line {i + 1} of {p['file']} now names `{p['new']}`"
+        done = f"line {i + 1} of {_file(p)} now names `{p['new']}`"
     else:
         del lines[i]
-        done = f"line {i + 1} of {p['file']} removed"
+        done = f"line {i + 1} of {_file(p)} removed"
     store.write_file(os.path.join(root, p["file"]), "".join(lines))
     _settle(root, state, pid, "applied", done, today)
     return f"Proposal {pid} applied: {done}"
@@ -243,11 +249,11 @@ def _reject(root, state, pid, today):
     _settle(root, state, pid, "rejected", "the line stays", today)
     ended = [r for r in _rules(p) if store.rule_for(root, r) is not None]
     if not ended:
-        return f"Proposal {pid} rejected: {p.get('file')} stays as it is"
+        return f"Proposal {pid} rejected: {_file(p)} stays as it is"
     for rid in ended:
-        store._retire(root, rid, f"proposal {pid} rejected: {p.get('file')} keeps its line", today)
+        store._retire(root, rid, f"proposal {pid} rejected: {_file(p)} keeps its line", today)
     which = "rule " + ended[0] if len(ended) == 1 else "rules " + ", ".join(ended)
-    return f"Proposal {pid} rejected: {p.get('file')} keeps its line, and {which}, which contradicted it, ended"
+    return f"Proposal {pid} rejected: {_file(p)} keeps its line, and {which}, which contradicted it, ended"
 
 
 def _in_use(root):
@@ -345,7 +351,7 @@ def settle_gone(root, today):
                 if found is not None:
                     p["line"] = found[0] + 1
                     continue
-                why = f"its line in {p.get('file')} changed"
+                why = f"its line in {_file(p)} changed"
             _settle(root, state, pid, "closed", why, today)
             out.append(f"Proposal {pid} closed: {why}")
         store._write_state(root, state)

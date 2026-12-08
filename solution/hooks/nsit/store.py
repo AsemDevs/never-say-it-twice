@@ -141,9 +141,63 @@ def _empty(text):
     return not re.search(r"\w", text.replace(scrub.REDACTED, ""))
 
 
+OWN_DIRS = (RULES_DIR, STATE_DIR)
+
+
+class LinkRefused(OSError):
+    """A path in the plugin's own folders goes through a symbolic link, so it is neither read nor written."""
+
+
+def _refuse(name):
+    # the project's own name for it: never where the link points
+    raise LinkRefused(f"{name} is a symbolic link: never-say-it-twice reads and writes no link there")
+
+
+def _editor_lock(name):
+    """Emacs's `.#<name>`, a dangling link it keeps beside a file with unsaved changes: never a store file, so it is
+    neither checked nor read (else editing a rule file by hand would turn the plugin off until the save)."""
+    return name.startswith(".#")
+
+
+def _refuse_store_links(root):
+    """LinkRefused when `.claude`, `.claude/rules`, either own folder, or any entry in either own folder is a link
+    (an editor's lock aside): the whole store is checked at its first touch, so a link found late never leaves half
+    a change (a rule taken out of its file before retired.md refuses, a proposal settled before log.md refuses)."""
+    for rel in (".claude", ".claude/rules") + OWN_DIRS:
+        if os.path.islink(os.path.join(root, rel)):
+            _refuse(rel)
+    for rel in OWN_DIRS:
+        folder = os.path.join(root, rel)
+        if os.path.isdir(folder):
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    if entry.is_symlink() and not _editor_lock(entry.name):
+                        _refuse(rel + "/" + entry.name)
+
+
+def refuse_links(path):
+    """Raise LinkRefused when `path` is in `.claude/rules/nsit` or `.claude/never-say-it-twice` and the store holds a
+    symbolic link (_refuse_store_links) or any part of `path` from `.claude` down is one, a dangling link too. A
+    cloned repo can ship one, and following it would write outside the project or copy a file from elsewhere into
+    it. A link above `.claude` (a project reached through one, as macOS's /tmp) is not looked at. Paths elsewhere
+    pass."""
+    parts = os.path.abspath(path).split(os.sep)
+    for i, part in enumerate(parts):
+        rest = "/".join(parts[i:])
+        if part != ".claude" or not any(rest == d or rest.startswith(d + "/") for d in OWN_DIRS):
+            continue
+        _refuse_store_links(os.sep.join(parts[:i]) or os.sep)
+        for j in range(i, len(parts)):
+            if os.path.islink(os.sep.join(parts[: j + 1])):
+                _refuse("/".join(parts[i : j + 1]))
+        return
+
+
 def _read(path, errors="replace"):
     """A file's text, or None if it doesn't exist. Rule files are read leniently: a stray invalid byte in a
-    hand-edited file must not stop every save (it becomes U+FFFD if that file is rewritten)."""
+    hand-edited file must not stop every save (it becomes U+FFFD if that file is rewritten). A path through a link
+    in the plugin's own folders raises LinkRefused (refuse_links)."""
+    refuse_links(path)
     if not os.path.isfile(path):
         return None
     with open(path, encoding="utf-8", errors=errors) as f:
@@ -169,7 +223,9 @@ def _new_file_mode():
 def write_file(path, text):
     """Write atomically, so a crash never leaves half a file. Keeps an existing file's mode; a new file gets the
     normal mode for the umask (mkstemp alone would make it owner-only). A character UTF-8 can't hold (a lone
-    surrogate, from a JSON escape) becomes `?` rather than failing the write."""
+    surrogate, from a JSON escape) becomes `?` rather than failing the write. A path through a link in the plugin's
+    own folders raises LinkRefused, before any folder is made (refuse_links)."""
+    refuse_links(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     mode = os.stat(path).st_mode & 0o777 if os.path.exists(path) else _new_file_mode()
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".nsit-")
@@ -216,12 +272,14 @@ def _root_of(rules_dir):
 
 
 def rule_files(root):
-    """[(project-relative path, absolute path)] of every rule file: the area files and project.md, then tasks.md."""
+    """[(project-relative path, absolute path)] of every rule file: the area files and project.md, then tasks.md.
+    A linked rules folder raises LinkRefused before it is listed; a linked file, when it is read."""
     rules_dir = os.path.join(root, RULES_DIR)
+    refuse_links(rules_dir)
     out = [
         (RULES_DIR + "/" + n, os.path.join(rules_dir, n))
         for n in (sorted(os.listdir(rules_dir)) if os.path.isdir(rules_dir) else [])
-        if n.endswith(".md")
+        if n.endswith(".md") and not _editor_lock(n)
     ]
     tasks = os.path.join(root, TASKS_FILE)
     if os.path.isfile(tasks):
@@ -279,6 +337,8 @@ def _pointer(rules_dir):
     could match the slug (`sk_learn/…` -> `sk-learn-…`) and point to a file that isn't there."""
     lines = []
     for n in sorted(os.listdir(rules_dir)) if os.path.isdir(rules_dir) else []:
+        if _editor_lock(n):
+            continue
         text = _read(os.path.join(rules_dir, n)) if n.endswith(".md") and n != PROJECT_FILE else None
         globs = _paths_of(text) if text is not None else ["*"]
         if globs != ["*"]:
@@ -644,7 +704,9 @@ def _locked(root):
 @contextlib.contextmanager
 def lock(path):
     """An exclusive `flock` on `path` for the block. Where Python has no `fcntl`, there is no lock: two calls made
-    together could then share one grant (accepted)."""
+    together could then share one grant (accepted). The plugin's own lock file through a link raises LinkRefused
+    (refuse_links): opening a dangling link to append would create its target."""
+    refuse_links(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     if fcntl is None:
         yield
@@ -793,8 +855,10 @@ def set_guard(root, rid, guard, check=None):
 
 
 def _log_md(root, line, today):
-    """Append one scrubbed line to log.md, the person-readable record of grants."""
+    """Append one scrubbed line to log.md, the person-readable record of grants. Never through a link
+    (refuse_links)."""
     path = os.path.join(root, LOG_MD)
+    refuse_links(path)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     new = not os.path.exists(path)
     with open(path, "a", encoding="utf-8", errors="replace") as f:

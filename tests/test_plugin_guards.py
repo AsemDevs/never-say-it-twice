@@ -9,6 +9,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -16,9 +17,10 @@ import threading
 import unittest
 import uuid
 from typing import Any
+from unittest import mock
 
 import plugin_support as ps
-from nsit import guards, store
+from nsit import guards, ownfiles, store
 from nsit import main as hook_main
 from test_plugin_hooks import SH, Base
 
@@ -578,6 +580,154 @@ class Hooks(Base):
             "git restore .claude/rules/nsit",
             "git rm .claude/rules/nsit/project.md",
             "git add .claude/rules/nsit && rm -r .claude/rules/nsit",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+
+    def test_each_part_of_a_joined_command_is_judged_by_itself(self):
+        # the README says a plain look and a git add or commit of the rules work; joined, each part still is one
+        for command in (
+            "git add .claude/rules/nsit && git commit -m 'keep the rules'",
+            "cat .claude/rules/nsit/project.md | head -5",
+            'git add .claude/rules/nsit && git commit -m "a && b; c | d"',
+            "git add .claude/rules/nsit && git commit -m x 2>&1 | tail -5",
+            "ls .claude",
+            "cat .claude/settings.json && rm .claude/rules/other.md",
+            "rm -rf build/* && ls .claude/rules/nsit",
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pretool("Bash", command=command))
+
+    def test_a_folder_holding_the_plugins_files_is_protected_too(self):
+        for command in (
+            "rm -rf .claude/rules",
+            "rm -rf .claude",
+            "rm -rf ./.claude/rules/",
+            'rm -rf ".claude/rules"',
+            "rm -rf .cl''aude/rules",
+            f"rm -rf {self.project}/.claude/rules",
+            "rm -rf .claude/rules/*",
+            "rm -rf .claude/*",
+            "rm -rf .*",
+            "rm -rf .Claude/rules",
+            "mv .claude/rules /tmp/old-rules",
+            "cd .claude && rm -rf rules",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+
+    def test_a_git_look_that_writes_a_file_or_a_part_fed_the_files_is_denied(self):
+        for command in (
+            "git diff --output=.claude/rules/nsit/project.md",
+            "git diff --output .claude/rules/nsit/project.md",
+            "git log -1 --output=.claude/never-say-it-twice/state.json",
+            "git show --output=.claude/rules/nsit/project.md",
+            "git grep -O vi r1 .claude/rules/nsit",
+            "cat .claude/rules/nsit/project.md | xargs rm",
+            "ls .claude/rules/nsit | sh",
+            "rm -rf x ';' cat .claude/rules/nsit",
+            "rm -rf x \\; cat .claude/rules/nsit",
+            "echo a#b; rm -rf .claude/rules",
+            "cat .claude/rules/nsit/project.md & rm -rf .claude/rules",
+            "(cat .claude/rules/nsit/project.md)",
+            'git add .claude/rules/nsit && git commit -m "$(cat <<EOF\nkeep\nEOF\n)"',
+            "cat 'unclosed .claude/rules/nsit",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+
+    def test_other_spellings_of_the_plugins_folders_are_denied(self):
+        # review, round 1: a path from a subfolder, under ~, in braces, or through a reader fallback
+        for command in (
+            "rm -rf ../.claude/rules",
+            "rm -rf ../../.claude",
+            "rm -rf ~/proj/.claude",
+            "rm -rf .claude/{rules,x}",
+            "rm -rf .claude/rules{,}",
+            "rm -rf .{claude,x}",
+            "rm -rf .claude/./rules; echo $HOME",
+            "rm -rf $HOME/proj/.claude/rules",
+            "git grep --op=rm -l . .claude/rules/nsit",
+            "git grep --ope=rm -l . .claude/rules/nsit",
+            "git diff --outpu=.claude/rules/nsit/project.md",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+
+    def test_brace_ranges_and_a_file_after_a_stream_redirect_are_denied(self):
+        # review, round 2: zsh and bash expand a character range ({....} gives `.`, {-..0} gives `-./0`), and
+        # `>&1/x` writes the file 1/x; past the expansion cap a word counts as naming the folders
+        for command in (
+            "rm -rf {....}claude/rules/nsit",
+            "rm -rf x{-..0}.claude",
+            "rm -rf {-..0}claude",
+            "rm -rf .claude/rule{r..t}",
+            "rm -rf {" + "," * 70 + "}{x,.claude}",
+            "cat src >&1/../.claude/rules/nsit/a.md",
+            "cat src >&-.claude/rules/nsit/a.md",
+            "cat src 2>&1x .claude/rules/nsit/a.md",
+            'cat src >&"1"/.claude/rules/nsit/a.md',
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+        for command in (
+            "rm -rf build{1..3} && ls .claude/rules/nsit",
+            "ls .claude/rules/nsit >&2",
+            "cat .claude/rules/nsit/project.md 2>&1- | head -5",
+            "ls .claude/rules/nsit 2>&1;ls",
+            "ls .claude/rules/nsit 1>&-",
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pretool("Bash", command=command))
+
+    def test_a_quoted_or_escaped_brace_is_read_as_the_shell_reads_it(self):
+        # review, round 3: a quoted `{` is a plain character to bash and zsh, so `{\{,.}claude` gives `{claude` and
+        # `.claude`; zsh reads `{...\{}` as the range from `.` to `{`. Also where the scanner gives up (`$`)
+        for command in (
+            "rm -rf {\\{,.}claude",
+            "rm -rf {'{',.}claude",
+            "rm -rf {\\{,.}claude/rules",
+            "rm -rf {\\{..\\{,.}claude",
+            "rm -rf {...\\{}claude/rules/nsit",
+            "rm -rf {...'{'}claude/rules/nsit",
+            "rm -rf {\\{,.}claude; echo $HOME",
+            "rm -rf {'{',.}claude/rules; echo `date`",
+        ):
+            with self.subTest(command=command):
+                self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))
+        for command in (
+            "git commit -m '{a,b}' && ls .claude/rules/nsit",
+            "rm -rf 'build{1,2}' && cat .claude/rules/nsit/project.md",
+            "rm -rf {a\\,.claude}",
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pretool("Bash", command=command))
+
+    def test_a_pattern_python_cant_compile_is_denied_not_a_crash(self):
+        # before Python 3.9.x, fnmatch hands a reversed range to `re`, which raises; a crash lets the call through
+        with mock.patch.object(ownfiles.fnmatch, "fnmatchcase", side_effect=re.error("bad character range")):
+            self.assertTrue(ownfiles.denies("rm -rf .[z-a] .claude/rules", self.project))
+            self.assertTrue(ownfiles.denies("rm -rf .[z-a]", self.project))
+
+    def test_looks_at_the_claude_folder_that_change_nothing_go_through(self):
+        # review, round 1: shapes that touch no rule, refused once the folders holding them counted
+        for command in (
+            "find . -name '*.py' -not -path './.claude/*'",
+            "test -d .claude && echo yes",
+            "[ -d .claude/rules/nsit ] && ls .claude/rules/nsit",
+            "mkdir -p .claude",
+            "du -sh .claude",
+            "ls .claude/rules/nsit 2>/dev/null",
+            "cat .claude/rules/nsit/project.md 2>&1 | head -5",
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pretool("Bash", command=command))
+        for command in (
+            "find .claude -delete",
+            "find . -path './.claude/*' -exec rm {} +",
+            "cat .claude/rules/nsit/project.md > /tmp/copy",
+            "ls .claude/rules/nsit >> .claude/rules/nsit/project.md",
+            "cat <> .claude/rules/nsit/project.md",
         ):
             with self.subTest(command=command):
                 self.assertIn("only its own hooks write", self.decision(self.pretool("Bash", command=command)))

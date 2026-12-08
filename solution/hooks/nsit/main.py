@@ -58,7 +58,20 @@ def _err(line):
 # Run as a script under -I, so neither this folder nor the project is on sys.path: add the plugin's hooks folder.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
-    from nsit import dedupe, expiry, guards, handwritten, lessons, nominate, proposals, scrub, shellwatch, store, tags
+    from nsit import (
+        dedupe,
+        expiry,
+        guards,
+        handwritten,
+        lessons,
+        nominate,
+        ownfiles,
+        proposals,
+        scrub,
+        shellwatch,
+        store,
+        tags,
+    )
 except Exception as e:  # noqa: BLE001  a broken install: one plain line, no traceback, and the launcher exits 0
     _err(f"never-say-it-twice: could not load its modules ({type(e).__name__}); off for this hook")
     sys.exit(0)
@@ -70,9 +83,6 @@ _SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
 # `nsit allow r3` on a line of its own, any case, with an optional full stop.
 _ALLOW = re.compile(r"^[ \t]*nsit[ \t]+allow[ \t]+(r[1-9]\d{0,8})[ \t]*\.?[ \t]*$", re.IGNORECASE | re.MULTILINE)
 OWN_DIRS = (store.RULES_DIR, store.STATE_DIR)
-# A plain look at the plugin's files, or a git command that leaves the working files as they are (`git add` and
-# `git commit` change only the index and history, so the rules can be committed).
-_LOOK = re.compile(r"(?:cat|head|tail|ls|grep|wc|git (?:add|commit|diff|status|log|show|ls-files|blame|grep))(?: .*)?")
 OWN_REASON = (
     "never-say-it-twice: only its own hooks write the rule files (.claude/rules/nsit/) and its state "
     "(.claude/never-say-it-twice/). To keep a rule, end your reply with an <nsit add> tag; to look at a rule file, "
@@ -536,19 +546,17 @@ def _what(tool, tool_input, root):
 
 def _own_files(tool, tool_input, root):
     """The deny reason when a call would change the plugin's own files, else None. A file tool on them is
-    denied; so is a Bash call naming them, unless it is one plain look (`cat`, `head`, `tail`, `ls`, `grep`, `wc`)
-    or a git command that leaves the working files alone (`git add`, `commit`, `diff`, `status`, `log`, `show`,
-    `ls-files`, `blame`, `grep`), with no redirect, pipe, list or substitution. Best-effort: a command can hide a
+    denied; so is a Bash call with a part that names them, or a folder holding them, and isn't a plain look
+    (ownfiles.denies, which judges each part of a joined command by itself). Best-effort: a command can hide a
     path. `nsit allow` never lifts it."""
     if tool in guards.FILE_TOOLS:
         rel = guards.project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
         if rel and any(rel == d or rel.startswith(d + "/") for d in OWN_DIRS):
             return OWN_REASON
     command = tool_input.get("command")
-    if tool != "Bash" or not isinstance(command, str) or not any(d in command for d in OWN_DIRS):
+    if tool != "Bash" or not isinstance(command, str):
         return None
-    plain_look = not any(c in command for c in "<>|;&`$\n") and _LOOK.fullmatch(" ".join(command.split()))
-    return None if plain_look else OWN_REASON
+    return OWN_REASON if ownfiles.denies(command, root) else None
 
 
 def _turn_id(payload):
@@ -955,18 +963,30 @@ def _turn_lessons(payload, note):
 def _end(root, rid, note):
     """An `end` tag (job 2): the rule retires through the retire path, with this turn's excerpt as why. A
     guarded rule ends by tag only when this turn's prompt names its id, so Claude's word
-    alone never disarms a guard. Returns the line for the log."""
+    alone never disarms a guard. Returns (the line for the log, the ask for Claude when the end of a guarded rule
+    was refused, else None)."""
     try:
         entry = store.read_state(root).get("rules", {}).get(rid)
     except (OSError, ValueError) as e:
-        return f"end tag for {rid} refused: state.json can't be read ({type(e).__name__})"
+        return f"end tag for {rid} refused: state.json can't be read ({type(e).__name__})", None
     if store.rule_for(root, rid) is None:
-        return f"end tag for {rid} refused: no kept rule {rid}"
+        return f"end tag for {rid} refused: no kept rule {rid}", None
     guarded = isinstance(entry, dict) and guards.parse(entry.get("guard")) is not None
     if guarded and not lessons.prompt_names(note.get("prompt_marks"), rid):
-        return f"end tag for {rid} refused: it is guarded, and only a prompt that names its id ends it"
+        return f"end tag for {rid} refused: it is guarded, and only a prompt that names its id ends it", _held_ask(rid)
     why = f"the person said it ended: {store.quoted(note['excerpt'], note.get('mentions_secret') is not False)}"
-    return store.retire(root, rid, why, datetime.date.today().isoformat())[1]
+    return store.retire(root, rid, why, datetime.date.today().isoformat())[1], None
+
+
+def _held_ask(rid):
+    """The ask after a refused end of a guarded rule: the person must learn the rule and its guard are still there,
+    and how to end it with their own word."""
+    return (
+        f"never-say-it-twice: your end tag for {rid} was refused: {rid} has a guard, so it ends only when the "
+        f"person's own message names {rid}. The rule and its guard are still in force. Don't say it was dropped. "
+        f"Tell the person in one line that {rid} is still kept and still blocks, and ask them to confirm with its "
+        f'id, for example "end {rid}".'
+    )
 
 
 def _checked_end(root, add, files):
@@ -1039,8 +1059,18 @@ def on_stop(payload, event, kept=None):
     if note["prompt_id"] != _prompt_id(payload):
         raise Skip("the prompt note is from another turn (prompt_id differs); nothing kept")
     root = _project_root(payload)
+    # a refused end of a guarded rule: told back once a turn, after a block too (the end tag often comes in the reply
+    # to another ask), so the person learns it is still there. The note keeps the ids told, so it never loops
+    told_held, held = list(note.get("held") or []), []
     for rid in ends:
-        log(event, _end(root, rid, note))
+        line, ask = _end(root, rid, note)
+        log(event, line)
+        if ask and rid not in told_held:
+            held.append(ask)
+            told_held.append(rid)
+    if held:
+        note["held"] = told_held
+        store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
     # A guard only when this turn's words forbid changing files or running a command:
     # when unsure, the rule is kept with no guard.
     forbids = note.get("forbids") is True
@@ -1069,10 +1099,12 @@ def on_stop(payload, event, kept=None):
     told_guards = [f"never-say-it-twice: your {why.replace(' refused:', ' was refused:', 1)}." for why in refused]
     told_guards += [_guard_retry(rid) for rid in retry]
     if not adds:
-        if payload.get("stop_hook_active") is True or not (refused or told_back):
+        if payload.get("stop_hook_active") is True:
+            return "\n\n".join(held) or None  # after a block, only a refused end not yet told this turn
+        if not (refused or told_back or held):
             return None
         twice = [_twice_ask(root, rid) for rid in _unguarded(root, restated)] if refused else []
-        return "\n\n".join(told_guards + told_back + twice)
+        return "\n\n".join(held + told_guards + told_back + twice)
     record, items = _turn_lessons(payload, note), []
     files, dropped = _files(root), []
     this_turn = list(note.get("kept") or [])  # rules kept earlier in this turn, before a block
@@ -1222,9 +1254,10 @@ def on_stop(payload, event, kept=None):
         store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
     if payload.get("stop_hook_active") is True:
         # after a block, only a proposal raised in this very stop, or the told line for a rule kept for its file's
-        # folder on the retry, still goes out: each goes out once only, so this blocks one more time at most
-        return "\n\n".join(raised) or None
-    asks = told_guards + asks
+        # folder on the retry, still goes out: each goes out once only, so this blocks one more time at most. A
+        # refused end of a guarded rule not yet told this turn is told too, once (held)
+        return "\n\n".join(held + raised) or None
+    asks = held + told_guards + asks
     if unguarded:
         ids = ", ".join(unguarded)
         example = unguarded[0]
