@@ -88,7 +88,7 @@ None: the hooks only read and write local files and run local, read-only `git`, 
 
 ## Known limits
 
-- **Claude decides what to keep.** A correction is kept only if Claude reads it as one (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests), and a reply with no tag gets no second ask, except to guard a rule you said again.
+- **Claude decides what to keep.** A correction is kept only if Claude reads it as one (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests), and a reply with no tag gets no second ask, except to guard a rule you said again or after a command that didn't run and a different one worked.
 - **Guards catch slips, not intent.** A shell write into a guarded folder is told only after it runs, a command sent to the background is compared only when it starts, and `sh -c` or a subshell gets past a command guard.
 - **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut, though your words aren't quoted when they mention a password, token, key, secret or credentials (the session note still keeps short unsalted digests of them, and a rule's text can hold the value if Claude writes it there), and code after a name holding auth or session is cut, such as `session: AsyncSession` (the full list is in DECISIONS §15).
 - **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can read as the same and isn't kept. Claude is told it kept nothing new, or asked to guard the kept rule if you said it again.

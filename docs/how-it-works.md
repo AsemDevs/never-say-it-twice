@@ -54,13 +54,13 @@ The `<!-- nsit:r1 -->` id is hidden when the file loads, so it costs no context.
 ## Learning from a failed command (job 4)
 
 1. **A Bash command fails.** The plugin notes it for this turn, scrubbed. It skips an interrupted command, and a failure whose error reads as the network's fault (DNS, timeouts, refused connections, 5xx). It reads the error text only for that check, and never keeps it.
-2. **A different command then works in the same turn.** One line of context asks Claude whether the second does the job the first was meant to do. If it does, Claude ends its reply with a tag naming both. A typo, or code Claude then fixed, gets no tag.
+2. **A different command then works in the same turn.** One line of context asks Claude whether the second does the job the first was meant to do. If it does, Claude ends its reply with a tag naming both. A typo, or code Claude then fixed, gets no tag. If the first command didn't run at all (a missing npm script, a command not found) and the reply ends with no tag, the Stop hook asks once, naming both commands (never their output), and Claude either tags the lesson or says in one line why there is none.
 3. **The Stop hook decides from its own record,** never from Claude's words. The rule is a lesson when its text names a command that failed this turn and one that worked after it. It is not a lesson when your message forbids something (then it's your rule), or when your message names both commands. A lesson:
    - takes the failure as its source: `learned from a failure: \`make test\` failed, \`make check\` worked (2026-12-07)`;
    - gets a guard built from the command that failed (`Bash(make test *)`), never the one in the tag.
 4. **From then on, the failing command is blocked** (later turns of the same session too), and the deny names the one that worked: "run `make check` instead". If you let it through once with `nsit allow r4` and it then works, run on its own, the lesson has proven wrong and moves to `retired.md`.
 
-What a call ran, and whether it worked, is read only from a few common shapes, such as one plain command (`make test`), `make test; echo "exit=$?"`, or `cat tools/run_tests.py; make test 2>&1 | tail -40`. So a lesson isn't learned from every call: `pytest || true` or a `for` loop teaches nothing. The exact shapes are pinned by the tests in `tests/test_plugin_lessons.py`.
+What a call ran, and whether it worked, is read only from a few common shapes, such as one plain command (`make test`), `make test; echo "exit=$?"`, or `cat tools/run_tests.py; make test 2>&1 | tail -40`. A command piped into `head` or `grep` counts as failed when what it kept shows it didn't run, such as `npm error Missing script` or `command not found`, and never as worked. So a lesson isn't learned from every call: `pytest || true` or a `for` loop teaches nothing. The exact shapes are pinned by the tests in `tests/test_plugin_lessons.py`.
 
 ## Keeping the instructions clean (job 5)
 

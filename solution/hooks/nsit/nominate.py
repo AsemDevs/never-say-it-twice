@@ -192,6 +192,21 @@ MISPLACED_ASK = (
 )
 
 
+def unpaired_ask(pairs):
+    """The Stop hook's one ask when, in a turn that tried no tag, a command failed and a different one worked after
+    it (the person, 9 Dec: "yes ask after unpaired failure"). `pairs` is [(failed, worked)], commands only, as the
+    plugin read them: no output is ever shown."""
+    seen = "; ".join(f"`{failed}` failed, then `{worked}` worked" for failed, worked in pairs)
+    failed, worked = pairs[0]
+    return (
+        f"never-say-it-twice: in this turn {seen}, and your reply kept no lesson. If `{worked}` does the job "
+        f'`{failed}` was meant to do in this project, end this reply with <nsit add scope="*">Use `{worked}` to …, '
+        f"not `{failed}` | why: what makes `{failed}` fail here</nsit> (one per pair), so the next session doesn't run "
+        "it again. If they do different jobs, or it failed for a reason that won't come back (a typo, code you then "
+        "fixed), say so in one line."
+    )
+
+
 def no_tag_ask(with_guard, refused=None):
     """The Stop backstop's ask when a nominated turn ended with no tag kept: the reminder again, with the
     guard ask when the turn's words forbid something, and the refused tag's reason when there was one."""

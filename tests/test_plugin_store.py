@@ -404,7 +404,7 @@ class Refusals(Base):
                 [r] = store.add(self.root, [item(scope=scope)], TODAY)
                 self.assertFalse(r["ok"])
                 self.assertIn("scope", r["reason"])
-        # nothing kept: only the store's lock file, taken for the read (README, "Files it writes")
+        # nothing kept: only the store's lock file, taken for the read (docs/how-it-works.md, "What it writes, in full")
         self.assertFalse(os.path.exists(os.path.join(self.root, store.RULES_DIR)))
         self.assertEqual(os.listdir(os.path.join(self.root, store.STATE_DIR)), [".lock"])
 

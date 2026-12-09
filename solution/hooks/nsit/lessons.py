@@ -58,13 +58,14 @@ _SIMPLE = r"[^;&|<>`$(){}\\\n]+?"
 _ECHO_ARG = r"""(?:"[^"$\n]*\$\?[^"$\n]*"|[^\s"';&|$]*\$\?[^\s"';&|$]*)"""
 # The one shape a whole call is read in (_read_one): read-only looks each ended by `;` (a look may pipe to looks:
 # `grep x f | head;`), an optional env load `set -a; . FILE; set +a;` (_LOAD), an optional `cd <dir> &&`,
-# one simple command, an optional ` 2>&1`, an optional `| tail -N` (or head), and after that pipe an optional
+# one simple command, an optional ` 2>&1`, an optional `| tail -N`, `| head -N` or `| grep …`, and after tail an optional
 # `; echo "exit=$?"`, which shows tail's code, not the command's, so it is never trusted
 # The looks are split off at `;` in code first (_read_one), so these patterns each see one command and can't
 # backtrack across a long line (one regex for the whole line took 20.9 s on one input)
 _CALL = re.compile(
     r"\s*(?P<cd>cd\s+[^\s;&|<>`$(){}\\]+\s*&&\s*)?(?P<cmd>" + _SIMPLE + r")"
-    r"(?:\s+2>&1)?(?:\s*\|\s*tail\s+(?:-n\s*|-)(?P<n>[1-9]\d{0,4}))?\s*"
+    r"(?:\s+2>&1)?(?:\s*\|\s*(?:tail\s+(?:-n\s*|-)(?P<n>[1-9]\d{0,4})|head\s+(?:-n\s*|-)(?P<h>[1-9]\d{0,4})"
+    r"|(?P<g>grep(?:[ \t]+[^\s;&|<>`$(){}\\'\"]+)+)))?\s*"
 )
 _TAIL_ECHO = re.compile(r"\s*;\s*echo\s+(?P<arg>" + _ECHO_ARG + r")\s*$")
 # After `X | tail -N`, `; echo "…${PIPESTATUS[0]}…"` shows X's own code, not tail's. In zsh
@@ -84,16 +85,45 @@ _FAILED_OUTPUT = re.compile(
     r"|^FAILED\b|^FAIL\b|^npm (?:ERR!|error)|: command not found$|: No such file or directory$"
     # pytest, jest and vitest counts, pytest and vitest errors; mocha; TAP (bats, node --test); go; cargo; tsc; gradle
     r"|\b[1-9]\d* failed\b|\b[1-9]\d* errors?\b|^[ \t]*[1-9]\d* failing\b|^not ok\b|^# fail [1-9]|^--- FAIL"
-    r"|^test result: FAILED|\berror TS\d+|^BUILD FAILED",
+    r"|^test result: FAILED|\berror TS\d+|^BUILD FAILED"
+    # node --test's spec reporter (`npm test` with tsx --test or node --test); a timed-out test is cancelled, and fails
+    r"|^ℹ fail [1-9]|^ℹ cancelled [1-9]",
     re.MULTILINE | re.IGNORECASE,
 )
+# What a head or grep pipe is read for: only that the command didn't run (the person's call, 9 Dec: "like Missing
+# script or npm ERR"). grep keeps exactly the lines it is asked for, so a passing run's own error-worded lines
+# (`grep -i fail` on a test named after failing, `docker logs | grep error`) would read as a failure
+# Only the lines that say so: a missing script, or nothing for npx to run. A bare `npm error` or `npm ERR!` line is
+# printed for any failing script, a test that failed on the code too (npm 6's `code ELIFECYCLE`, a workspace run's
+# `Lifecycle script … failed`), so it isn't read (the third round, 9 Dec)
+_DID_NOT_RUN = re.compile(
+    r"^(?:npm (?:ERR!|error) )?missing script: |^npm (?:ERR!|error) could not determine executable to run",
+    re.MULTILINE | re.IGNORECASE,
+)
+# the package runners whose own failure prints those npm lines
+_NPM_LIKE = ("npm", "npx", "yarn", "pnpm")
+
+
+def _did_not_run(command, shown):
+    """Whether the lines say `command` itself didn't run: a missing-script line only when the command is npm or a
+    runner like it, and "command not found" only for the command's own program, in bash's wording (`x: command not
+    found`) or zsh's, the default on macOS (`command not found: x`). Logs a command prints (`docker logs`, `gh run view
+    --log`) hold other processes' npm errors (the unit's fix check, 9 Dec)."""
+    program = command.split()[0] if command.split() else ""
+    if program in _NPM_LIKE and _DID_NOT_RUN.search(shown):
+        return True
+    name = re.escape(program)
+    bash_or_zsh = r"(?:^|: )" + name + r": command not found$|(?:^|: )command not found: " + name + r"$"
+    return bool(re.search(bash_or_zsh, shown, re.MULTILINE))
+
+
 # A line that says a test run passed (unittest, pytest, jest, vitest, mocha, go test, cargo).
 # A piped call counts as worked only with one of these and no _FAILED_OUTPUT line in what tail kept.
 # jest and vitest by their suite and file lines, which come first: a `Tests … passed` line kept alone may follow a
 # suite that failed to run, cut off by tail. go's line has tabs, so TAP's `ok 1 …` isn't it.
 _PASSED_OUTPUT = re.compile(
     r"^OK\b|^=* ?\d+ passed\b|^Test Suites:[ \t]+\d+ passed, \d+ total|^[ \t]*Test Files[ \t]+\d+ passed \("
-    r"|^[ \t]*\d+ passing\b|^ok +\t\S+\t|^PASS$|^test result: ok\.",
+    r"|^[ \t]*\d+ passing\b|^ok +\t\S+\t|^PASS$|^test result: ok\.|^ℹ pass [1-9]\d*$",
     re.MULTILINE,
 )
 
@@ -230,7 +260,8 @@ def _read_one(text, lines, ok, earlier):
     - `cd <dir> &&` first: only a call that worked, since a failure may be the cd's.
     - `| tail -N`: the pipe exits with tail's code, so the kept lines decide: an error line (_FAILED_OUTPUT) means
       it failed, a clear success line (_PASSED_OUTPUT) and no error line means it worked, and neither teaches
-      nothing. `| head` keeps the wrong end of the output and is no shape. A trailing exit echo there is set aside
+      nothing. `| head -N` and `| grep …` are read for an error line only: one there means it failed, and none teaches
+      nothing, since head keeps the wrong end and grep may drop the error. A trailing exit echo after tail is set aside
       with its line; one showing anything but 0 means more than tail's code is in play (`set -o pipefail`
       elsewhere), so the call teaches nothing.
     - `| tail -N; echo "…${PIPESTATUS[0]}…"`: the code on the echo's line, the output's last and only such line, is the
@@ -259,7 +290,8 @@ def _read_one(text, lines, ok, earlier):
         # a readable call before the last part teaches nothing: its output is mixed in;
         # a cd in it would move the later parts
         part = _CALL.fullmatch(b)
-        if part is None or part.group("cd") or _kept(part.group("cmd")) is None:
+        # a head or grep pipe there is no shape, as before they were read (the unit's review, 9 Dec)
+        if part is None or part.group("cd") or part.group("h") or part.group("g") or _kept(part.group("cmd")) is None:
             return None
         earlier.append(_kept(part.group("cmd")))  # it ran, with a result no one can read (read_call)
         chained = True
@@ -268,7 +300,7 @@ def _read_one(text, lines, ok, earlier):
     kept = _kept(m.group("cmd")) if m else None
     if kept is None or ((echo or status) and not m.group("n")):
         return None
-    if anded and (m.group("cd") or m.group("n")):
+    if anded and (m.group("cd") or m.group("n") or m.group("h") or m.group("g")):
         # `look && cd x && …`: no shape. `look && X | tail -N`, in every form: a look's lines may fill tail's window,
         # and when a piped look fails `${PIPESTATUS[0]}` is the look's first stage, though X never ran
         return None
@@ -306,6 +338,17 @@ def _read_one(text, lines, ok, earlier):
         if _FAILED_OUTPUT.search(shown):
             return None if m.group("cd") or loaded else (kept, 1)
         return (kept, 0) if _PASSED_OUTPUT.search(shown) else None
+    if m.group("h") or m.group("g"):
+        # `| head -N` or `| grep …` (the person's call, 9 Dec): the pipe exits with head's or grep's code, so a line
+        # saying the command didn't run (_DID_NOT_RUN) in what it kept means it failed. Never that it worked: head
+        # keeps the wrong end and grep may have dropped the error, so no such line teaches nothing
+        if not ok or chained or loaded or m.group("cd"):
+            return None
+        # grep with a file after its pattern reads that file, not the command's output
+        if m.group("g") and len([a for a in m.group("g").split()[1:] if not a.startswith("-")]) > 1:
+            return None
+        shown = "\n".join(lines[: int(m.group("h"))] if m.group("h") else lines)
+        return (kept, 1) if _did_not_run(kept, shown) else None
     if (m.group("cd") or anded or loaded) and not ok:
         return None  # the cd, a look before `&&` or the load may be what failed
     return kept, 0 if ok else 1
@@ -343,11 +386,20 @@ def fresh(prompt_id):
     return {"prompt_id": prompt_id, "failures": []}
 
 
-def note_failure(record, failed):
-    """Note a failed command, as read_call keeps it (after the network check). True when the record changed."""
-    if any(f["command"] == failed for f in record["failures"]) or len(record["failures"]) >= MAX_FAILURES:
+def note_failure(record, failed, output=""):
+    """Note a failed command, as read_call keeps it (after the network check). `didnt_run` marks one whose output
+    says the command itself didn't run (_did_not_run: a missing npm script, the command not found), the kind the
+    unpaired ask is for. True when the record changed."""
+    didnt = _did_not_run(failed, output or "")
+    for f in record["failures"]:
+        if f["command"] == failed:
+            if didnt and not f.get("didnt_run"):
+                f["didnt_run"] = True
+                return True
+            return False
+    if len(record["failures"]) >= MAX_FAILURES:
         return False
-    record["failures"].append({"command": failed, "worked": []})
+    record["failures"].append({"command": failed, "worked": [], **({"didnt_run": True} if didnt else {})})
     return True
 
 
@@ -559,6 +611,7 @@ def load(path, prompt_id):
             "command": f["command"],
             "worked": [w for w in f["worked"] if isinstance(w, str)][-MAX_WORKED:],
             **({"settled": True} if f.get("settled") is True else {}),
+            **({"didnt_run": True} if f.get("didnt_run") is True else {}),
         }
         for f in record["failures"][:MAX_FAILURES]
         if isinstance(f, dict) and isinstance(f.get("command"), str) and isinstance(f.get("worked"), list)

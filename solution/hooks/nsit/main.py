@@ -816,6 +816,50 @@ def on_shell_write(payload):
     return "\n".join(lines)
 
 
+_UNPAIRED_MAX = 3  # pairs named in one ask
+
+
+def _unpaired_ask(payload, event, rejects):
+    """The ask to block the stop once with when this turn tried no tag and the lessons record holds a failure with a
+    different command that worked after it (the person's call, 9 Dec: "yes ask after unpaired failure"), else None.
+    Never after a block, once a turn (the note keeps `unpaired_asked`), never for a settled failure, never when the
+    prompt names both commands (then the rule is the person's, not a lesson), and never for a command the scrubber
+    cut or would change, or that makes no usable guard, so nothing secret is shown."""
+    if payload.get("stop_hook_active") is True or rejects:
+        return None
+    reply = payload.get("last_assistant_message") or ""
+    if "<nsit" in reply.lower() or _earlier_tag(payload):
+        return None
+    try:
+        note = _load_note(payload)
+    except Skip:
+        return None
+    # a prompt that forbids makes any rule kept this turn the person's, never a lesson (on_stop), so the ask's answer
+    # would be credited to words they didn't say, with no guard (the unit's review, 9 Dec)
+    if note["prompt_id"] != payload.get("prompt_id") or note.get("unpaired_asked") is True or note.get("forbids"):
+        return None
+    marks = note.get("prompt_marks")
+    pairs = []
+    for f in _turn_lessons(payload, note)["failures"]:
+        # only a command that didn't run at all (a missing script, not found): a test that failed on the code, then
+        # another command that passed, is ordinary debugging, and a lesson there would block a good command
+        if f.get("settled") or not f["worked"] or not f.get("didnt_run"):
+            continue
+        failed, worked = f["command"], f["worked"][-1]
+        # the record keeps commands scrubbed already: one with a cut in it would make a lesson that matches nothing
+        if any(scrub.REDACTED in c or scrub.scrub(c) != c for c in (failed, worked)) or not lessons.guard_for(failed):
+            continue
+        if lessons.prompt_names(marks, failed) and lessons.prompt_names(marks, worked):
+            continue
+        pairs.append((failed, worked))
+    if not pairs:
+        return None
+    note["unpaired_asked"] = True
+    store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
+    log(event, f"a failure and a command that worked, no tag tried; asked once ({len(pairs)} pair(s))")
+    return nominate.unpaired_ask(pairs[:_UNPAIRED_MAX])
+
+
 def _no_tag(payload, event, rejects):
     """The no-tag backstop: the ask to block the stop once with, when this turn's prompt was nominated and
     the reply kept no tag, else None. Only for this turn's own note, and never after a block (`stop_hook_active`),
@@ -996,7 +1040,7 @@ def _note_failure(payload, command, error):
     path, note = _lessons_record(payload)
     with lessons.locked(path):
         record = lessons.load(path, note["prompt_id"])
-        changed = [lessons.note_failure(record, ran) for ran in failed]  # every one noted, no short cut
+        changed = [lessons.note_failure(record, ran, error or "") for ran in failed]  # every one noted, no short cut
         if any(changed):
             lessons.save(path, record)
 
@@ -1028,7 +1072,7 @@ def on_success(payload):
             if code is None:  # an earlier part of a `;` chain: its result can't be read
                 lessons.settle(record, ran)
             elif code:
-                lessons.note_failure(record, ran)
+                lessons.note_failure(record, ran, output)
             else:
                 pairs += lessons.note_success(record, ran)
         if json.dumps(record) != before:
@@ -1159,7 +1203,9 @@ def on_stop(payload, event, kept=None):
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
     if not adds and not guard_tags and not ends:
-        return _no_tag(payload, event, rejects)
+        # one block holds every reason: the said-twice guard ask (_no_tag) goes with the unpaired ask, never instead
+        asks = [a for a in (_unpaired_ask(payload, event, rejects), _no_tag(payload, event, rejects)) if a]
+        return "\n\n".join(asks) or None
     # a tag of the closing block refused when parsed is told back once even when another was kept, so none is lost
     # silently. One earlier in the reply is only logged: it is often prose or a quote, and the rule was kept
     told_back = [
