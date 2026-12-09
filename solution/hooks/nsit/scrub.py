@@ -3,8 +3,8 @@
 Drops known key and token shapes, private-key blocks, credentials inside URLs, bearer and basic-auth tokens, the
 credential in an `Authorization:` header, curl's `-u user:password`, the value after a secret flag (`--token …`) or
 a secret name (short ones too), and long high-entropy values after `=` or `:` or standing alone in prose. It also
-drops the project's own `.env` values that sit under a secret-looking name or read as random, wherever they show up
-(use_project). Names are kept, values never.
+drops every value in the project's own `.env` files, whatever its name, wherever it shows up, except one too short
+or common to be a secret (use_project). Names are kept, values never.
 """
 
 import base64
@@ -609,17 +609,30 @@ def is_secret_file(path):
     return bool(_SECRET_FILE.match(name)) and not _NOT_SECRET_FILE.match(name)
 
 
-# The project's own `.env` values. A value under a secret-looking name (_env_secret_name),
-# or one that reads as random (_looks_random), goes wherever it shows up, as an exact match that isn't part of a
-# longer word or number. Plain settings (`production`, `localhost`, a port, a URL) stay, so a rule's wording isn't
-# eaten. Set once per hook call by use_project; empty until then. The line pattern takes the name and `=` only, and
-# the value is the rest, stripped: a pattern that also took the value was quadratic on a run of spaces in it.
+# The project's own `.env` values. Every value, whatever its name, goes wherever it shows up, as an exact match that
+# isn't part of a longer word or number, except one too short or common to be a secret (_env_dropped). Set once per
+# hook call by use_project; empty until then. The line pattern takes the name and `=` only, and the value is the
+# rest, stripped: a pattern that also took the value was quadratic on a run of spaces in it.
 _ENV_LINE = re.compile(r"[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_.-]*)[ \t]*=")
 _ENV_MIN_VALUE = 4  # shorter values are too common to drop everywhere
 _ENV_MAX_BYTES = 1 << 20
 # In a `.env` these often open a group of settings (`SESSION_DRIVER`, `AUTH_URL`, `JWT_ALGORITHM`). So there they
 # say secret only as the name's last part (`REDIS_AUTH`) or right before `key` (`SECURE_AUTH_KEY`, `SESSION_KEY`).
 _ENV_GROUP_PARTS = frozenset(["auth", "session", "sid", "cookie", "jwt", "bearer", "otp"])
+_ENV_SHORT_NUMBER = re.compile(r"[0-9]{1,5}")
+# Setting words that common frameworks' `.env` files ship as plain defaults, kept under a name that doesn't look
+# secret so a rule's wording isn't eaten. Never a default login (`admin`, `root`, `guest`, `postgres`, `test`,
+# `user`): each kept word is a value someone could set as a secret, so the list stays short and literal.
+_ENV_COMMON = frozenset(
+    ["production", "prod", "development", "staging", "stage", "testing", "local", "localhost", "0.0.0.0", "127.0.0.1"]
+    + ["debug", "info", "notice", "warn", "warning", "error", "trace", "fatal", "critical", "verbose", "silent"]
+    + ["database", "file", "redis", "memcached", "cookie", "array", "sync", "cache", "smtp", "sendmail", "log"]
+    + ["pgsql", "postgresql", "mysql", "mariadb", "sqlite", "mongodb", "single", "stack", "daily", "public"]
+    + ["http", "https", "json", "text", "utf8", "utf-8", "lax", "strict", "enabled", "disabled", "auto"]
+    + ["hs256", "rs256", "es256", "bcrypt", "argon2id"]
+)
+# a loopback URL with at most a port (`http://localhost:3000`); any other URL goes, as a webhook URL is a secret
+_ENV_LOOPBACK_URL = re.compile(r"https?://(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?::[0-9]{1,5})?/?")
 # Only a token-shaped value is judged random, as after `=` (_AFTER_ASSIGN): a URL with a port has few vowels too.
 _ENV_TOKEN = re.compile(r"[A-Za-z0-9+/_.~-]+={0,2}")
 # What a pass left of a value it cut short is looked for only in values up to this long, which keeps that look cheap.
@@ -640,12 +653,20 @@ def _env_secret_name(name):
 
 
 def _env_dropped(name, value):
-    if len(value) < _ENV_MIN_VALUE:
+    """Every value goes, whatever its name (`ADMIN_PIN=482193`, `WEBHOOK_SIGNING=walrus`), except one too short or
+    too common to be a secret (_env_too_common). A common setting word stays only under a name that doesn't look
+    secret: `DB_PASSWORD=mysql` still goes."""
+    if _env_too_common(value):
         return False
     if _ENV_TOKEN.fullmatch(value) and _looks_random(value):
         return True
-    # a number or a yes/no word is a setting whatever its name says (`TOKEN_TTL=86400`, `DB_PASSWORD=none`)
-    return _env_secret_name(name) and not value.isdigit() and value.lower() not in _LITERALS
+    return _env_secret_name(name) or not (value.lower() in _ENV_COMMON or _ENV_LOOPBACK_URL.fullmatch(value))
+
+
+def _env_too_common(value):
+    """Under 4 characters, a yes/no word, or a number of up to 5 digits (a port, `TOKEN_TTL=86400`): kept under any
+    name. A 6-digit number goes (a PIN)."""
+    return len(value) < _ENV_MIN_VALUE or value.lower() in _LITERALS or bool(_ENV_SHORT_NUMBER.fullmatch(value))
 
 
 # `.env` files are read in subfolders too (`config/.env`), down to this depth, skipping
@@ -734,7 +755,7 @@ def use_project(root):
                     values.add(value)
                 for raw in _url_passwords(value):
                     for pw in {raw, urllib.parse.unquote(raw)}:
-                        if len(pw) >= _ENV_MIN_VALUE and not pw.isdigit() and pw.lower() not in _LITERALS:
+                        if not _env_too_common(pw):
                             values.add(pw)
     _env_values = _env_patterns(values)
     return problems

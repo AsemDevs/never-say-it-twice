@@ -1565,6 +1565,9 @@ ENV_TABLE = [
     ("MAIL_PW=" + _RANDOM_20 + "  # local only\n", "local " + _RANDOM_20 + ".", [_RANDOM_20], ["local"]),
     ("UPLOAD_ID=" + _RANDOM_16 + "\n", "upload " + _RANDOM_16 + " failed", [_RANDOM_16], ["upload", "failed"]),
     ("export SESSION_SECRET='" + _RANDOM_20 + "'\n", "session " + _RANDOM_20, [_RANDOM_20], ["session"]),
+    # any name: a hand-in review kept both, under names with no key, pass, secret or password in them
+    ("ADMIN_PIN=482193\n", "the admin pin is 482193, ask ops", ["482193"], ["the admin pin is", ", ask ops"]),
+    ("WEBHOOK_SIGNING=walrus\n", "sign webhooks with walrus first", ["walrus"], ["sign webhooks with", "first"]),
     # a value another pass would cut short goes whole
     ('SMTP_PASSWORD="tangerines are orange"\n', "SMTP_PASSWORD=tangerines are orange", ["are orange"], ["SMTP"]),
     ("API_SECRET=Xk9QmLpWzRtBnCvD8fGh$Tail9876\n", "x: Xk9QmLpWzRtBnCvD8fGh$Tail9876", ["Tail9876"], ["x:"]),
@@ -1589,11 +1592,17 @@ ENV_TABLE = [
     ),
     # accepted cost, pinned: such a value goes from the rule's wording too
     ("DB_PASSWORD=password\n", "never log the password", ["password"], ["never log the"]),
-    # plain settings, a commented-out line, a short value and a longer word stay
+    # too common to be a secret, under a name that doesn't look secret: a common setting word, a number of up to 5
+    # digits, a yes/no word, a loopback URL, a commented-out line, a short value and a longer word stay
     (_SETTINGS, "never edit database/migrations by hand", [], ["database/migrations"]),
-    (_SETTINGS, "sessions last 1209600 seconds, tokens 86400, trust host is true", [], ["1209600", "86400", "true"]),
+    (_SETTINGS, "sessions last 1209600 seconds, tokens 86400, trust host is true", ["1209600"], ["86400", "true"]),
     (_SETTINGS, "sign with HS256 at http://localhost:3000, keep none", [], ["HS256", "localhost:3000", "none"]),
-    (_SETTINGS, "Deploy to production on localhost via https://api.example.com", [], ["production", "api.example"]),
+    (_SETTINGS, "Deploy to production on localhost via https://api.example.com", ["api.example"], ["production"]),
+    ("ADMIN_PIN=48219\n", "the pin is 48219", [], ["48219"]),  # known limit: a PIN of up to 5 digits stays
+    # a common word still goes under a secret-looking name, and any URL but a loopback one goes
+    ("DB_PASSWORD=mysql\nDB_CONNECTION=mysql\n", "use mysql here", ["mysql"], ["use", "here"]),
+    ("SLACK_HOOK=https://hooks.example.com/T0/B1\n", "post to https://hooks.example.com/T0/B1", ["hooks.example"], []),
+    ("DATABASE_URL=postgres://app:" + "482193@db/shop\n", "the db pin 482193", ["482193"], ["the db pin"]),
     (_SETTINGS, "Old one was oldvalue1, see the abc module", [], ["oldvalue1", "abc module"]),
     ("SMTP_PASS=tangerine\n", "Bring tangerines.", [], ["tangerines"]),
 ]
@@ -1727,9 +1736,8 @@ class ProjectEnvLeaks(unittest.TestCase):
 
 
 class ProjectEnv(unittest.TestCase):
-    """The project's own `.env` values (DECISIONS.md, Secrets): one under a secret-looking name, or one that reads as
-    random, goes wherever it shows up, as an exact, whole match. Plain settings stay, so a rule's wording isn't
-    eaten."""
+    """The project's own `.env` values (DECISIONS.md, Secrets): every value, whatever its name, goes wherever it shows
+    up, as an exact, whole match, except one too short or common to be a secret."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="nsit-env-")

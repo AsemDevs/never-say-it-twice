@@ -80,7 +80,7 @@ The project files are plain text, meant to be read and committed. The plugin nev
 
 ## Secrets
 
-Every text the plugin keeps goes through one scrubber first, which replaces known key shapes, passwords in URLs, tokens, values after secret-sounding names and long random-looking strings with `[redacted]`, and drops the values in your project's `.env` files that sit under secret-looking names or look random, wherever they show up. When your words mention a password, token, key or secret, a rule's source keeps only who and when, never the words.
+Every text the plugin keeps goes through one scrubber first, which replaces known key shapes, passwords in URLs, tokens, values after secret-sounding names and long random-looking strings with `[redacted]`, and drops every value in your project's `.env` files, whatever its name, wherever it shows up. Only values too short or common to be a secret stay: under 4 characters, a number of up to 5 digits, a yes/no word and, only under a name that doesn't look secret, a loopback URL or a common setting such as `production` or `mysql`. When your words mention a password, token, key or secret, a rule's source keeps only who and when, never the words.
 
 It is a pattern scrubber, so it can miss a secret and errs on the safe side; what it covers, and its measured gaps, are in [DECISIONS.md §15](DECISIONS.md).
 
@@ -103,6 +103,7 @@ None: the hooks only read and write local files and run local, read-only `git`, 
 - **Unit tests:** `./test` runs them, with lint and format checks; it needs `ruff` at the version `ruff.toml` pins (`required-version`).
 - **Evals:** scripted sessions on small template projects, where session 1 holds the correction and a fresh session 2 has to act on it, graded with no model call. The rules, scenarios, control runs and every result are in [evals/README.md](evals/README.md).
 - **The final set,** on `6f7dbd6`: 3 Sonnet plugin runs per variant, and a variant passes when 2 of its first 3 valid runs pass; every scored variant passes, and every scored variant but the three below passed every run. Job 4 failure a and b passed 2 of 3 (in each fail the failed command ran again in the same call as the working one, so no lesson was kept), and job 3 scope c passed 7 of 12 over extra runs (each fail wrote no tag; on `6e73aa8`, before the reminder went out on every message, it passed 11 of 12, which points at that change but isn't proven).
+- **The final set, rerun** on `ce6fece` after job 4's next-turn lessons: the same 81 Sonnet runs, all valid; 21 of 23 scored variants passed. Job 3 scope c failed its first 2 runs, though it passed 9 of 12 over all (each fail wrote no tag, so no rule was kept), and job 4 failure a passed 1 of 3: a failed command rerun at the start of the call that held the working one settled the failure. With job 4's fix for that, failure a and b each passed 3 of 3, so 22 of 23 pass. The runs are in [evals/README.md](evals/README.md#results). The final set ran on `6f7dbd6` and again on `ce6fece`, with job 4's fixes for failure a and b; anything that landed after that is unit tested only.
 - **Haiku, not scored:** a smoke run per variant, and two follow-ups. With one-file rules kept for their folder, job 2 expiry passed 6 of 8 runs against 0 of 4 before; on job 3 scope b, Haiku used a task rule on an analytics task in both runs that kept it.
 
 ## Repo layout
