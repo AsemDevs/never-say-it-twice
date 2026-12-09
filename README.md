@@ -97,6 +97,9 @@ None: the hooks only read and write local files and run local, read-only `git`, 
 - **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can be refused as a repeat.
 - **A smaller model can scope rules too narrow or too wide:** Haiku often keeps a rule for the one file it edited, or uses a task rule on unrelated work (the runs are in "How it was tested").
 - **Squash and rebase merges aren't seen as merges,** so the rule stays while the branch exists and is asked about once the branch is deleted.
+- **The Stop hook can ask when it needn't, or not ask:** a plain question or a request with "every time" in it can get one extra Stop hook turn, and a rule said in another language can be kept without a block.
+- **A working command chained with another in one call may not pair with the failure,** so no lesson is kept from it.
+- **A proposal to change a `CLAUDE.md` line can be stale** if Claude edits that line itself before you answer.
 
 ## How it was tested
 
