@@ -86,8 +86,9 @@ _FAILED_OUTPUT = re.compile(
     # pytest, jest and vitest counts, pytest and vitest errors; mocha; TAP (bats, node --test); go; cargo; tsc; gradle
     r"|\b[1-9]\d* failed\b|\b[1-9]\d* errors?\b|^[ \t]*[1-9]\d* failing\b|^not ok\b|^# fail [1-9]|^--- FAIL"
     r"|^test result: FAILED|\berror TS\d+|^BUILD FAILED"
-    # node --test's spec reporter (`npm test` with tsx --test or node --test); a timed-out test is cancelled, and fails
-    r"|^ℹ fail [1-9]|^ℹ cancelled [1-9]",
+    # node --test's spec reporter (`npm test` with tsx --test or node --test), and node 20's TAP one, its default when
+    # the output isn't a terminal, as under a pipe; a timed-out test is cancelled, and fails
+    r"|^ℹ fail [1-9]|^[ℹ#] cancelled [1-9]",
     re.MULTILINE | re.IGNORECASE,
 )
 # What a head or grep pipe is read for: only that the command didn't run (the person's call, 9 Dec: "like Missing
@@ -117,13 +118,14 @@ def _did_not_run(command, shown):
     return bool(re.search(bash_or_zsh, shown, re.MULTILINE))
 
 
-# A line that says a test run passed (unittest, pytest, jest, vitest, mocha, go test, cargo).
+# A line that says a test run passed (unittest, pytest, jest, vitest, mocha, go test, cargo, node --test's spec and
+# node 20's TAP summary).
 # A piped call counts as worked only with one of these and no _FAILED_OUTPUT line in what tail kept.
 # jest and vitest by their suite and file lines, which come first: a `Tests … passed` line kept alone may follow a
 # suite that failed to run, cut off by tail. go's line has tabs, so TAP's `ok 1 …` isn't it.
 _PASSED_OUTPUT = re.compile(
     r"^OK\b|^=* ?\d+ passed\b|^Test Suites:[ \t]+\d+ passed, \d+ total|^[ \t]*Test Files[ \t]+\d+ passed \("
-    r"|^[ \t]*\d+ passing\b|^ok +\t\S+\t|^PASS$|^test result: ok\.|^ℹ pass [1-9]\d*$",
+    r"|^[ \t]*\d+ passing\b|^ok +\t\S+\t|^PASS$|^test result: ok\.|^[ℹ#] pass [1-9]\d*$",
     re.MULTILINE,
 )
 

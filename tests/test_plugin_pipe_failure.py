@@ -178,6 +178,23 @@ class ReadPiped(Base):
         out = "ℹ tests 3\nℹ pass 1\nℹ fail 0\nℹ cancelled 2\n\n✖ failing tests:\n"
         self.assertEqual(lessons.read_call("npm test 2>&1 | tail -30", out, True), [("npm test", 1)])
 
+    def test_node_20s_tap_summary_reads_like_its_spec_summary(self):
+        # node 20's test runner prints TAP when its output isn't a terminal, as under a pipe: `# pass 11`, not `ℹ pass 11`
+        tap = "TAP version 13\n# Subtest: saves\nok 1 - saves\n1..11\n# tests 11\n# suites 0\n# pass 11\n# fail 0\n"
+        tap += "# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 122.5\n"
+        for out, code in (
+            (tap, 0),
+            (tap.replace("# pass 11\n# fail 0", "# pass 10\n# fail 1"), 1),
+            (tap.replace("# pass 11\n# fail 0\n# cancelled 0", "# pass 9\n# fail 0\n# cancelled 2"), 1),
+        ):
+            with self.subTest(code=code, out=out[-80:]):
+                self.assertEqual(lessons.read_call("npm test 2>&1 | tail -30", out, True), [("npm test", code)])
+        # chained, the last verdict line decides: a cancelled count comes after the pass count
+        cancelled = "# pass 9\n# fail 0\n# cancelled 2\n# skipped 0\n"
+        read = lessons.read_call("npm run lint; npm test 2>&1 | tail -30", cancelled, True)
+        self.assertEqual(read[-1:], [("npm test", 1)])
+        self.assertEqual(lessons.read_call("npm test 2>&1 | tail -30", "# pass 0\n", True), [])
+
     def test_grep_or_head_with_no_marker_either_way_teaches_nothing(self):
         out = "src/a.js: 120 lines\nsrc/b.js: 80 lines\n"
         for piped in (" 2>&1 | head -n 50", " 2>&1 | grep -v warn"):
