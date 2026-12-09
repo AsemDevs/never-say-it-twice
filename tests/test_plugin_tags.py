@@ -43,6 +43,24 @@ class Parse(unittest.TestCase):
         adds, _ = tags.parse('<nsit add scope="shop/**, tests/**">Use x | why: y</nsit>')
         self.assertEqual(adds[0]["scope"], ["shop/**", "tests/**"])
 
+    def test_a_folder_scope_is_kept_in_its_one_form(self):
+        # `shop/` and `./shop/**` load nowhere as `paths:` globs; they mean shop/**
+        for scope, kept in (
+            ("shop/", ["shop/**"]),
+            ("./shop/**", ["shop/**"]),
+            ("./shop/", ["shop/**"]),
+            ("././shop/*.py", ["shop/*.py"]),
+            ("shop/, ./shop/**, tests/", ["shop/**", "tests/**"]),
+            ("./**", ["*"]),
+            ("shop/orders.py", ["shop/orders.py"]),
+        ):
+            with self.subTest(scope=scope):
+                adds, rejects = tags.parse(f'<nsit add scope="{scope}">Use x | why: y</nsit>')
+                self.assertEqual(rejects, [])
+                self.assertEqual(adds[0]["scope"], kept)
+        _, rejects = tags.parse('<nsit add scope="./">Use x | why: y</nsit>')
+        self.assertEqual([r["reason"] for r in rejects], ["unsafe or empty scope"])
+
     def test_why_is_case_and_space_tolerant(self):
         adds, _ = tags.parse('<nsit add scope="*">Use x  |Why :  because y </nsit>')
         self.assertEqual((adds[0]["text"], adds[0]["why"]), ("Use x", "because y"))

@@ -8,9 +8,14 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import plugin_support as ps
-from nsit import expiry, handwritten, scrub
+from nsit import expiry, handwritten, proposals, scrub
+from test_plugin_expiry import git
+
+# the person, 9 Dec: Claude kept a rule from the stale-line note in a turn that only ran the tests
+FOR_THE_PERSON = " This is for the person, not a rule to keep: add no tag for it."
 
 
 class Base(unittest.TestCase):
@@ -30,6 +35,324 @@ class Base(unittest.TestCase):
 
     def spans(self, claude_md):
         return [(s["line"], s["span"]) for s in self.stale(claude_md)]
+
+
+class Renames(Base):
+    """A path whose file or folder git saw renamed, with no same-named file left to find: a real project renamed
+    `Docs/feat-blog` to `Docs/blog`, and the line was named stale with no new place."""
+
+    def setUp(self):
+        super().setUp()
+        git(self.root, "init", "-q")
+
+    def commit(self, *files):
+        for rel in files:
+            self.write(rel, rel + "\n")
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-q", "-m", "work")
+
+    def now(self, claude_md):
+        return [(s["span"], s["now"]) for s in self.stale(claude_md)]
+
+    def test_a_folder_renamed_in_git_is_where_the_path_went(self):
+        self.commit("Docs/feat-blog/post.md", "Docs/feat-blog/draft.md", "src/app.py")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        found = self.now("# P\n\n- Blog posts live in `Docs/feat-blog`.\n")
+        self.assertEqual(found, [("Docs/feat-blog", "Docs/blog")])
+        self.assertEqual(
+            self.now("# P\n\n- Blog posts live in `Docs/feat-blog/`.\n"), [("Docs/feat-blog/", "Docs/blog")]
+        )
+
+    def test_session_start_proposes_the_renamed_path_and_applies_it_on_accept(self):
+        self.commit("Docs/feat-blog/post.md", "src/app.py")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        self.write("CLAUDE.md", "# P\n\n- Blog posts live in `Docs/feat-blog`.\n")
+        lines = proposals.start_lines(self.root, "2026-12-09")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("replace `Docs/feat-blog` with `Docs/blog`", lines[0])
+        proposals.by_number(self.root, "accept 1", "2026-12-09")
+        with open(os.path.join(self.root, "CLAUDE.md"), encoding="utf-8") as f:
+            self.assertEqual(f.read(), "# P\n\n- Blog posts live in `Docs/blog`.\n")
+
+    def test_a_file_renamed_to_another_name_in_git_is_where_it_went(self):
+        self.commit("notes/howto.md", "src/app.py")
+        os.makedirs(os.path.join(self.root, "guides"))
+        git(self.root, "mv", "notes/howto.md", "guides/setup.md")
+        git(self.root, "commit", "-q", "-m", "rename")
+        self.assertEqual(self.now("# P\n\n- Read `notes/howto.md` first.\n"), [("notes/howto.md", "guides/setup.md")])
+
+    def test_a_chain_of_renames_ends_where_it_is_now(self):
+        self.commit("Docs/feat-blog/post.md")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog-old")
+        git(self.root, "commit", "-q", "-m", "one")
+        git(self.root, "mv", "Docs/blog-old", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "two")
+        self.assertEqual(self.now("# P\n\n- Posts: `Docs/feat-blog`.\n"), [("Docs/feat-blog", "Docs/blog")])
+
+    def test_no_new_place_when_the_renamed_path_is_gone_too_or_was_split(self):
+        self.commit("Docs/feat-blog/post.md", "Docs/index.md")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        git(self.root, "rm", "-q", "-r", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "drop")
+        self.assertEqual(self.now("# P\n\n- Posts: `Docs/feat-blog`.\n"), [("Docs/feat-blog", None)])
+        # its files went to two places: which one the line meant can't be told
+        self.commit("Docs/old/a.md", "Docs/old/b.md")
+        for rel in ("Docs/one", "Docs/two"):
+            os.makedirs(os.path.join(self.root, rel))
+        git(self.root, "mv", "Docs/old/a.md", "Docs/one/a.md")
+        git(self.root, "mv", "Docs/old/b.md", "Docs/two/b.md")
+        git(self.root, "commit", "-q", "-m", "split")
+        shutil.rmtree(os.path.join(self.root, "Docs", "old"), ignore_errors=True)  # an empty folder git left
+        self.assertEqual(self.now("# P\n\n- See `Docs/old/`.\n"), [("Docs/old/", None)])
+
+    def test_only_a_folder_that_moved_whole_into_a_new_place_is_renamed(self):
+        # review, round 1: one file moving out, then the rest deleted, isn't the folder's rename
+        self.commit("tools/legacy/deploy.sh", "tools/legacy/build.sh", "tools/bin/run.sh")
+        git(self.root, "mv", "tools/legacy/deploy.sh", "tools/bin/deploy.sh")
+        git(self.root, "commit", "-q", "-m", "one out")
+        git(self.root, "rm", "-q", "-r", "tools/legacy")
+        git(self.root, "commit", "-q", "-m", "drop")
+        self.assertEqual(self.now("# P\n\n- Old scripts: `tools/legacy/`.\n"), [("tools/legacy/", None)])
+        # its only file moved up into a folder that was already there: flattened, not renamed
+        self.commit("lib/compat/shim.py", "lib/core.py")
+        git(self.root, "mv", "lib/compat/shim.py", "lib/shim.py")
+        git(self.root, "commit", "-q", "-m", "flatten")
+        shutil.rmtree(os.path.join(self.root, "lib", "compat"), ignore_errors=True)  # an empty folder git left
+        self.assertEqual(self.now("# P\n\n- Shims: `lib/compat/`.\n"), [("lib/compat/", None)])
+        # split over two commits
+        self.commit("Docs/old/a.md", "Docs/old/b.md")
+        for rel in ("Docs/one", "Docs/two"):
+            os.makedirs(os.path.join(self.root, rel))
+        git(self.root, "mv", "Docs/old/a.md", "Docs/one/a.md")
+        git(self.root, "commit", "-q", "-m", "half")
+        git(self.root, "mv", "Docs/old/b.md", "Docs/two/b.md")
+        git(self.root, "commit", "-q", "-m", "other half")
+        shutil.rmtree(os.path.join(self.root, "Docs", "old"), ignore_errors=True)
+        self.assertEqual(self.now("# P\n\n- See `Docs/old/`.\n"), [("Docs/old/", None)])
+
+    def test_a_name_with_accents_is_counted_when_checking_the_folder_moved_whole(self):
+        # fix check, round 1: git quoted `lib/café/core.py`, so a folder holding it looked empty
+        self.commit("lib/compat/shim.py", "lib/café/core.py")
+        git(self.root, "mv", "lib/compat/shim.py", "lib/café/shim.py")
+        git(self.root, "commit", "-q", "-m", "flatten")
+        shutil.rmtree(os.path.join(self.root, "lib", "compat"), ignore_errors=True)
+        self.assertEqual(self.now("# P\n\n- Shims: `lib/compat/`.\n"), [("lib/compat/", None)])
+        self.commit("tools/legacy/deploy.sh", "tools/legacy/café.sh", "tools/bin/run.sh")
+        git(self.root, "mv", "tools/legacy/deploy.sh", "tools/bin/deploy.sh")
+        git(self.root, "rm", "-q", "-r", "tools/legacy")
+        git(self.root, "commit", "-q", "-m", "one out, the rest dropped")
+        self.assertEqual(self.now("# P\n\n- Old: `tools/legacy/`.\n"), [("tools/legacy/", None)])
+
+    def test_a_file_renamed_inside_the_folder_doesnt_hide_the_folders_rename(self):
+        # fix check, round 1: renaming a post inside the folder, before or after the folder's own rename, lost it
+        self.commit("Docs/feat-blog/post.md", "Docs/feat-blog/draft.md", "Docs/index.md")
+        git(self.root, "mv", "Docs/feat-blog/draft.md", "Docs/feat-blog/first.md")
+        git(self.root, "commit", "-q", "-m", "inside, before")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        git(self.root, "mv", "Docs/blog/first.md", "Docs/blog/second.md")
+        git(self.root, "commit", "-q", "-m", "inside, after")
+        self.assertEqual(self.now("# P\n\n- Posts: `Docs/feat-blog`.\n"), [("Docs/feat-blog", "Docs/blog")])
+
+    def test_a_path_used_again_after_its_rename_is_not_followed(self):
+        self.commit("notes/a.md", "notes/keep.md")
+        git(self.root, "mv", "notes/a.md", "notes/b.md")
+        git(self.root, "commit", "-q", "-m", "rename")
+        self.commit("notes/a.md")
+        git(self.root, "rm", "-q", "notes/a.md")
+        git(self.root, "commit", "-q", "-m", "drop the new one")
+        self.assertEqual(self.now("# P\n\n- Read `notes/a.md`.\n"), [("notes/a.md", None)])
+
+    def test_git_history_is_read_once_per_walk(self):
+        # session start checks the lines twice (the end checks, then the proposals) on one walk
+        self.commit("Docs/feat-blog/post.md")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        self.write("CLAUDE.md", "# P\n\n- Posts: `Docs/feat-blog`.\n")
+        calls, real = [], expiry._git
+
+        def counting(root, *args, **kw):
+            if "log" in args:
+                calls.append(args)
+            return real(root, *args, **kw)
+
+        files = expiry.Files(self.root)
+        with mock.patch.object(expiry, "_git", counting):
+            first = handwritten.stale_lines(self.root, files)
+            after_first = len(calls)
+            second = handwritten.stale_lines(self.root, files)
+        self.assertEqual(first, second)
+        self.assertEqual(first[0]["now"], "Docs/blog")
+        self.assertEqual(sum("--diff-filter=R" in c for c in calls), 1)
+        self.assertEqual(len(calls), after_first)  # the second check reads no history at all
+
+    def test_out_of_time_for_git_a_path_is_not_called_stale(self):
+        # git can't answer whether the path is ignored once the walk's time is spent: can't tell, so silent
+        self.write(".gitignore", "generated/\n")
+        self.commit("generated/keep.txt", "src/app.py")
+        files = expiry.Files(self.root)
+        files.paths()
+        files.deadline = 0  # spent
+        self.write("CLAUDE.md", "# P\n\n- Output goes to `generated/out.json`.\n")
+        self.assertEqual(handwritten.stale_lines(self.root, files), [])
+
+    def test_a_project_inside_a_bigger_repository_sees_its_renames(self):
+        self.commit("app/Docs/feat-blog/post.md", "app/src/main.py")
+        git(self.root, "mv", "app/Docs/feat-blog", "app/Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        project = os.path.join(self.root, "app")
+        with open(os.path.join(project, "CLAUDE.md"), "w", encoding="utf-8") as f:
+            f.write("# P\n\n- Posts: `Docs/feat-blog`.\n")
+        found = handwritten.stale_lines(project)
+        self.assertEqual([(s["span"], s["now"]) for s in found], [("Docs/feat-blog", "Docs/blog")])
+
+    def test_a_same_named_file_still_wins_and_no_repo_means_no_rename(self):
+        # git renamed it to another name, and a file of the line's name is elsewhere: the namesake is the answer
+        self.commit("tools/run_tests.py")
+        os.makedirs(os.path.join(self.root, "ci"))
+        git(self.root, "mv", "tools/run_tests.py", "ci/runner.py")
+        git(self.root, "commit", "-q", "-m", "move")
+        self.write("scripts/run_tests.py", "\n")
+        self.assertEqual(
+            self.now("# P\n\n- Run `python3 tools/run_tests.py`.\n"),
+            [("python3 tools/run_tests.py", "scripts/run_tests.py")],
+        )
+        os.remove(os.path.join(self.root, "scripts", "run_tests.py"))
+        self.assertEqual(
+            self.now("# P\n\n- Run `python3 tools/run_tests.py`.\n"), [("python3 tools/run_tests.py", "ci/runner.py")]
+        )
+        shutil.rmtree(os.path.join(self.root, ".git"))
+        os.makedirs(os.path.join(self.root, "Docs", "blog"))
+        self.assertEqual(self.now("# P\n\n- Posts: `Docs/feat-blog`.\n"), [("Docs/feat-blog", None)])
+
+    def test_a_rename_into_build_output_is_never_where_the_path_went(self):
+        # slice 3's landing review, note 1: as for a same-named copy (expiry.in_build_dir)
+        self.commit("docs/guide.md", "src/app.py")
+        os.makedirs(os.path.join(self.root, "dist"))
+        git(self.root, "mv", "docs/guide.md", "dist/guide.md")
+        git(self.root, "commit", "-q", "-m", "built")
+        self.assertEqual(self.now("# P\n\n- Read `docs/guide.md`.\n"), [("docs/guide.md", None)])
+
+    def test_a_hand_broken_proposal_entry_doesnt_stop_a_rename_proposal(self):
+        # slice 3's landing review, note 2: the closing of a pending remove read every entry as an object
+        self.commit("Docs/feat-blog/post.md", "src/app.py")
+        git(self.root, "mv", "Docs/feat-blog", "Docs/blog")
+        git(self.root, "commit", "-q", "-m", "rename")
+        self.write(".claude/never-say-it-twice/state.json", json.dumps({"proposals": {"7": "broken", "8": None}}))
+        self.write("CLAUDE.md", "# P\n\n- Blog posts live in `Docs/feat-blog`.\n")
+        lines = proposals.start_lines(self.root, "2026-12-09")
+        self.assertTrue(any("replace `Docs/feat-blog` with `Docs/blog`" in line for line in lines), lines)
+
+    def test_every_git_call_is_kept_from_fetching(self):
+        self.assertEqual(expiry._git_env().get("GIT_NO_LAZY_FETCH"), "1")
+
+
+class PartialClone(Base):
+    """In a partial clone (`--filter=blob:none`), git fetches a missing old blob from the remote on demand, and
+    rename detection compares old contents. The plugin never reaches the network (DECISIONS §18): slice 3's landing
+    review found the rename lookups could."""
+
+    def missing(self, repo):
+        out = git(repo, "rev-list", "--objects", "--all", "--missing=print")
+        return sorted(line for line in out.splitlines() if line.startswith("?"))
+
+    def test_a_partial_clone_is_never_fetched_from(self):
+        self.check_no_fetch()
+
+    def test_a_partial_clone_is_never_fetched_from_by_a_git_older_than_2_44(self):
+        # GIT_NO_LAZY_FETCH is new in git 2.44; an older git ignores it, so the rename lookups must not run at all
+        real = expiry._git_env
+
+        def older():
+            env = real()
+            env.pop("GIT_NO_LAZY_FETCH", None)
+            return env
+
+        with mock.patch.object(expiry, "_git_env", older):
+            self.check_no_fetch()
+
+    def test_a_branch_proof_commit_is_never_fetched_from_a_partial_clone_s_remote(self):
+        # the fix check: `cat-file -e <proof>` fetched a commit the clone lacks from the remote, on a git older than
+        # 2.44 (simulated: GIT_NO_LAZY_FETCH removed)
+        src = os.path.join(self.root, "src")
+        os.makedirs(src)
+        git(src, "init", "-q", "-b", "main")
+        git(src, "config", "uploadpack.allowFilter", "true")
+        self.write("src/a.txt", "a\n")
+        git(src, "add", "-A")
+        git(src, "commit", "-q", "-m", "one")
+        git(src, "checkout", "-q", "-b", "side")
+        self.write("src/side.txt", "side\n")
+        git(src, "add", "-A")
+        git(src, "commit", "-q", "-m", "side only")
+        side = git(src, "rev-parse", "HEAD")
+        git(src, "checkout", "-q", "main")
+        project = os.path.join(self.root, "clone")
+        try:
+            clone = ("clone", "-q", "--filter=blob:none", "--single-branch", "-b", "main", "file://" + src, project)
+            git(self.root, *clone)
+        except subprocess.CalledProcessError as e:
+            self.skipTest(f"no partial clone here: {e.stderr}")
+        git(project, "branch", "feat")
+        tip = git(project, "rev-parse", "HEAD")
+
+        def present():
+            env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
+            return subprocess.run(["git", "-C", project, "cat-file", "-e", side], env=env, check=False).returncode == 0
+
+        self.assertFalse(present())
+        real = expiry._git_env
+
+        def older():
+            env = real()
+            env.pop("GIT_NO_LAZY_FETCH", None)
+            return env
+
+        record = {"seen": tip, "proof": side, "outside": True}
+        with mock.patch.object(expiry, "_git_env", older):
+            result = expiry.check_until(project, "branch-merged:feat", "2026-12-09", record=record)
+        self.assertFalse(present())  # nothing was fetched
+        self.assertEqual(result[0], "ask")  # as when the proof is missing: the plugin can't tell
+        # on git 2.44 and later the variable alone refuses the fetch, the partial-clone skip turned off
+        version = tuple(int(n) for n in git(project, "version").split()[2].split(".")[:2])
+        if version >= (2, 44):
+            with mock.patch.object(expiry, "partial_clone", return_value=False):
+                result = expiry.check_until(project, "branch-merged:feat", "2026-12-09", record=record)
+            self.assertFalse(present())
+            self.assertEqual(result[0], "ask")
+
+    def check_no_fetch(self):
+        src = os.path.join(self.root, "src")
+        os.makedirs(src)
+        git(src, "init", "-q")
+        git(src, "config", "uploadpack.allowFilter", "true")
+        body = "".join(f"line {i}\n" for i in range(40))
+        os.makedirs(os.path.join(src, "notes"))
+        with open(os.path.join(src, "notes", "howto.md"), "w", encoding="utf-8") as f:
+            f.write(body)
+        git(src, "add", "-A")
+        git(src, "commit", "-q", "-m", "one")
+        os.makedirs(os.path.join(src, "guides"))
+        git(src, "mv", "notes/howto.md", "guides/setup.md")
+        with open(os.path.join(src, "guides", "setup.md"), "a", encoding="utf-8") as f:
+            f.write("one more line\n")  # not an exact rename: git must read the old blob to see it
+        git(src, "add", "-A")
+        git(src, "commit", "-q", "-m", "rename")
+        project = os.path.join(self.root, "clone")
+        try:
+            git(self.root, "clone", "-q", "--filter=blob:none", "file://" + src, project)
+        except subprocess.CalledProcessError as e:  # a git without partial clone: nothing to test
+            self.skipTest(f"no partial clone here: {e.stderr}")
+        before = self.missing(project)
+        self.assertTrue(before, "the old blob should be missing in the partial clone")
+        with open(os.path.join(project, "CLAUDE.md"), "w", encoding="utf-8") as f:
+            f.write("# P\n\n- Read `notes/howto.md` first.\n")
+        found = [(s["span"], s["now"]) for s in handwritten.stale_lines(project)]
+        self.assertEqual(self.missing(project), before)  # nothing was fetched
+        self.assertEqual(found, [("notes/howto.md", None)])  # a safe miss: no new place named
 
 
 class Paths(Base):
@@ -52,7 +375,7 @@ class Paths(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 3 names `python3 tools/run_tests.py`, but `tools/run_tests.py` is gone; "
-            "`scripts/run_tests.py` exists. Don't rely on that part of the line, and tell the person.",
+            "`scripts/run_tests.py` exists. Don't rely on that part of the line, and tell the person." + FOR_THE_PERSON,
         )
 
     def test_a_copy_left_in_build_output_is_not_where_the_file_moved(self):
@@ -144,7 +467,8 @@ class Paths(Base):
         )
         self.assertEqual(
             handwritten.context_line(found[0]),
-            "`CLAUDE.md` line 1 names `config/settings.toml`, which is gone. Don't rely on that part of the line, and tell the person.",
+            "`CLAUDE.md` line 1 names `config/settings.toml`, which is gone. Don't rely on that part of the line, and "
+            "tell the person." + FOR_THE_PERSON,
         )
 
     def test_paths_that_are_there_are_fine(self):
@@ -202,7 +526,7 @@ class Commands(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 1 names `npm run lint`, but `package.json` has no script `lint`. "
-            "Don't rely on that part of the line, and tell the person.",
+            "Don't rely on that part of the line, and tell the person." + FOR_THE_PERSON,
         )
 
     def test_npm_run_stays_silent_without_a_readable_package_json(self):
@@ -221,7 +545,7 @@ class Commands(Base):
         self.assertEqual(
             handwritten.context_line(found[0]),
             "`CLAUDE.md` line 1 names `make docs`, but `Makefile` has no target `docs`. "
-            "Don't rely on that part of the line, and tell the person.",
+            "Don't rely on that part of the line, and tell the person." + FOR_THE_PERSON,
         )
 
     def test_make_stays_silent_when_it_cant_be_sure(self):

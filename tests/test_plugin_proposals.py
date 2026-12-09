@@ -362,14 +362,48 @@ class Stale(Project):
         proposals.by_number(self.root, "accept 1", TODAY)
         self.assertEqual(self.read("CLAUDE.md"), changed)
 
-    def test_a_line_that_still_says_something_true_is_never_removed(self):
-        """In a real project, a line held a config path that was right and a docs path that was gone, and the
-        proposal removed the whole line. Only a line whose every code span is stale is proposed for removal."""
+    def test_a_line_that_still_says_something_true_is_proposed_for_removal_or_rewrite_and_changes_only_on_yes(self):
+        """A gone path with nothing found in its place gets a proposal even when the line also names something
+        still there; it says so, and how to rewrite the line instead. Nothing changes without the person's answer."""
         line = "- Config is in `config/app.toml`; the guides are in `docs/guide.md`.\n"
         self.write("CLAUDE.md", "# x\n\n" + line)
         item = {"file": "CLAUDE.md", "line": 3, "span": "docs/guide.md", "kind": "path", "missing": "docs/guide.md"}
-        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), [])
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), ["1"])
         self.assertEqual(self.read("CLAUDE.md"), "# x\n\n" + line)
+        [(pid, p)] = proposals.pending(self.root)
+        self.assertEqual(
+            proposals.describe(pid, p),
+            'Proposal 1: remove `CLAUDE.md` line 3 ("Config is in `config/app.toml`; the guides are in '
+            '`docs/guide.md`."); `docs/guide.md` names something that is gone, though the line also names other '
+            "things. To rewrite the line instead, `reject 1` and ask for the rewrite.",
+        )
+        proposals.by_number(self.root, "accept 1", TODAY)
+        self.assertEqual(self.read("CLAUDE.md"), "# x\n\n")
+
+    def test_a_replace_found_later_closes_the_pending_remove_on_its_line(self):
+        # review, round 1: session 1 found nothing (a rename not committed yet) and raised a remove; session 2 found
+        # the rename. A short yes applied the remove first and the line was lost with its fix on offer
+        line = "- Posts live in `Docs/feat-blog`; code in `src/app.py`.\n"
+        self.write("CLAUDE.md", "# x\n\n" + line)
+        item = {"file": "CLAUDE.md", "line": 3, "span": "Docs/feat-blog", "kind": "path", "missing": "Docs/feat-blog"}
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), ["1"])
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now="Docs/blog")], TODAY), ["2"])
+        self.assertEqual([pid for pid, _ in proposals.pending(self.root)], ["2"])
+        proposals.mark_shown(self.root, "Proposal 2: replace it.")
+        proposals.take_window(self.root, "yes", TODAY)
+        self.assertEqual(self.read("CLAUDE.md"), "# x\n\n- Posts live in `Docs/blog`; code in `src/app.py`.\n")
+
+    def test_a_rejected_stale_proposal_keeps_the_line_and_frees_it_for_a_rewrite(self):
+        line = "- Config is in `config/app.toml`; the guides are in `docs/guide.md`.\n"
+        self.write("CLAUDE.md", "# x\n\n" + line)
+        item = {"file": "CLAUDE.md", "line": 3, "span": "docs/guide.md", "kind": "path", "missing": "docs/guide.md"}
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), ["1"])
+        edit = {"file_path": os.path.join(self.root, "CLAUDE.md"), "old_string": "`docs/guide.md`", "new_string": "x"}
+        self.assertIsNotNone(proposals.deny_reason(self.root, "Edit", edit, "p9"))
+        proposals.by_number(self.root, "reject 1", TODAY)
+        self.assertEqual(self.read("CLAUDE.md"), "# x\n\n" + line)
+        self.assertIsNone(proposals.deny_reason(self.root, "Edit", edit, "p9"))
+        self.assertEqual(proposals.from_stale(self.root, [dict(item, now=None)], TODAY), [])  # not raised again
 
     def test_a_line_whose_every_span_is_stale_is_still_proposed_for_removal(self):
         self.write("CLAUDE.md", "# x\n\n- Build with `make dist`, then `make ship`.\n")
@@ -414,7 +448,7 @@ class Stale(Project):
                 ),
                 (
                     'Proposal 2: remove `CLAUDE.md` line 4 ("Build with `make dist`."); `make dist` names something '
-                    "that is gone."
+                    "that is gone. To rewrite the line instead, `reject 2` and ask for the rewrite."
                 ),
             ],
         )

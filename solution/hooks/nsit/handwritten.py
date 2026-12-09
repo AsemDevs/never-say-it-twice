@@ -145,15 +145,115 @@ def _moved_with_its_folder(clean, elsewhere):
     return None
 
 
+RENAME_COMMITS = 500  # the newest commits with a rename that git's log is read for
+
+
+def _renames(root, files):
+    """[(commit, [(old, new), …]) per commit, oldest first] of the renames git recorded inside the project, from a
+    local, read-only `git log`, read once per walk (`files.cache`: session start checks the lines twice); [] when
+    there is no repository or git can't tell in time. Paths are made project-relative when the project is a folder
+    below the repository's top. A quoted path (a tab, a quote) never matches a path a line names."""
+    if "renames" not in files.cache:
+        commits = []
+        top = expiry._git(root, "rev-parse", "--show-prefix", deadline=files.deadline)
+        log = None
+        # rename detection reads old trees and blobs: none in a partial clone (expiry.partial_clone)
+        if top is not None and top[0] == 0 and not expiry.partial_clone(root, files.deadline):
+            log = expiry._git(
+                root,
+                *("-c", "core.quotePath=false", "log", "-M", "--diff-filter=R", "--name-status"),
+                *("--format=tformat:@%H", "-n", str(RENAME_COMMITS)),
+                deadline=files.deadline,
+            )
+        below = top[1] if top is not None else ""
+        for row in log[1].splitlines() if log is not None and log[0] == 0 else []:
+            parts = row.split("\t")
+            if row.startswith("@"):
+                commits.append((row[1:], []))
+            elif commits and len(parts) == 3 and parts[0].startswith("R") and _inside(parts[1:], below):
+                commits[-1][1].append((parts[1][len(below) :], parts[2][len(below) :]))
+        files.cache["renames"] = commits[::-1]
+    return files.cache["renames"]
+
+
+def _inside(paths, below):
+    """True when every repository path is inside the project folder `below` ("" at the repository's top)."""
+    return all(p.startswith(below) for p in paths)
+
+
+def _moved_whole(root, commit, old, new, count, files):
+    """True when, just before `commit`, the folder `old` held exactly the `count` files the commit renamed out of it
+    and `new` held nothing: the folder moved whole to a new place, not one file out of it or into a folder there."""
+    # unquoted, as the rename log is: a quoted `"lib/caf\303\251/core.py"` would match neither folder
+    args = ("-c", "core.quotePath=false", "--literal-pathspecs", "ls-tree", "-r", "--name-only", commit + "^")
+    args += ("--", old, new)
+    out = expiry._git(root, *args, deadline=files.deadline)
+    if out is None or out[0] != 0:
+        return False
+    paths = out[1].splitlines()
+    return sum(p.startswith(old + "/") for p in paths) == count and not any(
+        p == new or p.startswith(new + "/") for p in paths
+    )
+
+
+def _used_again(root, commit, path, files):
+    """True when a commit after `commit` touched `path` (it was made again), or when git can't tell in time."""
+    out = expiry._git(
+        root,
+        *("--literal-pathspecs", "log", "--format=%H", "-n", "1", commit + "..HEAD", "--", path),
+        deadline=files.deadline,
+    )
+    return out is None or out[0] != 0 or bool(out[1])
+
+
+def _renamed(root, clean, files):
+    """Where git saw the file or folder `clean` renamed to, following later renames of the new place, when that
+    place is one path and is there now; else None. Only what is certain counts: a file renamed and its path never
+    used again, or a folder that moved whole, its files keeping their paths below it (`Docs/feat-blog/post.md` →
+    `Docs/blog/post.md`), into a place that held nothing. One file moving out, a folder flattened into one that
+    existed, or files going to two places names nothing. Answered once per path per walk."""
+    found = files.cache.setdefault("renamed", {})
+    if clean not in found:
+        found[clean] = _follow(root, clean, files)
+    return found[clean]
+
+
+def _follow(root, clean, files):
+    current = clean
+    for commit, pairs in _renames(root, files):
+        went, count = set(), 0
+        for old, new in pairs:
+            if old == current:
+                went.add(new)
+            elif old.startswith(current + "/"):
+                if new.startswith(current + "/"):
+                    continue  # renamed inside the folder (a post renamed): the folder stays where it is
+                count += 1
+                went.add(new[: len(new) - len(old) + len(current)] if new.endswith(old[len(current) :]) else None)
+        if not went:
+            continue
+        place = went.pop() if len(went) == 1 else None
+        if not place or (count and not _moved_whole(root, commit, current, place, count, files)):
+            return None
+        if _used_again(root, commit, current, files):
+            return None
+        current = place
+    rel = expiry.safe_path(root, current) if current != clean else None
+    return rel if rel is not None and os.path.lexists(os.path.join(root, rel)) else None
+
+
 def _file_state(root, rel, files, line):
     """(missing, now) for a project file a line names: None when it's there or when it can't be told (inside an
     installed or built folder, or ignored by git: a fresh clone lacks it; or the line names a folder that holds it,
-    as in "In `backend/`, run `python manage.py test`"); else (rel, the one same-named file elsewhere, or None)."""
+    as in "In `backend/`, run `python manage.py test`"); else (rel, the one same-named file elsewhere, else where
+    git saw it renamed to, else None)."""
     clean = expiry.safe_path(root, rel)
     if clean is None or os.path.lexists(os.path.join(root, clean)) or _GENERATED & set(clean.split("/")):
         return None
     ignored = expiry._git(root, "check-ignore", "-q", "--no-index", "--", clean, deadline=files.deadline)
     if ignored is not None and ignored[0] == 0:  # not a repo, or git missing: there is nothing to ignore it
+        return None
+    if ignored is None and files.late():  # out of time: whether git ignores it can't be told
         return None
     elsewhere = files.named(clean.rsplit("/", 1)[-1], claude_dir=True)
     # a path meant inside a folder the same line names is not stale
@@ -164,6 +264,10 @@ def _file_state(root, rel, files, line):
         # pointed at it; the copy still marks the file as stale, not unknown
         moved = [p for p in elsewhere if not expiry.in_build_dir(p, clean)]
         now = moved[0] if len(moved) == 1 else _moved_with_its_folder(clean, moved)
+        if now is None:  # nothing named like it: a rename git recorded (`Docs/feat-blog` → `Docs/blog`)
+            now = _renamed(root, clean, files)
+            if now is not None and expiry.in_build_dir(now, clean):  # renamed into build output: never the place
+                now = None
         # `now` is written to state.json and context as it is, so it must already be flat: one line, scrubbed, no
         # HTML comment marker
         return clean, (now if now is not None and expiry._flat(now) == now else None)
@@ -284,5 +388,11 @@ def context_line(item):
         what = ", which is gone"
     if item.get("now"):
         what += f"; `{expiry._flat(item['now'])}` exists"
-    # that part only: the rest of the line can still be right, and the line is kept
-    return where + what + ". Don't rely on that part of the line, and tell the person."
+    # that part only: the rest of the line can still be right, and the line is kept. It is a note for the person:
+    # Claude once kept a rule from it in a turn that only ran the tests (the person, 9 Dec)
+    return (
+        where
+        + what
+        + ". Don't rely on that part of the line, and tell the person. This is for the person, not a rule to keep: add"
+        " no tag for it."
+    )

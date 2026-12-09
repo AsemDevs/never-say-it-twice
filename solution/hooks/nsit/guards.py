@@ -38,8 +38,18 @@ ABSOLUTE = "an absolute path: write the glob relative to the project, like Edit(
 EVERY = "Bash(*) would block every command"
 BRACES = f"its braces make over {tags.BRACE_CAP} alternatives: cover the files with fewer, like Edit({{a,b}}/**)"
 SECRET = "it holds something the scrubber removes"
-_SPLIT = re.compile(r"\|\||&&|[;|&\n]")
+BRACKETS = (
+    "[ and ] in a path read as a set of characters to some tools and as a plain name to others: cover the files "
+    "with * or a wider folder, like Edit(pages/*/index.tsx)"
+)
+# an `&` in a redirect (`2>&1`, `>&2`, `<&3`, `&>log`) isn't a command break
+_SPLIT = re.compile(r"\|\||&&|(?<![<>])&(?!>)|[;|\n]")
 _ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=\S*")
+# a stream copied onto another (`2>&1`, `>&2`, `1>&-`): it names no file, so it is no part of the command
+_COPY = re.compile(r"\d*[<>]&(?:\d+|-)")
+# env's options that take no value, and the ones that take the next word
+_ENV_FLAGS = ("-", "--", "-i", "--ignore-environment", "-0", "--null", "-v", "--debug")
+_ENV_VALUE = ("-u", "--unset", "-C", "--chdir")
 _TICKED = re.compile(r"`([^`\n]+)`")
 _EDGE = "`'\"()[]{}<>,;:.!?"
 _OPEN = "`'\"([{<"
@@ -80,7 +90,9 @@ def _parse(guard, new=False):
     if _JOINED.search(pattern):
         return None, ONE
     if tool == "Bash":
-        pattern = " ".join(pattern.split())
+        # as a command is read (simple_commands): a stream copy is no part of it, so `Bash(make test 2>&1 *)`, a
+        # lesson's guard from a failing command that carried one, still matches `make test`
+        pattern = " ".join(w for w in pattern.split() if not _COPY.fullmatch(w))
         if pattern.endswith(":*"):  # the legacy form: `Bash(npm test:*)` is `Bash(npm test *)` (permissions doc)
             pattern = pattern[:-2].rstrip() + " *"
         return (("bash", pattern), None) if pattern.replace("*", "").strip() else (None, EVERY)
@@ -89,6 +101,9 @@ def _parse(guard, new=False):
     first = pattern[1:].split("/")[0] if pattern.startswith("/") and not pattern.startswith("//") else ""
     if first not in ("", ".", "..") and not re.search(r"[*?\[\]{}]", first) and os.path.isdir("/" + first):
         return None, ABSOLUTE
+    # a new one only: a stored guard with them, kept before, still matches them as plain characters and blocks
+    if new and re.search(r"[\[\]]", pattern):
+        return None, BRACKETS
     pattern = _folder_form(pattern)
     if new and tags.expand_braces(pattern) is None:
         return None, BRACES
@@ -115,9 +130,19 @@ def _folder_form(pattern):
     return pattern
 
 
-def override(rid):
-    """The line every block and every told break ends with: how the person lets one use through."""
-    return f"If the person wants it anyway, they can type `nsit allow {rid}` to let one use through."
+def joined(items):
+    """`a`, `a and b`, `a, b and c`."""
+    items = list(items)
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def override(*rids):
+    """The line every block and every told break ends with: how the person lets one use through. For a call that
+    breaks several rules, each must be allowed."""
+    if len(rids) == 1:
+        return f"If the person wants it anyway, they can type `nsit allow {rids[0]}` to let one use through."
+    allows = joined(f"`nsit allow {rid}`" for rid in rids)
+    return f"If the person wants it anyway, they can type {allows}, each on a line of its own, to let one use through."
 
 
 def text(parsed):
@@ -216,14 +241,35 @@ def project_relative(path, root):
     return rel.replace(os.sep, "/")
 
 
-def simple_commands(command):
-    """The simple commands of a Bash call, each with leading `NAME=value` words dropped and its spaces collapsed.
-    It splits on `&&`, `||`, `;`, `|`, `&` and newlines, and parses nothing else."""
+def _plain(words, env=True):
+    """A simple command's words as the command it runs: leading `NAME=value` words and, with `env`, an `env` before
+    it (with its options and assignments) dropped, and stream copies (`2>&1`) dropped wherever they are."""
+    words = [w for w in words if not _COPY.fullmatch(w)]
+    while words:
+        if _ASSIGN.fullmatch(words[0]):
+            words.pop(0)
+        elif env and words[0] == "env":
+            del words[0]
+            while words:
+                w = words[0]
+                if w in _ENV_VALUE:  # `-u NAME`
+                    del words[:2]
+                elif w in _ENV_FLAGS or w.startswith(("--unset=", "--chdir=")) or (w.startswith("-u") and len(w) > 2):
+                    del words[0]
+                else:
+                    break
+        else:
+            break
+    return words
+
+
+def simple_commands(command, env=True):
+    """The simple commands of a Bash call, each as the command it runs (_plain) with its spaces collapsed. It
+    splits on `&&`, `||`, `;`, `|`, `&` (not one in a redirect such as `2>&1` or `&>`) and newlines, and parses
+    nothing else. `env=False` keeps a leading `env`, for a guard on env itself."""
     out = []
     for piece in _SPLIT.split(command):
-        words = piece.split()
-        while words and _ASSIGN.fullmatch(words[0]):
-            words.pop(0)
+        words = _plain(piece.split(), env)
         if words:
             out.append(" ".join(words))
     return out
@@ -248,7 +294,12 @@ def matches(parsed, tool_name, tool_input, root):
         rel = project_relative(tool_input.get("file_path") or tool_input.get("notebook_path"), root)
         return rel is not None and glob_match(pattern, rel, fold=ignores_case(root))
     command = tool_input.get("command")
-    return tool_name == "Bash" and isinstance(command, str) and any(_wild(pattern, c) for c in simple_commands(command))
+    if tool_name != "Bash" or not isinstance(command, str):
+        return False
+    # each command as it runs (`env X=1 git push` is `git push`) and as written, so a guard on env itself
+    # (`Bash(env *)`) still matches
+    forms = simple_commands(command) + simple_commands(command, env=False)
+    return any(_wild(pattern, c) for c in forms)
 
 
 _CHECK_READ_MAX = 2 * 1024 * 1024

@@ -300,6 +300,61 @@ class AddLock(Base):
         self.assertIn("r1", self.state()["rules"])
 
 
+class FolderScope(Base):
+    def test_the_store_keeps_a_folder_scope_in_its_one_form(self):
+        # the store never trusts its caller: `./src/api/` is kept as src/api/**, in the file and in state.json
+        [r] = store.add(self.root, [item(scope=["./src/api/"])], TODAY)
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.state()["rules"]["r1"]["scope"], ["src/api/**"])
+        self.assertIn('  - "src/api/**"\n', self.read(r["file"]))
+        # and is a repeat of the same rule kept as src/api/**
+        [again] = store.add(self.root, [item(scope=["src/api/"])], TODAY)
+        self.assertEqual((again["ok"], again.get("duplicate_of"), again.get("repeat")), (False, "r1", True))
+
+
+class Grants(Base):
+    def two_guarded(self):
+        results = store.add(
+            self.root,
+            [
+                item(
+                    text="Never run `make deploy` from a laptop.",
+                    scope=["*"],
+                    why="CI deploys",
+                    guard="Bash(make deploy*)",
+                ),
+                item(
+                    text="Lint with `make lint`, not `npm run lint`.",
+                    scope=["*"],
+                    why="eslint config",
+                    guard="Bash(make *)",
+                ),
+            ],
+            TODAY,
+        )
+        self.assertEqual([r["id"] for r in results], ["r1", "r2"], results)
+
+    def test_grants_are_taken_all_or_none(self):
+        self.two_guarded()
+        store.grant(self.root, "r1", "s", TODAY)
+        self.assertEqual(store.take_grants(self.root, ["r1", "r2"], "s", "Bash: make deploy", TODAY), ["r2"])
+        self.assertIn("r1", self.state()["grants"])  # not spent on a call r2 still denies
+        store.grant(self.root, "r2", "s", TODAY)
+        self.assertEqual(store.take_grants(self.root, ["r1", "r2"], "s", "Bash: make deploy", TODAY, "toolu_1"), [])
+        self.assertEqual(self.state()["grants"], {})
+        self.assertEqual(sorted(self.state()["allowed_runs"]), ["r1", "r2"])
+
+    def test_one_call_s_allowed_runs_are_all_settled(self):
+        self.two_guarded()
+        for rid in ("r1", "r2"):
+            store.grant(self.root, rid, "s", TODAY)
+        store.take_grants(self.root, ["r1", "r2"], "s", "Bash: make deploy", TODAY, "toolu_1")
+        message = store.settle_run(self.root, "toolu_1", "s", False, "make deploy", TODAY)
+        self.assertIn("r1 stands", message)
+        self.assertIn("r2 stands", message)
+        self.assertEqual(self.state()["allowed_runs"], {})
+
+
 class Refusals(Base):
     def test_exact_duplicate_is_refused_despite_case_space_and_punctuation(self):
         store.add(self.root, [item()], TODAY)

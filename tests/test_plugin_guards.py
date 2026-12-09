@@ -182,6 +182,23 @@ class Parse(unittest.TestCase):
         self.assertIn("scrubber", why or "")
         self.assertNotIn(token, why or "")
 
+    def test_square_brackets_in_a_path_guard_are_refused_with_a_reason(self):
+        # `[id]` is a character class to some tools and a folder name to others (Next.js `app/[id]/`): kept, the
+        # guard could block a different set of files than the person meant
+        for guard in ("Edit(app/[id]/**)", "Write(src/[a-z]*.py)", "Edit(app/]x/**)"):
+            with self.subTest(guard=guard):
+                self.assertIsNone(guards.clean(guard))
+                why = guards.why_not(guard) or ""
+                self.assertIn("[ and ]", why)
+                self.assertNotIn("app/", why)  # never the guard's own text
+        # a stored one, kept before, still blocks what it matched; a command guard may hold brackets
+        self.assertEqual(guards.parse("Edit(app/[id]/**)"), ("file", "app/[id]/**"))
+        self.assertEqual(guards.clean("Bash(rm -f [ab]*)"), "Bash(rm -f [ab]*)")
+        self.assertTrue(self.check_bash("Bash(rm -f [ab]*)", "rm -f [ab].log"))
+
+    def check_bash(self, guard, command):
+        return guards.matches(guards.parse(guard), "Bash", {"command": command}, tempfile.gettempdir())
+
     def test_an_absolute_path_is_told_back_never_kept_as_a_glob_that_matches_nothing(self):
         # `/home/u/proj/vendor/**` must not lose its `/` and be kept as `home/u/proj/vendor/**`
         absolute = os.path.realpath(tempfile.gettempdir())  # a folder that exists from the filesystem root
@@ -307,6 +324,49 @@ class Match(Project):
     def test_simple_commands(self):
         self.assertEqual(
             guards.simple_commands("A=1 B=2 make  x && y || z; w | v & u\nt"), ["make x", "y", "z", "w", "v", "u", "t"]
+        )
+
+    def test_env_and_a_stream_copy_dont_hide_a_command(self):
+        # `env …` runs the command after it; `2>&1` copies one stream onto another and names no file, and its `&`
+        # isn't a command break
+        cases = {
+            "Bash(npm test)": ("npm test 2>&1", "npm test >&2", "npm test 2>&1 | tail -30", "npm test 1>&2 2>&-"),
+            "Bash(git push *)": (
+                "env GIT_TRACE=1 git push origin",
+                "env -i git push",
+                "env -u FOO git push",
+                "FOO=1 env BAR=2 git push",
+                "env -- git push",
+                "env --chdir=sub git push",
+                "sleep 1 & git push",
+            ),
+            # a lesson's guard built from a failing command that carried one
+            "Bash(make test 2>&1 *)": ("make test", "make test 2>&1 | tail"),
+        }
+        for g, commands in cases.items():
+            for command in commands:
+                with self.subTest(guard=g, command=command):
+                    self.assertTrue(self.check(g, "Bash", {"command": command}))
+        for command in ("env", "env FOO=1", "printenv npm test"):
+            with self.subTest(command=command):
+                self.assertFalse(self.check("Bash(npm test)", "Bash", {"command": command}))
+        # `&>` sends both streams to a file: a redirect, read like `>`, not a break; the ` *` form covers it
+        self.assertTrue(self.check("Bash(npm test *)", "Bash", {"command": "npm test &> log.txt"}))
+
+    def test_a_guard_that_names_env_still_matches_it(self):
+        # patch two's review, finding 1: commands lost their `env`, so a guard on env itself matched nothing
+        for g, command in (
+            ("Bash(env *)", "env"),
+            ("Bash(env *)", "env | grep TOKEN"),
+            ("Bash(env)", "env"),
+            ("Bash(env FOO=1 make deploy)", "env FOO=1 make deploy"),
+            ("Bash(env FOO=1 make deploy)", "CI=1 env FOO=1 make deploy 2>&1"),
+        ):
+            with self.subTest(guard=g, command=command):
+                self.assertTrue(self.check(g, "Bash", {"command": command}))
+        self.assertFalse(self.check("Bash(env *)", "Bash", {"command": "printenv"}))
+        self.assertEqual(
+            guards.simple_commands("env A=1 npm test 2>&1 |& tee x &>/dev/null"), ["npm test", "tee x &>/dev/null"]
         )
 
     def test_a_guard_written_as_a_folder_catches_its_files(self):
@@ -587,6 +647,53 @@ class Hooks(Base):
             log_md = f.read()
         self.assertIn("one use allowed by the person", log_md)
         self.assertIn("the allowed use went to Write shop/platform/http.py", log_md)
+
+    def keep_two(self):
+        """r1 guards shop/platform/, r2 all of shop/: a Write of shop/platform/http.py breaks both."""
+        self.keep()
+        tag = (
+            '<nsit add scope="shop/**" guard="Edit(shop/**)">Never hand-edit files under shop/: run `make gen` '
+            "| why: shop/ is generated from the schema</nsit>"
+        )
+        self.prompt("No, don't change anything under shop/ by hand. It is generated from the schema.", prompt_id="p2")
+        self.stop("Done.\n" + tag, prompt_id="p2")
+        self.assertEqual(
+            {r: e["guard"] for r, e in self.state()["rules"].items()},
+            {"r1": "Edit(shop/platform/**)", "r2": "Edit(shop/**)"},
+        )
+
+    def test_a_grant_is_spent_only_when_every_guard_the_call_breaks_has_one(self):
+        self.keep_two()
+        self.prompt("nsit allow r1", prompt_id="p3")
+        reason = self.decision(self.pretool())
+        # r2 still blocks; r1's grant is not spent on a call that is denied anyway
+        self.assertIn("rule r2", reason)
+        self.assertIn("`nsit allow r2`", reason)
+        self.assertNotIn("`nsit allow r1`", reason)
+        self.assertIn("r1", self.state().get("grants", {}))
+        self.prompt("nsit allow r2", prompt_id="p4")
+        self.assertQuiet(self.pretool())  # both grants: the call goes through once, and both are spent
+        self.assertEqual(self.state().get("grants", {}), {})
+        both = self.decision(self.pretool())
+        for part in ("rule r1", "rule r2", "`nsit allow r1`", "`nsit allow r2`"):
+            self.assertIn(part, both)
+
+    def test_a_refusal_names_every_guard_that_blocks(self):
+        self.keep_two()
+        reason = self.decision(self.pretool())
+        for part in ("rule r1", RULE, WHY, "rule r2", "Never hand-edit files under shop/", "`nsit allow r1`"):
+            self.assertIn(part, reason)
+        self.assertIn("`nsit allow r2`", reason)
+        self.assertIn("denied Write by r1, r2", self.log())
+
+    def test_one_guard_s_refusal_reads_as_before(self):
+        self.keep()
+        reason = self.decision(self.pretool())
+        self.assertEqual(
+            reason,
+            f"never-say-it-twice blocked this: it breaks rule r1, kept in .claude/rules/nsit/shop-platform.md: {RULE} "
+            f"(why: {WHY}). {guards.override('r1')}",
+        )
 
     def test_only_a_line_of_its_own_grants(self):
         self.keep()

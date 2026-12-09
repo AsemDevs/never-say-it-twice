@@ -86,10 +86,23 @@ def safe_path(root, rel):
 
 
 def _git_env():
-    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0")
+    """The environment of every plugin git call: no optional locks, no prompt, and no fetch. In a partial clone git
+    fetches a missing object from the remote on demand; GIT_NO_LAZY_FETCH (git 2.44 and later) makes it fail
+    instead, and the caller reads "can't tell". Older git ignores it, so the calls that read old trees and blobs
+    are also skipped in a partial clone (handwritten._renames)."""
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1")
     for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
         env.pop(k, None)
     return env
+
+
+def partial_clone(root, deadline=None):
+    """True when the repository is a partial clone (a promisor remote, or `extensions.partialClone`), or when git
+    can't tell in time. Such a clone may hold old commits, trees and blobs only on the remote, and a git older than
+    2.44 fetches a missing one whatever GIT_NO_LAZY_FETCH says: the plugin never fetches (DECISIONS §18), so a
+    caller that would read one doesn't there."""
+    out = _git(root, "config", "--get-regexp", r"^(extensions\.partialclone|remote\..*\.promisor)$", deadline=deadline)
+    return out is None or out[0] != 1  # 1: no such key; 0: found; anything else: can't tell
 
 
 def _git(root, *args, deadline=None, given=None):
@@ -300,6 +313,10 @@ def _branch(root, kind, name, until, deadline, record=None):
         return "not met", None
     record = branch_record(record)
     proof = record["proof"] if record else None
+    if proof and partial_clone(root, deadline):
+        # looking for it could fetch it from the remote on a git older than 2.44: read as missing, so the rule asks
+        # (for a proof the clone lacks, git 2.44 and later answer the same once the fetch is refused)
+        proof = None
     if proof:  # a proof commit this clone lacks (a shared state.json, or pruned after `branch -D`) isn't in main
         have = _git(root, "cat-file", "-e", proof + "^{commit}", deadline=deadline)
         if have is None:
@@ -357,6 +374,7 @@ class Files:
         self._paths = None
         self.complete = True
         self.out_of_time = False
+        self.cache = {}  # what other checks read once per walk (handwritten's git renames)
 
     def late(self):
         if time.monotonic() > self.deadline:

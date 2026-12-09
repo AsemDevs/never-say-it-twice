@@ -162,11 +162,10 @@ def from_stale(root, items, today):
                 continue  # an edit writes these into the file: what the scrubber would change is never written
             if moved and not _alone(span, lines[n - 1]):
                 continue  # an edit that can't tell which copy is stale: no proposal, the line is named stale (_alone)
-            # a line is removed only when all it says is stale: one that also names a path or command still right
-            # keeps it, and the session-start line names the stale part
+            # a gone span with nothing in its place: the line is proposed for removal even when it also names a path
+            # or command still right, and the proposal says so and how to rewrite the line instead; it changes only
+            # on the person's answer
             others = {s for _, s in handwritten._spans(lines[n - 1])} - stale_on[(item["file"], n)]
-            if not moved and others:
-                continue
             kind = "edit" if moved else "remove"
             old = scrub.scrub(item["missing"]) if moved else None
             key = (_digest(lines[n - 1]), kind, old)
@@ -187,7 +186,16 @@ def from_stale(root, items, today):
             }
             if moved:
                 proposal.update(old=old, new=scrub.scrub(moved))
+            elif others:
+                proposal["partly"] = True
             new.append(_new(state, proposal))
+            if moved:  # a fix found since: a remove still pending on the same line would win a short yes
+                for pid, p in list(_all(state).items()):
+                    if not isinstance(p, dict):  # a hand-broken entry: skipped, as pending() skips it
+                        continue
+                    same = p.get("file") == item["file"] and p.get("digest") == key[0]
+                    if same and p.get("status") == "pending" and p.get("kind") == "remove" and not p.get("rule"):
+                        _settle(root, state, pid, "closed", f"proposal {new[-1]} replaces the path instead", today)
         if new:
             store._write_state(root, state)
     return new
@@ -198,8 +206,13 @@ def describe(pid, p):
     where = f"`{_file(p)}` line {p.get('line')}"
     if p.get("kind") == "edit":
         return f"Proposal {pid}: in {where}, replace `{p.get('old')}` with `{p.get('new')}` (`{p.get('old')}` is gone)."
-    why = f"kept rule {p['rule']} replaces it" if p.get("rule") else f"`{p.get('span')}` names something that is gone"
-    return f'Proposal {pid}: remove {where} ("{p.get("preview")}"); {why}.'
+    if p.get("rule"):
+        return f'Proposal {pid}: remove {where} ("{p.get("preview")}"); kept rule {p["rule"]} replaces it.'
+    also = ", though the line also names other things" if p.get("partly") else ""
+    return (
+        f'Proposal {pid}: remove {where} ("{p.get("preview")}"); `{p.get("span")}` names something that is gone{also}. '
+        f"To rewrite the line instead, `reject {pid}` and ask for the rewrite."
+    )
 
 
 def _settle(root, state, pid, status, why, today):

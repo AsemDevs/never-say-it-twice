@@ -1,0 +1,7 @@
+**Their words:** (none since the last entry)
+
+**What I did:** The batch 6 reviewer found two bugs and recorded no verdict. In secrets split, a new test line holds a [removed] URL, so `./check` fails "no secrets" (hand-in and the check workflow). In lasts about rule, the per-sentence digests are held back only when the prompt mentions a secret word, so a password inside a URL gets its own readable digest in the session note. Notes: a moment holding a URL user part stops showing after secrets split; `npm test&>log` (no space) is no longer blocked, as recorded; docs/how-it-works.md still says a branch-merged rule ends by itself in a partial clone. I dropped both patches. I reset the staged tree to main and re-applied fix patch two (its version rebased on 643bb3e), the fixed stale rename and stale sentence. I resolved the same DECISIONS §10 conflict as before. The fixture re-recorded unchanged against main; `./test` passed and `./check` has no FAIL. A fresh `reviewer` is checking the rebuilt batch, still running. I sent both bugs with fix ideas to the job 5 session.
+
+**Files changed:** staged, not yet committed: DECISIONS.md, docs/how-it-works.md, solution/hooks/nsit/expiry.py, guards.py, handwritten.py, main.py, proposals.py, store.py, tags.py, and tests.
+
+**Where it stands:** not finished: waiting for the reviewer on the rebuilt batch 6, and the person's word on pipe failure, unpaired ask and the split fix.

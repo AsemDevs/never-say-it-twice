@@ -86,6 +86,39 @@ class Hooks(Base):
         self.assertEqual(d["decision"], "block")
         return d["reason"]
 
+    def test_a_moment_denies_before_a_grant_is_spent(self):
+        # patch two's review, note 2: a grant taken and then the moment's deny lost the grant, and the rerun was
+        # denied by the guard
+        self.keep("Bash(git push*)")
+        guard = (
+            '<nsit add scope="*" guard="Bash(git push *)">Never run git push yourself: CI pushes after review '
+            "| why: a push skips the review queue</nsit>"
+        )
+        self.prompt("No, don't run git push yourself. CI pushes after review.", prompt_id="p3")
+        self.stop("Done.\n" + guard, prompt_id="p3")
+        self.prompt("nsit allow r2", prompt_id="p4")
+        self.assertIn("a rule applies before this command", self.denied(self.pretool("Bash", command="git push")))
+        with open(os.path.join(self.project, store.STATE_FILE), encoding="utf-8") as f:
+            self.assertIn("r2", json.load(f).get("grants", {}))  # not spent on the denied call
+        self.assertQuiet(self.pretool("Bash", command="git push"))  # the moment was shown; the grant lets it through
+
+    def test_a_moment_that_cant_be_checked_never_lets_a_guarded_call_through(self):
+        # patch two's fix check: the moment step's Skip (no data folder, a shown file that can't be read) left the
+        # hook before any guard was checked, and the guarded push went through
+        self.keep("Bash(git push*)")
+        guard = (
+            '<nsit add scope="*" guard="Bash(git push *)">Never run git push yourself: CI pushes after review '
+            "| why: a push skips the review queue</nsit>"
+        )
+        self.prompt("No, don't run git push yourself. CI pushes after review.", prompt_id="p3")
+        self.stop("Done.\n" + guard, prompt_id="p3")
+        shown = os.path.join(self.data, "sessions", "s1.moments.json")
+        os.makedirs(shown)  # a folder where the shown moments are kept: it can't be read
+        self.assertIn("rule r2", self.denied(self.pretool("Bash", command="git push origin main")))
+        os.rmdir(shown)
+        self.env.pop("CLAUDE_PLUGIN_DATA")
+        self.assertIn("rule r2", self.denied(self.pretool("Bash", command="git push origin main")))
+
     def denied(self, result):
         code, out, _ = result
         self.assertEqual(code, 0)

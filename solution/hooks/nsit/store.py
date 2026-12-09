@@ -651,7 +651,8 @@ def _add(root, items, today, who, files):
     live, lines = live_rules(root), handwritten_lines(root)
     for it in items:
         text, why, said = _claude_text(it.get("text")), _claude_text(it.get("why")), _one_line(it.get("said"))
-        globs = tags.valid_globs(it.get("scope"))  # checked here too: the store never trusts its caller
+        # checked here too, in its one form: the store never trusts its caller
+        globs = tags.valid_globs(tags.scope_form(it.get("scope")))
         when = tags.moment(it.get("moment")) if it.get("moment") is not None else None
         lesson = it.get("lesson")
         if lesson is not None:
@@ -971,24 +972,36 @@ def grant(root, rid, session_id, today):
 
 
 def take_grant(root, rid, session_id, what, today, use_id=None):
-    """Use up this session's grant for `rid`, if there is one. True when the action may go through. With the call's
-    `use_id` (tool_use_id), the allowed run is remembered under `allowed_runs`, so its PostToolUse can tell whether
-    it worked (settle_run)."""
+    """take_grants for one rule: True when the action may go through."""
+    return not take_grants(root, [rid], session_id, what, today, use_id)
+
+
+def take_grants(root, rids, session_id, what, today, use_id=None):
+    """Use up this session's grants for every rule in `rids`, only when each has one: a call that breaks two guards
+    goes through only with both allowed, and a grant is never spent on a call another guard still denies. Returns
+    the rules without one, in order: empty when the action may go through (and the grants are spent). With the
+    call's `use_id` (tool_use_id), each allowed run is remembered under `allowed_runs`, so its PostToolUse can tell
+    whether it worked (settle_run)."""
     with _locked(root):
         state, _ = _load_state(root)
         grants = _grants(state)
-        g = grants.get(rid)
-        if not isinstance(g, dict) or g.get("session") != session_id:
-            return False
-        del grants[rid]
+        missing = [
+            rid for rid in rids if not isinstance(grants.get(rid), dict) or grants[rid].get("session") != session_id
+        ]
+        if missing:
+            return missing
+        for rid in rids:
+            del grants[rid]
         state["grants"] = grants
         if isinstance(use_id, str) and use_id:
             runs = _runs(state)
-            runs[rid] = {"session": session_id, "tool_use_id": use_id, "date": today}
+            for rid in rids:
+                runs[rid] = {"session": session_id, "tool_use_id": use_id, "date": today}
             state["allowed_runs"] = runs
         _write_state(root, state)
-        _log_md(root, f"{rid}: the allowed use went to {what}", today)
-    return True
+        for rid in rids:
+            _log_md(root, f"{rid}: the allowed use went to {what}", today)
+    return []
 
 
 def _runs(state):
@@ -1011,43 +1024,46 @@ def settle_run(root, use_id, session_id, ok, command, today):
     """The end of a call that `nsit allow` let through. It retires the rule when all of these hold: the call
     worked (`ok`); the rule was learned from a failure (a rule that only forbids something isn't proven wrong by the
     thing working); and the call was the guarded command alone, with no pipe, list, redirect or substitution (`make
-    test | tail` exits 0 whatever `make test` does). Otherwise the rule stands. Returns a message for the log, or
-    None when the call wasn't an allowed run."""
+    test | tail` exits 0 whatever `make test` does). Otherwise the rule stands. A call that broke several guards
+    settles each. Returns a message for the log, or None when the call wasn't an allowed run."""
     if not isinstance(use_id, str) or not use_id or not os.path.isfile(os.path.join(root, STATE_FILE)):
         return None
     with _locked(root):
         state, _ = _load_state(root)
         runs = _runs(state)
-        rid = next(
-            (
-                r
-                for r, run in sorted(runs.items())
-                if isinstance(run, dict) and run.get("tool_use_id") == use_id and run.get("session") == session_id
-            ),
-            None,
-        )
-        if rid is None:
+        rids = [
+            r
+            for r, run in sorted(runs.items())
+            if isinstance(run, dict) and run.get("tool_use_id") == use_id and run.get("session") == session_id
+        ]
+        if not rids:
             return None
-        del runs[rid]
+        for rid in rids:
+            del runs[rid]
         state["allowed_runs"] = runs
         _write_state(root, state)
-        entry = state["rules"].get(rid)
-        parsed = guards.parse(entry.get("guard")) if isinstance(entry, dict) else None
-        taught = entry.get("lesson") if isinstance(entry, dict) else None
-        failed = taught.get("failed") if isinstance(taught, dict) else None
-        # the failing command itself, plus arguments: `make tests` under `Bash(make test*)` proves nothing about it
-        plain = (
-            isinstance(command, str)
-            and isinstance(failed, str)
-            and not any(c in command for c in "|;&<>`$()\n")
-            and parsed is not None
-            and guards.matches(parsed, "Bash", {"command": command}, root)
-            and command.split()[: len(failed.split())] == failed.split()
-        )
-        if not (ok and plain):
-            return f"{rid} stands: its allowed run {'worked' if ok else 'failed'}, which doesn't end it"
-        why = f"`{_command(command)}` worked after `nsit allow {rid}`"
-        return _retire(root, rid, why, today)[1]
+        return "; ".join(_settled(root, state, rid, ok, command, today) for rid in rids)
+
+
+def _settled(root, state, rid, ok, command, today):
+    """settle_run for one rule, under the caller's lock: its message."""
+    entry = state["rules"].get(rid)
+    parsed = guards.parse(entry.get("guard")) if isinstance(entry, dict) else None
+    taught = entry.get("lesson") if isinstance(entry, dict) else None
+    failed = taught.get("failed") if isinstance(taught, dict) else None
+    # the failing command itself, plus arguments: `make tests` under `Bash(make test*)` proves nothing about it
+    plain = (
+        isinstance(command, str)
+        and isinstance(failed, str)
+        and not any(c in command for c in "|;&<>`$()\n")
+        and parsed is not None
+        and guards.matches(parsed, "Bash", {"command": command}, root)
+        and command.split()[: len(failed.split())] == failed.split()
+    )
+    if not (ok and plain):
+        return f"{rid} stands: its allowed run {'worked' if ok else 'failed'}, which doesn't end it"
+    why = f"`{_command(command)}` worked after `nsit allow {rid}`"
+    return _retire(root, rid, why, today)[1]
 
 
 def _anchor_path(anchor):

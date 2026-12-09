@@ -240,8 +240,26 @@ def expand_braces(pattern, cap=BRACE_CAP):
 
 
 def valid_scope(scope):
-    """The globs in a comma-separated `scope` attribute, checked by valid_globs."""
-    return valid_globs(_split_globs(scope) if scope is not None else None)
+    """The globs in a comma-separated `scope` attribute, in their one form (scope_form), checked by valid_globs."""
+    return valid_globs(scope_form(_split_globs(scope) if scope is not None else None))
+
+
+def scope_form(globs):
+    """A scope's globs as `paths:` reads them: a leading `./` dropped, and a folder written with a trailing `/`
+    (`shop/`) as everything under it (`shop/**`), so `shop/`, `./shop/` and `./shop/**` are all `shop/**`. Without
+    this they would load nowhere. A repeat is dropped. Anything that isn't a list of strings is left for
+    valid_globs to refuse."""
+    if not isinstance(globs, (list, tuple)) or not all(isinstance(g, str) for g in globs):
+        return globs
+    out = []
+    for g in globs:
+        while g.startswith("./"):
+            g = g[2:]
+        if g.endswith("/"):
+            g = g.rstrip("/") + "/**" if g.rstrip("/") else ""
+        if g not in out:
+            out.append(g)
+    return out
 
 
 def valid_globs(globs, cap=True):

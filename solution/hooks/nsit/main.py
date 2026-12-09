@@ -635,6 +635,32 @@ def _own_files(tool, tool_input, root):
     return OWN_REASON if ownfiles.denies(command, root) else None
 
 
+def _blocked(root, blocking, spared):
+    """The deny reason for a call that breaks guarded rules: each rule that still blocks, with its file, text, why,
+    check and lesson, then how the person lets one use through. `spared`: rules this call also breaks whose grant
+    is waiting; it is kept, not spent. One rule and nothing spared reads as it always has."""
+    parts = []
+    for rid, rule, check in blocking:
+        why = f" (why: {rule['why']})" if rule["why"] else ""
+        learned = store.lesson(root, rid)
+        learned = (
+            f" Learned from a failure: `{learned['failed']}` failed here and `{learned['worked']}` worked; run "
+            f"`{learned['worked']}` instead."
+            if learned
+            else ""
+        )
+        adds = f" This edit adds `{check}`, which the rule rules out." if check else ""
+        lead = "it breaks" if not parts else "It also breaks"
+        parts.append(f"{lead} rule {rid}, kept in {rule['file']}: {rule['text']}{why}.{adds}{learned}")
+    kept = (
+        f" The allowed use of {guards.joined(spared)} is kept: a call goes through only when every rule it breaks "
+        "is allowed."
+        if spared
+        else ""
+    )
+    return f"never-say-it-twice blocked this: {' '.join(parts)} {guards.override(*[b[0] for b in blocking])}{kept}"
+
+
 def _turn_id(payload):
     """This turn's prompt_id: the input's, else the prompt note's; None when neither is there."""
     pid = payload.get("prompt_id")
@@ -664,7 +690,17 @@ def on_pretool(payload):
         kept = store.guarded(root)
     except (OSError, ValueError) as e:
         raise Skip(f"state.json can't be read ({type(e).__name__}); no guard checked")
+    # a command moment first: its deny asks for a rerun, and a grant taken before it would be spent on a denied call.
+    # A moment that can't be checked is logged and the guards still run: it never lets a guarded call through
+    try:
+        reason = _moment_command(payload, tool, tool_input, root)
+    except (Skip, OSError, ValueError) as e:  # tasks.md or the shown mark can't be read or written
+        log("PreToolUse", f"moment not checked ({e}); the guards are still checked")
+        reason = None
+    if reason:
+        return reason
     session = payload.get("session_id")
+    broken = []  # (rid, rule, check) for every guard this call breaks
     for rid, parsed in kept:
         if not guards.matches(parsed, tool, tool_input, root):
             continue
@@ -674,32 +710,22 @@ def on_pretool(payload):
         rule = store.rule_for(root, rid)
         if rule is None:  # its rule file no longer holds it: the .md wins
             continue
+        broken.append((rid, rule, check))
+    if broken:
+        rids = [rid for rid, _, _ in broken]
         today = datetime.date.today().isoformat()
         use_id = payload.get("tool_use_id") if tool == "Bash" else None
-        if (
-            isinstance(session, str)
-            and session
-            and store.take_grant(root, rid, session, _what(tool, tool_input, root), today, use_id)
-        ):
+        # all or none: a grant is spent only when every guard the call breaks has one
+        missing = (
+            store.take_grants(root, rids, session, _what(tool, tool_input, root), today, use_id)
+            if isinstance(session, str) and session
+            else rids
+        )
+        if missing:
+            log("PreToolUse", f"denied {tool} by {', '.join(missing)}")
+            return _blocked(root, [b for b in broken if b[0] in missing], [r for r in rids if r not in missing])
+        for rid in rids:
             log("PreToolUse", f"{rid}: its one allowed use went through")
-            continue
-        log("PreToolUse", f"denied {tool} by {rid}")
-        why = f" (why: {rule['why']})" if rule["why"] else ""
-        learned = store.lesson(root, rid)
-        learned = (
-            f" Learned from a failure: `{learned['failed']}` failed here and `{learned['worked']}` worked; run "
-            f"`{learned['worked']}` instead."
-            if learned
-            else ""
-        )
-        adds = f" This edit adds `{check}`, which the rule rules out." if check else ""
-        return (
-            f"never-say-it-twice blocked this: it breaks rule {rid}, kept in {rule['file']}: {rule['text']}{why}."
-            f"{adds}{learned} {guards.override(rid)}"
-        )
-    reason = _moment_command(payload, tool, tool_input, root)
-    if reason:
-        return reason
     try:
         _mark_changed(payload, tool, root)
     except (Skip, OSError) as e:
@@ -762,21 +788,32 @@ def on_shell_write(payload):
             "PostToolUse", "shell write check skipped: the guarded folders' listing ran out of time or couldn't be read"
         )
         return None
-    session, today, lines = payload.get("session_id"), datetime.date.today().isoformat(), []
+    session, today = payload.get("session_id"), datetime.date.today().isoformat()
     stamps = before.get("files") if isinstance(before.get("files"), dict) else {}
+    touched = []  # (rid, rule, added, changed, removed) for every guard the write broke
     for rid, glob in rules.items():
         mine = stamps.get(rid) if isinstance(stamps.get(rid), dict) else {}
         added, changed, removed = shellwatch.changes(mine, after, glob)
         rule = store.rule_for(root, rid)
-        if not (added or changed or removed) or rule is None:
-            continue
-        what = f"a shell write of {len(added) + len(changed) + removed} file(s)"
-        if isinstance(session, str) and session and store.take_grant(root, rid, session, what, today):
+        if (added or changed or removed) and rule is not None:
+            touched.append((rid, rule, added, changed, removed))
+    if not touched:
+        return None
+    # all or none, as before a call: the grants go only when every guard the write broke has one; otherwise none is
+    # spent and each break is told
+    # a file under two guards' globs counts once
+    count = len({f for _, _, a, c, _ in touched for f in list(a) + list(c)}) + max(r for _, _, _, _, r in touched)
+    what = f"a shell write of {count} file(s)"
+    rids = [t[0] for t in touched]
+    if isinstance(session, str) and session and not store.take_grants(root, rids, session, what, today):
+        for rid in rids:
             log("PostToolUse", f"{rid}: its one allowed use went to a shell write")
-            continue
+        return None
+    lines = []
+    for rid, rule, added, changed, removed in touched:
         log("PostToolUse", f"shell write under {rid}: told Claude")
         lines.append(shellwatch.told(rid, rule, added, changed, removed))
-    return "\n".join(lines) or None
+    return "\n".join(lines)
 
 
 def _no_tag(payload, event, rejects):

@@ -219,6 +219,24 @@ class ShellWatch(Base):
         self.assertNotIn("grants", json.dumps(self.state().get("grants") or {}).replace("{}", ""))
         self.assertIn("r1", self.told(self.shell("cat > prisma/migrations/y.sql", lambda: self.migration("y.sql"))))
 
+    def test_a_shell_write_spends_grants_only_when_every_guard_it_breaks_has_one(self):
+        self.keep()
+        tag = (
+            '<nsit add scope="prisma/**" guard="Edit(prisma/**)">Leave prisma/ alone: the data team owns it '
+            "| why: they review every schema change</nsit>"
+        )
+        self.prompt("No, don't change anything under prisma/. The data team reviews every schema change.", "p2")
+        self.stop("Done.\n" + tag, prompt_id="p2")
+        self.assertEqual(self.state()["rules"]["r2"]["guard"], "Edit(prisma/**)")
+        self.prompt("nsit allow r1", prompt_id="p3")
+        said = self.told(self.shell("cat > prisma/migrations/x.sql", self.migration))
+        self.assertIn("r2", said)
+        self.assertIn("r1", said)  # its grant isn't spent, so its write is told too
+        self.assertIn("r1", self.state().get("grants") or {})
+        self.prompt("nsit allow r2", prompt_id="p4")
+        self.assertQuiet(self.shell("cat > prisma/migrations/y.sql", lambda: self.migration("y.sql")))
+        self.assertEqual(self.state().get("grants") or {}, {})
+
     def test_no_path_guard_means_no_listing(self):
         self.assertQuiet(self.shell("cat > prisma/migrations/x.sql", self.migration))
         sessions = os.path.join(self.data, "sessions")
