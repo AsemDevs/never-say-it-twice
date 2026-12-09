@@ -17,7 +17,8 @@ are followed; a `$…` or backtick expansion is unknown text). A part writes int
   above), or a `find` that prints into one (`-fprint`);
 - it is `xargs` running one of the commands above, after an earlier part of its pipeline named such a path, with the
   paths it reads going at the end or, with `-I`, where the replace string stands alone.
-Wrappers (`sudo`, `env`, `nice`, `if`, `while`, `until`, …) and their options' values are dropped first.
+Wrappers (`sudo`, `env`, `nice`, `if`, `while`, `until`, …) and their options' values are dropped first, though not
+after `xargs` (`xargs sudo rm` goes through: a known limit in DECISIONS).
 Everything else is a read and goes through: a path named only as a source (`cp <guarded> /tmp/`), in a commit
 message or a here-document's text, or by a command not listed (`npx prisma migrate dev`).
 
