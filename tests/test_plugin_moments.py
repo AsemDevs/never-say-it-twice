@@ -186,6 +186,17 @@ class Hooks(Base):
             f.write(text.replace("applies at: stop", "applies at: Edit(**)"))
         self.assertEqual(store.task_rules(self.project), [])
 
+    def test_a_kept_moment_with_a_url_user_part_is_dropped_as_it_is_read(self):
+        # a known limit (DECISIONS §15, a URL's user part): a moment kept before the scrubber dropped a URL's user
+        # part with no password is checked again as tasks.md is read, and quietly stops applying
+        self.keep()
+        path = os.path.join(self.project, store.TASKS_FILE)
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text.replace("applies at: stop", "applies at: Bash(git push ssh://git@example.com/org/repo.git*)"))
+        self.assertEqual(store.task_rules(self.project), [])
+
     def test_a_start_moment_comes_in_at_session_start(self):
         self.assertQuiet(self.start())
         self.keep("start")

@@ -42,7 +42,7 @@ Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 | 3. Apply a rule only where it belongs | A rule goes to a file scoped by path, so it loads only for matching files, and a rule for a kind of work comes in when a prompt names that work. |
 | 4. Learn from what went wrong | When a command fails and a different one then does the job in the same turn, Claude can keep the pair, and the failing command is blocked next time. |
 | 5. Keep the instructions clean | A repeated rule is refused, a kept rule is changed with `replace`, the store has size caps, and a rule that reverses a line of your `CLAUDE.md` proposes removing it, applied only on your yes. |
-| 6. Stop a rule being broken again | A rule with a guard blocks the first action that breaks it, and a shell command that writes into a guarded folder is told to Claude right after it runs. |
+| 6. Stop a rule being broken again | A rule with a guard blocks the first action that breaks it, and a plain shell write into a guarded folder is refused too; one the plugin can't read is told to Claude right after it runs. |
 
 How each job works, step by step, is in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -89,7 +89,7 @@ None: the hooks only read and write local files and run local, read-only `git`, 
 ## Known limits
 
 - **Claude decides what to keep.** A correction is kept only if Claude reads it as one (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests), and a reply with no tag gets no second ask, except to guard a rule you said again or after a command that didn't run and a different one worked.
-- **Guards catch slips, not intent.** A shell write into a guarded folder is told only after it runs, a command sent to the background is compared only when it starts, and `sh -c` or a subshell gets past a command guard.
+- **Guards catch slips, not intent.** A shell write into a guarded folder that the check before the call can't read (a script, `sh -c`, a path in a variable) is told only after it runs, a command sent to the background is compared only when it starts, and `sh -c` or a subshell gets past a command guard.
 - **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut, though your words aren't quoted when they mention a password, token, key, secret or credentials (the session note still keeps short unsalted digests of them, and a rule's text can hold the value if Claude writes it there), and code after a name holding auth or session is cut, such as `session: AsyncSession` (the full list is in DECISIONS §15).
 - **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can read as the same and isn't kept. Claude is told it kept nothing new, or asked to guard the kept rule if you said it again.
 - **A smaller model can scope rules too narrow or too wide.** Haiku often keeps a rule for the one file it edited (the plugin keeps it for that file's folder instead when your words never named the file, which only partly helps) or uses a task rule on unrelated work; the runs are in "How it was tested".

@@ -7,6 +7,7 @@ import json
 import os
 
 import plugin_support  # noqa: F401  (import path)
+from nsit import lessons, main, scrub
 from test_plugin_clean_hooks import CLAUDE_MD, FIX, RULE_TAG
 from test_plugin_hooks import Base
 
@@ -51,6 +52,149 @@ class EndAsk(Base):
         self.assertIn("rule kept with no end; asked once", self.log())
         # the stop after the block is never blocked again for it
         self.assertQuiet(self.stop("Done.\n\n" + NO_END, stop_hook_active=True))
+
+    def test_time_words_about_the_task_bring_no_ask(self):
+        # the person's case (9 Dec): "for now just list which files" was about the task, not about a rule
+        self.prompt("For now just list which files call the API. Also, always use retryFetch for every API call.")
+        self.assertQuiet(self.stop("Here they are.\n\n" + NO_END))
+        self.assertNotIn("asked once", self.log())
+        self.assertIn("Use retryFetch for every API call", "".join(self.rules().values()))
+
+    def test_a_condition_word_in_another_sentence_still_asks(self):
+        # "that holds while …" points back at the rule without its words: a condition is always about a rule
+        self.prompt(
+            "Always use retryFetch for every API call. For now just list which files call it. That holds while "
+            "OLD_AUTH is set in src/config.py."
+        )
+        self.assertNotIn("lasts_sentences", self.note())
+        self.assertIsNotNone(self.block(self.stop("Done.\n\n" + NO_END)))
+
+    def test_the_note_keeps_digests_never_the_words(self):
+        self.prompt("For now just list which files call the API. Also, always use retryFetch for every API call.")
+        stored = json.dumps(self.note()["lasts_sentences"])
+        for word in ["retryfetch", "retryFetch", "list", "files", "API"]:
+            self.assertNotIn(word, stored)
+
+    def test_a_dotted_name_doesnt_split_the_rule_s_sentence(self):
+        # the review's first bug: `logger.debug`, `lib.retryFetch` and "e.g." are no sentence ends
+        for prompt, tag in [
+            (
+                "For now, log with logger.debug instead of print in the payment service.",
+                '<nsit add scope="src/**">Log with logger.debug, not print, in the payment service | why: asked</nsit>',
+            ),
+            (
+                "For now, use e.g. the staging database for integration tests against orders.",
+                (
+                    '<nsit add scope="src/**">Use the staging database for integration tests against orders | why: '
+                    "asked</nsit>"
+                ),
+            ),
+        ]:
+            with self.subTest(prompt=prompt):
+                self.setUp()
+                self.prompt(prompt)
+                self.assertIsNotNone(self.block(self.stop("Done.\n\n" + tag)))
+
+    def test_a_pasted_log_before_the_rule_keeps_its_sentence(self):
+        # the review's second bug: the last sentences are kept too, as prompt_marks keeps both ends
+        log = "".join(f"ERROR upstream call {i} timed out after 10s\n" for i in range(80))
+        self.prompt(log + "For now, use retryFetch for every API call.")
+        self.assertIsNotNone(self.block(self.stop("Done.\n\n" + NO_END)))
+
+    def test_a_prompt_that_mentions_a_secret_keeps_no_sentences(self):
+        # the review's third bug: digests of a passphrase's parts would be readable with a word list
+        self.prompt(
+            "For now, the staging db password is correct-horse-battery-staple, use it in the integration tests."
+        )
+        self.assertNotIn("lasts_sentences", self.note())
+
+    def test_a_prompt_the_scrubber_would_change_keeps_no_sentences(self):
+        # the landing review (9 Dec): a credential in a URL, with no secret word in the prompt, was split into its
+        # parts and the password's digest kept. Each URL is built in two parts so ./check doesn't read it as a secret
+        for prompt, secret in [
+            ("For now, point the cache at redis://admin:" + "hunter22@cache.internal/0.", "hunter22"),
+            ("For now, clone from https://k7Hq2Zp9Xw4" + "@github.com/org/repo.git and build it.", "k7Hq2Zp9Xw4"),
+        ]:
+            with self.subTest(secret=secret[:4]):
+                self.setUp()
+                self.prompt(prompt)
+                note = self.note()
+                self.assertNotIn("lasts_sentences", note)
+                stored = json.dumps(note)
+                for word in {secret, secret.lower()} | main._stems(secret):
+                    self.assertNotIn(lessons._mark([word]), stored)
+                    self.assertNotIn(word, stored)
+
+    def test_the_prompt_marks_hold_no_digest_of_what_the_scrubber_cuts(self):
+        # the fix check (9 Dec), on main before it: with no secret word in the prompt, the marks were taken from the
+        # raw prompt, so a URL's credential was digested with little around it (`:<password>@localhost` as a path)
+        for prompt in [
+            "for now point the cache at redis://:hunter2" + "@localhost:6379 and run the tests",
+            "use redis://admin:hunter2" + "@db.example.com:6379/0 for the cache",
+            "clone https://k7Hq2Zp9Xw4" + "@github.com/org/repo.git and build it",
+        ]:
+            with self.subTest(prompt=prompt[:20]):
+                self.setUp()
+                self.prompt(prompt)
+                stored = json.dumps(self.note())
+
+                def flat(marks):
+                    return {m for v in marks.values() if isinstance(v, list) for m in v}
+
+                cut = flat(lessons.prompt_marks(prompt)) - flat(lessons.prompt_marks(scrub.scrub(prompt)))
+                self.assertTrue(cut)
+                for mark in cut:
+                    self.assertNotIn(mark, stored)
+
+    def test_a_prompt_the_scrubber_leaves_alone_keeps_its_marks_as_before(self):
+        # the person's call (9 Dec): marks from the scrubbed prompt only when the scrubber changes it
+        for prompt in [
+            "No, run `npm test -- --watch` before you push, and fix src/api/client.ts first.",
+            "nsit allow r2, then git push origin main",
+        ]:
+            with self.subTest(prompt=prompt[:20]):
+                self.setUp()
+                self.assertEqual(scrub.scrub(prompt), prompt)
+                self.prompt(prompt)
+                self.assertEqual(self.note()["prompt_marks"], lessons.prompt_marks(prompt))
+
+    def test_when_the_sentences_cant_tell_it_asks_as_before(self):
+        # round 1's check: time words alone in their piece, a rule in a long prompt's unread middle, time words past
+        # a sentence's read, and "vs." splitting the rule's sentence
+        log = "".join(f"ERROR upstream call {i} timed out after 10s\n" for i in range(50))
+        for prompt in [
+            "For now:\n- use retryFetch for every API call\n- list which files call it",
+            "Two rules for now:\n- use retryFetch for every API call\n- never log the body",
+            "For now... use retryFetch for every API call.",
+            "For now! Use retryFetch for every API call.",
+            "For now; use retryFetch for every API call.",
+            log + "For now, use retryFetch for every API call.\n" + log,
+            " ".join(f"word{i}" for i in range(300)) + " and for now use retryFetch for every API call",
+            "For now use retryFetch vs. plain fetch for every API call.",
+        ]:
+            with self.subTest(prompt=prompt[:40]):
+                self.setUp()
+                self.prompt(prompt)
+                self.assertIsNotNone(self.block(self.stop("Done.\n\n" + NO_END)))
+
+    def test_one_long_sentence_keeps_a_bounded_note(self):
+        self.prompt("For now " + " ".join(f"word{i}" for i in range(20000)))
+        self.assertLess(len(json.dumps(self.note()["lasts_sentences"])), 20000)
+
+    def test_time_words_in_the_rule_s_own_sentence_still_ask(self):
+        self.prompt("List which files call the API. For now, always use retryFetch for every API call.")
+        self.assertIsNotNone(self.block(self.stop("Done.\n\n" + NO_END)))
+
+    def test_a_note_from_before_this_change_still_asks(self):
+        # a note with `lasts` and no sentences: asked, as before, even for loose time words about the task
+        self.prompt("For now just list which files call the API. Also, always use retryFetch for every API call.")
+        path = os.path.join(self.data, "sessions", "s1.json")
+        note = self.note()
+        self.assertIn("lasts_sentences", note)
+        note.pop("lasts_sentences")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(note, f)
+        self.assertIsNotNone(self.block(self.stop("Done.\n\n" + NO_END)))
 
     def test_the_answer_replaces_the_rule_with_one_that_has_its_anchor(self):
         self.prompt(LASTING)

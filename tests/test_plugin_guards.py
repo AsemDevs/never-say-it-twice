@@ -378,8 +378,8 @@ class Match(Project):
         self.assertTrue(self.check("Edit(README.md)", "Edit", {"file_path": self.path("README.md")}))
 
     def test_a_path_guard_does_not_look_at_bash(self):
-        # A path guard does not cover Bash: a shell write is not denied before the call, only told after it
-        # (test_plugin_shell_watch).
+        # guards.matches reads no Bash for a path guard: a plain shell write that names the folder is refused by
+        # shellwrite, and the rest is told after the call (test_plugin_shell_watch).
         g = "Edit(shop/platform/**)"
         for command in ("rm shop/platform/http.py", "echo x > shop/platform/x.py", "cat shop/platform/http.py"):
             with self.subTest(command=command):

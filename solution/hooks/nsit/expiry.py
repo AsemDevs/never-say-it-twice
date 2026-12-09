@@ -38,7 +38,7 @@ _SKIP_DIRS = {".git", ".hg", ".svn", ".claude", "node_modules", "__pycache__", "
 _SKIP_DIRS |= {".pytest_cache", ".ruff_cache"}
 # Build output and vendored code, as the project's top-level folders: a stale bundle or a copied library still holds
 # a name the code no longer has, so the search for where an anchor moved never looks inside them. Not below the top,
-# where a folder of that name can be a source package
+# where a folder of that name can be a source package: there, a folder git ignores is skipped instead (Files.skipped)
 BUILD_DIRS = frozenset({"dist", "build", "target", ".next", "vendor", "coverage"})
 _DOCS = (".md", ".mdx", ".markdown", ".rst", ".adoc")
 _RID = re.compile(r"r([1-9]\d{0,8})")
@@ -372,9 +372,41 @@ class Files:
         self.root = root
         self.deadline = time.monotonic() + BUDGET if deadline is None else deadline
         self._paths = None
+        self._ignored = None
         self.complete = True
         self.out_of_time = False
         self.cache = {}  # what other checks read once per walk (handwritten's git renames)
+
+    def ignored(self):
+        """The folders git ignores, at any depth, project-relative, from one `git ls-files`; empty when it can't
+        tell (not a repo, git missing or out of time), and then only the top-level build folders are skipped. Not
+        asked in a partial clone (partial_clone): `--exclude-standard` reads a skipped folder's .gitignore from its
+        index blob, which a git before 2.44 would fetch from the remote whatever GIT_NO_LAZY_FETCH says."""
+        if self._ignored is None:
+            self._ignored = frozenset()
+            if partial_clone(self.root, self.deadline):
+                return self._ignored
+            out = _git(
+                self.root,
+                *("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory"),
+                deadline=self.deadline,
+            )
+            listed = out[1].split("\0") if out is not None and out[0] == 0 else []
+            self._ignored = frozenset(p.rstrip("/") for p in listed if p.endswith("/"))
+        return self._ignored
+
+    def skipped(self, path, home=None):
+        """True when `path` is inside build output: a top-level build folder (in_build_dir) or a folder git ignores,
+        at any depth, other than the one holding `home` (the anchor's own file: its code lives there)."""
+        if in_build_dir(path, home):
+            return True
+        ignored = self.ignored()
+        parts = path.split("/")
+        for k in range(1, len(parts)):
+            folder = "/".join(parts[:k])
+            if folder in ignored and not (home is not None and (home + "/").startswith(folder + "/")):
+                return True
+        return False
 
     def late(self):
         if time.monotonic() > self.deadline:
@@ -420,25 +452,25 @@ class Files:
     def named(self, name, claude_dir=False, build=True, home=None):
         """Paths whose last part is `name`, in path order. Paths under `.claude/` only with `claude_dir`: a file
         a hand-written line names can live there (an agent, a command), an anchor's code can't. Paths inside build
-        output (in_build_dir) only with `build`, apart from the one holding `home`."""
+        output (skipped) only with `build`, apart from the one holding `home`."""
         return [
             p
             for p, _ in self.paths()
             if p.rsplit("/", 1)[-1] == name
             and (claude_dir or not _in_claude_dir(p))
-            and (build or not in_build_dir(p, home))
+            and (build or not self.skipped(p, home))
         ]
 
     def holding(self, literal, skip):
         """Code files other than `skip` that hold `literal`, in path order, never under `.claude/` (the kept rule
-        and state.json name the literal) or inside build output (in_build_dir) other than the one holding `skip`.
+        and state.json name the literal) or inside build output (skipped) other than the one holding `skip`.
         Sets `complete` to False when a file can't be read in full or time runs out."""
         needle = literal.encode("utf-8")
         found = []
         for path, folder in self.paths():
             if folder or path == skip or _in_claude_dir(path) or path.lower().endswith(_DOCS):
                 continue
-            if in_build_dir(path, skip):
+            if self.skipped(path, skip):
                 continue
             if scrub.is_secret_file(path):
                 continue

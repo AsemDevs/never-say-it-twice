@@ -251,6 +251,17 @@ class Branches(Base):
 
 
 class Anchors(Base):
+    def setUp(self):
+        super().setUp()
+        # the folders git ignores come from git: keep the machine's own config and excludes file out of it, so a
+        # global ignore listing build/ or dist/ can't change these results (slice 3's landing review, 8 Dec)
+        home = tempfile.mkdtemp(prefix="nsit-home-")
+        self.addCleanup(shutil.rmtree, home)
+        isolated = {"HOME": home, "XDG_CONFIG_HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        patcher = mock.patch.dict(os.environ, isolated)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_a_literal_in_its_own_file_is_found(self):
         self.write("shop/config.py", "LEGACY_ORDER_ROUTES = True\n")
         self.assertEqual(
@@ -318,6 +329,83 @@ class Anchors(Base):
         self.write("web/vendor/legacy_routes.py", "x = 1\n")
         self.assertEqual(
             expiry.check_anchor(self.root, "shop/legacy_routes.py"), ("moved", "web/vendor/legacy_routes.py")
+        )
+
+    def test_a_folder_git_ignores_at_any_depth_never_keeps_an_anchor_alive(self):
+        # the person, 8 Dec: a build folder below the top, like packages/web/dist, still counted as where an anchor
+        # moved. Any folder git ignores is skipped, at any depth, through any .gitignore
+        self.repo()
+        self.write(".gitignore", "dist/\n")
+        self.write("packages/api/.gitignore", "out/\n")
+        self.write("shop/config.py", "DEBUG = False\n")
+        self.write("packages/web/dist/bundle.js", "var LEGACY_ORDER_ROUTES = 1;\n")
+        self.write("packages/api/out/main.js", "var LEGACY_ORDER_ROUTES = 1;\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"), ("gone", "LEGACY_ORDER_ROUTES")
+        )
+        # a bare path: a namesake in an ignored folder isn't where the file went
+        self.write("packages/web/dist/legacy_routes.py", "x = 1\n")
+        self.assertEqual(expiry.check_anchor(self.root, "shop/legacy_routes.py"), ("gone", "shop/legacy_routes.py"))
+        # a folder git doesn't ignore, named like build output, is still code
+        self.write("packages/lib/build/config.py", "LEGACY_ORDER_ROUTES = True\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "shop/config.py::LEGACY_ORDER_ROUTES"),
+            ("moved", "packages/lib/build/config.py"),
+        )
+
+    def test_the_ignored_folder_list_never_fetches_in_a_partial_clone(self):
+        # slice 3's landing review, 8 Dec (an escape): in a sparse partial clone, `ls-files --exclude-standard` reads
+        # a skipped folder's .gitignore from its index blob, and a blob that isn't local is fetched from the remote.
+        # The plugin never reaches the network (§18)
+        source = os.path.join(self.root, "source")
+        os.makedirs(source)
+        git(source, "init", "-q")
+        git(source, "config", "uploadpack.allowFilter", "true")
+        for rel, text in (("shop/config.py", "DEBUG = False\n"), ("pkg/.gitignore", "dist/\n"), ("pkg/a.py", "x\n")):
+            path = os.path.join(source, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+        git(source, "add", "-A")
+        git(source, "commit", "-q", "-m", "one")
+        clone = os.path.join(self.root, "clone")
+        git(self.root, "clone", "-q", "--filter=blob:none", "--sparse", "file://" + source, clone)
+        git(clone, "sparse-checkout", "set", "shop")
+        os.makedirs(os.path.join(clone, "pkg", "dist"))
+        with open(os.path.join(clone, "pkg", "dist", "bundle.js"), "w", encoding="utf-8") as f:
+            f.write("var LEGACY_ORDER_ROUTES = 1;\n")
+        packs = os.path.join(clone, ".git", "objects", "pack")
+        before = sorted(os.listdir(packs))
+        expiry.Files(clone).ignored()
+        expiry.check_anchor(clone, "shop/config.py::LEGACY_ORDER_ROUTES")
+        self.assertEqual(sorted(os.listdir(packs)), before)  # nothing was fetched
+        # a git older than 2.44 ignores GIT_NO_LAZY_FETCH (simulated: removed), so the partial-clone skip alone
+        # must keep the list from being asked for
+        real = expiry._git_env
+
+        def older():
+            env = real()
+            env.pop("GIT_NO_LAZY_FETCH", None)
+            return env
+
+        with mock.patch.object(expiry, "_git_env", older):
+            self.assertEqual(expiry.Files(clone).ignored(), frozenset())
+            expiry.check_anchor(clone, "shop/config.py::LEGACY_ORDER_ROUTES")
+        self.assertEqual(sorted(os.listdir(packs)), before)
+
+    def test_the_ignored_folder_that_holds_the_anchors_own_file_is_still_searched(self):
+        self.repo()
+        self.write(".gitignore", "dist/\n")
+        self.write("packages/web/dist/rules.js", "var DEBUG = false;\n")
+        self.write("packages/web/dist/other.js", "var LEGACY_ORDER_ROUTES = 1;\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "packages/web/dist/rules.js::LEGACY_ORDER_ROUTES"),
+            ("moved", "packages/web/dist/other.js"),
+        )
+        self.write("packages/web/dist/sub/legacy_routes.py", "x = 1\n")
+        self.assertEqual(
+            expiry.check_anchor(self.root, "packages/web/dist/legacy_routes.py"),
+            ("moved", "packages/web/dist/sub/legacy_routes.py"),
         )
 
     def test_an_anchor_in_a_build_folder_still_moves_within_it(self):

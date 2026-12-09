@@ -71,6 +71,7 @@ try:
         proposals,
         scrub,
         shellwatch,
+        shellwrite,
         store,
         tags,
     )
@@ -211,6 +212,65 @@ def _against_rules(root, prompt):
     return restated, lines
 
 
+# A prompt's sentences, for where its time words are: the end ask needs them in the sentence its rule came from (the
+# person, 9 Dec: "for now just list which files set off the ask … only ask when the time words are about the rule").
+# A sentence ends at `.`, `!` or `?` before a space or the end, or at `;` or a line break: a dot inside a name
+# (`logger.debug`, `config.py`) doesn't end one, nor do "e.g." and "i.e.".
+_SENTENCE_END = re.compile(r"[.!?]+(?=\s|$)|[;\n]")
+_ABBREVIATIONS = re.compile(r"\b(?:e\.g|i\.e|vs|etc)\.", re.IGNORECASE)
+_MAX_SENTENCES = 60  # more, and the prompt asks as before (_lasts_sentences): a long prompt's middle can't be judged
+_MAX_SENTENCE = 1000  # characters read of one sentence, so the note stays small
+
+
+def _stems(text):
+    positive, negated = dedupe.words(text)
+    return positive | negated
+
+
+def _lasts_sentences(prompt):
+    """[{"lasts", "marks"}] for the prompt's sentences: whether it holds time words, and digests of its content words
+    without them (never the words: lessons._mark). None when the sentences can't tell which one the time words are
+    about, so the stop asks as before: time words alone in their piece ("For now; …"), or in a lead-in ending in `:`
+    ("Two rules for now:" before a list), more sentences than are kept, or time words past a sentence's read."""
+    out = []
+    text = _ABBREVIATIONS.sub(lambda m: m.group(0).replace(".", " "), prompt or "")
+    sentences = [s for s in _SENTENCE_END.split(text) if s.strip()]
+    if len(sentences) > _MAX_SENTENCES:
+        return None
+    for whole in sentences:
+        sentence = whole[:_MAX_SENTENCE]
+        time_words = nominate.lasts_words(whole)
+        if len(nominate.lasts_words(sentence)) != len(time_words):
+            return None
+        stems = _stems(sentence) - _stems(" ".join(time_words))
+        if time_words and (not stems or whole.rstrip().endswith(":")):
+            return None  # alone in its piece, or a lead-in to what follows ("Two rules for now:" before a list)
+        if stems:
+            out.append({"lasts": bool(time_words), "marks": sorted(lessons._mark([s]) for s in stems)})
+    return out
+
+
+def _lasts_about(note, text):
+    """Whether the prompt's time words are about the rule `text`. Only a prompt whose time words are all loose ones
+    ("for now") keeps its sentences; then the sentence sharing the most of the rule's content words must hold them (a
+    tie with one that does counts), and a rule sharing no word with any sentence isn't from this prompt. A prompt with
+    a condition word (until, while, …), or a note from before this, has no sentences and asks as before."""
+    sentences = note.get("lasts_sentences")
+    if not isinstance(sentences, list):
+        return True
+    rule = {lessons._mark([s]) for s in _stems(text)}
+    best, about = 0, False
+    for s in sentences:
+        if not isinstance(s, dict):
+            continue
+        n = len(rule & set(s.get("marks") or []))
+        if n > best:
+            best, about = n, s.get("lasts") is True
+        elif n == best and n and s.get("lasts") is True:
+            about = True
+    return about
+
+
 def on_prompt(payload):
     """Returns the context to print, or None."""
     prompt = payload.get("prompt")
@@ -230,9 +290,21 @@ def on_prompt(payload):
         "lasts": nominate.lasts(prompt),  # said how long a rule holds: a rule kept with no end gets one ask
     }
     # digests of the prompt's word runs, never its text: Stop checks which commands or rule ids the user named (job 4).
-    # For a prompt that mentions a secret they are taken from the scrubbed prompt, so no digest is of a secret the
-    # scrubber cuts (a short secret's digest could be guessed back), and naming commands or ids still works
-    note["prompt_marks"] = lessons.prompt_marks(scrub.scrub(prompt) if mentions else prompt)
+    # For a prompt that mentions a secret, or one the scrubber changes (a URL's credential, with no secret word), they
+    # are taken from the scrubbed prompt, so no digest is of a secret the scrubber cuts (a short secret's digest could
+    # be guessed back), and naming commands or ids still works; any other prompt's are as before
+    scrubbed = scrub.scrub(prompt)
+    note["prompt_marks"] = lessons.prompt_marks(scrubbed if mentions or scrubbed != prompt else prompt)
+    # which sentence loose time words are in (_lasts_about). Never for a prompt that mentions a secret, nor for one the
+    # scrubber would change: a digest of each part of a word (`correct-horse-battery-staple`), or of a password split
+    # out of a URL, would be readable with a word list; that prompt asks as before
+    sentences = (
+        _lasts_sentences(prompt)
+        if note["lasts"] and not mentions and not nominate.lasts_firm(prompt) and scrubbed == prompt
+        else None
+    )
+    if sentences is not None:
+        note["lasts_sentences"] = sentences
     about = []
     if note["nominated"]:
         try:
@@ -661,6 +733,15 @@ def _blocked(root, blocking, spared):
     return f"never-say-it-twice blocked this: {' '.join(parts)} {guards.override(*[b[0] for b in blocking])}{kept}"
 
 
+def _writes_into(parsed, tool, tool_input, root, payload):
+    """Whether a Bash call plainly writes into the files a path guard covers (shellwrite), read before the call. What
+    it can't read goes through to the check after the call (shellwatch)."""
+    command = tool_input.get("command")
+    if parsed[0] != "file" or tool != "Bash" or not isinstance(command, str):
+        return False
+    return shellwrite.writes_into(command, parsed[1], root, payload.get("cwd"))
+
+
 def _turn_id(payload):
     """This turn's prompt_id: the input's, else the prompt note's; None when neither is there."""
     pid = payload.get("prompt_id")
@@ -701,8 +782,10 @@ def on_pretool(payload):
         return reason
     session = payload.get("session_id")
     broken = []  # (rid, rule, check) for every guard this call breaks
+    allowed = set()  # rules whose grant this call used: the check after it doesn't tell their writes
     for rid, parsed in kept:
-        if not guards.matches(parsed, tool, tool_input, root):
+        breaks = guards.matches(parsed, tool, tool_input, root) or _writes_into(parsed, tool, tool_input, root, payload)
+        if not breaks:
             continue
         check = store.guard_check(root, rid)
         if check and not guards.adds_text(tool, tool_input, root, check):  # a check guard: only edits adding it
@@ -726,6 +809,7 @@ def on_pretool(payload):
             return _blocked(root, [b for b in broken if b[0] in missing], [r for r in rids if r not in missing])
         for rid in rids:
             log("PreToolUse", f"{rid}: its one allowed use went through")
+        allowed.update(rids)
     try:
         _mark_changed(payload, tool, root)
     except (Skip, OSError) as e:
@@ -736,7 +820,7 @@ def on_pretool(payload):
         log("PreToolUse", f"could not note the file this session changed ({e})")
     if tool == "Bash":
         try:
-            _list_guarded(payload, root, kept)
+            _list_guarded(payload, root, [(rid, p) for rid, p in kept if rid not in allowed])
         except (Skip, OSError) as e:
             log("PreToolUse", f"could not list the guarded folders before a shell call ({e})")
     return None
@@ -1347,7 +1431,13 @@ def on_stop(payload, event, kept=None):
             unguarded.append(r["id"])
         # judged on what was kept, so an anchor left off as the rule is kept still gets the ask
         no_end = not item.get("until") and item.get("anchor") is None and "lesson" not in item
-        end_ask = r["ok"] and no_end and note.get("lasts") is True and payload.get("stop_hook_active") is not True
+        end_ask = (
+            r["ok"]
+            and no_end
+            and note.get("lasts") is True
+            and _lasts_about(note, a["text"])
+            and payload.get("stop_hook_active") is not True
+        )
         # a rule kept for its file's folder is told once per rule and, after a block, only while this reply chain has
         # had no such line, so its answer is never told about again. With the end ask it goes inside that ask, which
         # then names the folder scope, so the one replace it asks for keeps the folder (one block never asks for two

@@ -4,7 +4,8 @@ whether a tool call breaks it.
 - `Bash(npm test*)`: a command guard. Each simple command in the call is matched on its own, `*` matching anything.
 - `Edit(shop/platform/**)`: a path guard. Edit, Write, MultiEdit and NotebookEdit all mean "any file-changing tool",
   so `Edit(...)` also catches a Write of a new file. The glob is project-relative, matched as `paths:` globs are.
-  A path guard doesn't look at Bash: a Bash call that changes a guarded file gets through.
+  Here a path guard doesn't look at Bash: a plain shell write that names the guarded files is refused by shellwrite,
+  and what that can't read is told after the call (shellwatch).
 
 The script matches guards itself: hook `if` filters are fixed in hooks.json and can't change as rules are learned.
 Best-effort against a call built to dodge them (`sh -c`, a subshell): those take intent, and blocks are for slips.

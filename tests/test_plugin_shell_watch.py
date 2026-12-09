@@ -1,7 +1,8 @@
-"""A shell write into a guarded folder (job 6): what changed in the guarded folder is checked after the shell call and
-Claude is told right then. The command text is never read for its targets: the guarded folders are listed before the
-call and compared after it. Claude is told what changed and asked to undo only what it wrote by hand: a generated
-file must not be deleted. A tag's `allow` is not read: it was dropped."""
+"""A shell write into a guarded folder (job 6). A plain write that names the folder is refused before the call
+(shellwrite), and a read never is. Whatever else changed in the guarded folder is checked after the shell call and
+Claude is told right then: the guarded folders are listed before the call and compared after it. Claude is told what
+changed and asked to undo only what it wrote by hand: a generated file must not be deleted. A tag's `allow` is not
+read: it was dropped."""
 
 from __future__ import annotations
 
@@ -76,10 +77,12 @@ class ShellWatch(Base):
         return json.loads(out)["hookSpecificOutput"]["additionalContext"]
 
     def test_a_file_made_with_mkdir_and_cat_is_told_right_then(self):
-        # the folder is blocked, and the migration is made through the shell
+        # the folder is blocked, and the migration is made through the shell, inside an `sh -c` the check before the
+        # call doesn't read (test_a_plain_shell_write_that_names_the_folder_is_refused_before_the_call)
         self.assertQuiet(self.keep())
         cmd = (
-            "mkdir -p prisma/migrations/20261208_add_users && cat > prisma/migrations/20261208_add_users/migration.sql"
+            "sh -c 'mkdir -p prisma/migrations/20261208_add_users && "
+            "cat > prisma/migrations/20261208_add_users/migration.sql'"
         )
         said = self.told(self.shell(cmd, self.migration))
         for part in ("r1", RULE, "prisma/migrations/20261208_add_users/migration.sql", "added"):
@@ -108,14 +111,15 @@ class ShellWatch(Base):
             with open(path, "a", encoding="utf-8") as f:
                 f.write("-- more\n")
 
-        said = self.told(self.shell("echo '-- more' >> prisma/migrations/1_init/migration.sql", append))
+        command = "sh -c \"echo '-- more' >> prisma/migrations/1_init/migration.sql\""
+        said = self.told(self.shell(command, append))
         line = "If the person wants it anyway, they can type `nsit allow r1` to let one use through."
         self.assertTrue(denied.endswith(line))
         self.assertTrue(said.endswith(line))
         self.assertIn(WHY, said)  # the rule's why too, as in the deny
         # typed, the redone append goes through quietly, as the Edit would
         self.prompt("nsit allow r1", prompt_id="p2")
-        self.assertQuiet(self.shell("echo '-- more' >> prisma/migrations/1_init/migration.sql", append))
+        self.assertQuiet(self.shell(command, append))
 
     def test_changed_and_removed_files_are_told(self):
         self.keep()
@@ -162,7 +166,7 @@ class ShellWatch(Base):
                 f.write("bbbb\n")
             os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns))
 
-        self.assertIn("changed", self.told(self.shell("cp -p x prisma/migrations/1_init/migration.sql", same_size)))
+        self.assertIn("changed", self.told(self.shell("sh restore.sh", same_size)))
 
     def test_a_link_made_under_the_guard_is_told(self):
         self.keep()
@@ -188,9 +192,7 @@ class ShellWatch(Base):
 
     def test_a_failed_command_that_still_wrote_is_told(self):
         self.keep()
-        self.assertIn(
-            "r1", self.told(self.shell("cat > prisma/migrations/x.sql; false", self.migration, "PostToolUseFailure"))
-        )
+        self.assertIn("r1", self.told(self.shell("sh gen.sh; false", self.migration, "PostToolUseFailure")))
 
     def test_a_call_that_changes_nothing_there_is_quiet(self):
         self.keep()
@@ -215,9 +217,9 @@ class ShellWatch(Base):
     def test_nsit_allow_lets_one_shell_write_through_quietly(self):
         self.keep()
         self.prompt("nsit allow r1", prompt_id="p2")
-        self.assertQuiet(self.shell("cat > prisma/migrations/x.sql", self.migration))
+        self.assertQuiet(self.shell("sh gen.sh", self.migration))
         self.assertNotIn("grants", json.dumps(self.state().get("grants") or {}).replace("{}", ""))
-        self.assertIn("r1", self.told(self.shell("cat > prisma/migrations/y.sql", lambda: self.migration("y.sql"))))
+        self.assertIn("r1", self.told(self.shell("sh gen.sh", lambda: self.migration("y.sql"))))
 
     def test_a_shell_write_spends_grants_only_when_every_guard_it_breaks_has_one(self):
         self.keep()
@@ -229,12 +231,22 @@ class ShellWatch(Base):
         self.stop("Done.\n" + tag, prompt_id="p2")
         self.assertEqual(self.state()["rules"]["r2"]["guard"], "Edit(prisma/**)")
         self.prompt("nsit allow r1", prompt_id="p3")
-        said = self.told(self.shell("cat > prisma/migrations/x.sql", self.migration))
+        # a write the check before the call can't read (a script), so the check after it is the one that tells
+        said = self.told(self.shell("sh gen.sh", self.migration))
         self.assertIn("r2", said)
         self.assertIn("r1", said)  # its grant isn't spent, so its write is told too
         self.assertIn("r1", self.state().get("grants") or {})
         self.prompt("nsit allow r2", prompt_id="p4")
-        self.assertQuiet(self.shell("cat > prisma/migrations/y.sql", lambda: self.migration("y.sql")))
+        self.assertQuiet(self.shell("sh gen.sh", lambda: self.migration("y.sql")))
+        self.assertEqual(self.state().get("grants") or {}, {})
+        # a plain write is refused before the call by the same rule: all or none, and a call that went through on
+        # every grant isn't told after it
+        self.prompt("nsit allow r1", prompt_id="p5")
+        reason = self.refused(self.pre("cat > prisma/migrations/z.sql <<'EOF'\nx\nEOF", use_id="toolu_z1"))
+        self.assertIn("rule r2", reason)
+        self.assertIn("r1", self.state().get("grants") or {})
+        self.prompt("nsit allow r2", prompt_id="p6")
+        self.assertQuiet(self.shell("cat > prisma/migrations/z.sql <<'EOF'\nx\nEOF", lambda: self.migration("z.sql")))
         self.assertEqual(self.state().get("grants") or {}, {})
 
     def test_no_path_guard_means_no_listing(self):
@@ -242,12 +254,229 @@ class ShellWatch(Base):
         sessions = os.path.join(self.data, "sessions")
         self.assertEqual([n for n in os.listdir(sessions) if ".shell-" in n] if os.path.isdir(sessions) else [], [])
 
+    def pre(self, command, cwd=None, use_id="toolu_pre"):
+        """A Bash call's PreToolUse alone: (code, out, err)."""
+        payload = {
+            "session_id": "s1",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+            "tool_use_id": use_id,
+            "cwd": cwd or self.project,
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "dontAsk",
+        }
+        return self.hook("PreToolUse", payload)
+
+    def refused(self, result):
+        code, out, _ = result
+        self.assertEqual(code, 0)
+        self.assertTrue(out, "the call went through")
+        d = json.loads(out)["hookSpecificOutput"]
+        self.assertEqual(d["permissionDecision"], "deny")
+        return d["permissionDecisionReason"]
+
+    def test_a_plain_shell_write_that_names_the_folder_is_refused_before_the_call(self):
+        # the person, 8 Dec: Claude went around Edit(prisma/migrations/**) with mkdir and cat > in the shell, and was
+        # told only after the file existed. A plain write that names the guarded folder is refused before the call
+        self.keep()
+        self.migration("1_init/migration.sql")
+        for command in (
+            "mkdir -p prisma/migrations/20261208_add_users",
+            "mkdir -p prisma/migrations/20261208_add_users && cat > prisma/migrations/20261208_add_users/migration.sql",
+            "cat > prisma/migrations/2_users/migration.sql <<'EOF'\nCREATE TABLE users (id int);\nEOF",
+            "mkdir -p prisma/migrations/2_users\ncat > prisma/migrations/2_users/migration.sql << EOF\nx\nEOF",
+            "echo '-- more' >> prisma/migrations/1_init/migration.sql",
+            "printf x > ./prisma/migrations/a.sql",
+            f"cat x > {self.project}/prisma/migrations/a.sql",
+            'echo "$SQL" > prisma/migrations/a.sql',
+            "cat > prisma/migrations/$NAME/migration.sql <<EOF\nx\nEOF",
+            "touch prisma/migrations/1_init/migration.sql",
+            "rm -rf prisma/migrations/1_init",
+            "rm -rf prisma/migrations",
+            "mv prisma/migrations/1_init /tmp/old",
+            "cp /tmp/m.sql prisma/migrations/1_init/migration.sql",
+            "cp -t prisma/migrations/1_init /tmp/m.sql",
+            "ln -s /tmp/m.sql prisma/migrations/a.sql",
+            "tee prisma/migrations/a.sql < /tmp/m.sql",
+            "cat /tmp/m.sql | tee -a prisma/migrations/1_init/migration.sql",
+            "sed -i '' 's/int/bigint/' prisma/migrations/1_init/migration.sql",
+            "git checkout -- prisma/migrations/1_init/migration.sql",
+            "find prisma/migrations -name '*.sql' -delete",
+            "find prisma/migrations -name '*.sql' -exec rm {} +",
+            "ls prisma/migrations | xargs rm",
+            "rm prisma/migrations/{1_init,2_users}/migration.sql",
+            "npm run build && echo x > prisma/migrations/a.sql",
+            # review, round 1: the forms next to the reads that now go through
+            "git clean -f prisma/migrations",
+            "git clean -fd prisma/migrations",
+            "git rm prisma/migrations/1_init/migration.sql",
+            "git restore prisma/migrations/1_init/migration.sql",
+            "git restore --staged --worktree prisma/migrations/1_init/migration.sql",
+            "cp -t prisma/migrations/1_init /tmp/m.sql",
+            "perl -pi -e 's/int/bigint/' prisma/migrations/1_init/migration.sql",
+            "sed -Ei 's/int/bigint/' prisma/migrations/1_init/migration.sql",
+            "touch -r /tmp/x prisma/migrations/1_init/migration.sql",
+            "ls /tmp/new | xargs -I{} touch prisma/migrations/{}",
+            "xargs " * 1200 + "rm prisma/migrations/1_init/migration.sql",
+        ):
+            with self.subTest(command=command):
+                reason = self.refused(self.pre(command))
+                for part in ("r1", RULE, "`nsit allow r1`"):
+                    self.assertIn(part, reason)
+        # from a subfolder, a relative path is read from there
+        sub = os.path.join(self.project, "prisma")
+        self.refused(self.pre("touch migrations/x.sql", cwd=sub))
+
+    def test_a_read_of_the_guarded_folder_is_never_refused(self):
+        self.keep()
+        self.migration("1_init/migration.sql")
+        for command in (
+            "ls prisma/migrations",
+            "cat prisma/migrations/1_init/migration.sql",
+            "cat prisma/migrations/1_init/migration.sql > /tmp/copy.sql",
+            "cp prisma/migrations/1_init/migration.sql /tmp/",
+            "cp -r prisma/migrations backup/",
+            "grep -rn 'a > b' prisma/migrations",
+            'grep "$PAT" prisma/migrations/*/migration.sql',
+            "rg CREATE prisma/migrations",
+            "sed -n 1p prisma/migrations/1_init/migration.sql",
+            "diff prisma/migrations/1_init/migration.sql /tmp/x.sql",
+            "wc -l prisma/migrations/*/migration.sql",
+            "git diff -- prisma/migrations",
+            "git add prisma/migrations && git commit -m 'rm prisma/migrations/x'",
+            "ls prisma/migrations 2>/dev/null | wc -l",
+            "find prisma/migrations -name '*.sql'",
+            "find prisma/migrations -name '*.sql' -exec cat {} +",
+            "tar czf /tmp/m.tgz prisma/migrations",
+            "echo prisma/migrations/x > /tmp/list.txt",
+            "cat <<'EOF' > /tmp/notes.txt\nrm -rf prisma/migrations\nEOF",
+            "npx prisma migrate dev --name add_users",
+            "touch prisma/schema.prisma",
+            "mkdir -p prisma/seed",
+            "rm -rf prisma/migrations-old",
+            "cd /tmp && touch prisma/migrations/x.sql",
+            # review, round 1: a dry run, the index only, an option's value, a reference file, xargs' own target
+            "git clean -n prisma/migrations",
+            "git clean --dry-run -d prisma/migrations",
+            "git clean -nd prisma/migrations",
+            "git rm --cached prisma/migrations/1_init/migration.sql",
+            "git restore --staged prisma/migrations/1_init/migration.sql",
+            "git restore -S prisma/migrations/1_init/migration.sql",
+            "cp -t /tmp/backup prisma/migrations/1_init/migration.sql",
+            "perl -Mwarnings -ne 'print' prisma/migrations/1_init/migration.sql",
+            "sed -ne 's/i/x/p' prisma/migrations/1_init/migration.sql",
+            "touch -r prisma/migrations/1_init/migration.sql /tmp/x",
+            "ls prisma/migrations | xargs -I{} touch /tmp/seen/{}",
+            (
+                "BODY=$(cat <<'EOF'\nSteps:\n1) add the migration\n\n> prisma/migrations/2024_x/migration.sql holds"
+                ' it\nEOF\n)\ngh pr create --body "$BODY"'
+            ),
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pre(command))
+
+    def test_round_2_a_branch_an_options_value_or_a_wrapper_is_read_as_the_shell_and_git_do(self):
+        # slice 3's landing review, 8 Dec: `git checkout` read every word as a path, so a branch named like the
+        # folder, or `main` from inside it, was refused; `rsync -t` and `cp -rt` were misread; `if` and `sudo -u` hid
+        # a write
+        self.keep()
+        self.migration("1_init/migration.sql")
+        inside = os.path.join(self.project, "prisma", "migrations")
+        for command, cwd in (
+            ("git checkout -b prisma/migrations/add-users", None),
+            ("git checkout -B prisma/migrations/add-users origin/main", None),
+            ("git checkout --orphan prisma/migrations/fresh", None),
+            ("git checkout prisma/migrations/add-users", None),
+            ("git checkout main", inside),
+            ("git checkout -", inside),
+            ("git restore --source prisma/migrations/old README.md", None),
+            ("rsync -t prisma/migrations/1_init/migration.sql /tmp/b/", None),
+            ("cp -rt /tmp/backup prisma/migrations/1_init", None),
+            ("if grep -q users prisma/migrations/1_init/migration.sql; then echo yes; fi", None),
+            ("sudo -u deploy cat prisma/migrations/1_init/migration.sql", None),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertQuiet(self.pre(command, cwd=cwd))
+        for command in (
+            "git checkout -- prisma/migrations/1_init/migration.sql",
+            "git checkout HEAD~1 -- prisma/migrations/1_init/migration.sql",
+            "git checkout prisma/migrations/1_init/migration.sql",
+            "git checkout HEAD~1 prisma/migrations/1_init",
+            "git restore --source HEAD~1 prisma/migrations/1_init/migration.sql",
+            "rsync -t -r /tmp/b/ prisma/migrations/",
+            "cp -rt prisma/migrations/1_init /tmp/m.sql",
+            "if rm -rf prisma/migrations/1_init; then echo gone; fi",
+            "while rm prisma/migrations/1_init/migration.sql; do :; done",
+            "until touch prisma/migrations/x.sql; do :; done",
+            "sudo -u deploy rm prisma/migrations/1_init/migration.sql",
+            "nice -n 5 rm prisma/migrations/1_init/migration.sql",
+        ):
+            with self.subTest(command=command):
+                self.refused(self.pre(command))
+
+    def test_round_3_checkout_reads_paths_after_its_first_word_and_globs(self):
+        # the round 2 fix check, 8 Dec: `git checkout` without `--` took a word as a path only when it was on disk, so
+        # a glob, or a file the commit holds but the folder doesn't, went through. Every word after the first plain
+        # one is a path, and a word holding a glob is one (a branch name can't hold `*`, `?`, `[` or `{`)
+        self.keep()
+        self.migration("1_init/migration.sql")
+        inside = os.path.join(self.project, "prisma", "migrations")
+        for command in (
+            "git checkout prisma/migrations/*/migration.sql",
+            "git checkout 'prisma/migrations/*.sql'",
+            "git checkout prisma/migrations/{1_init,2_users}/migration.sql",
+            "git checkout prisma/migrations/1_init/migration.sq?",
+            "git checkout HEAD prisma/migrations/2_users/migration.sql",
+            "git checkout HEAD~1 prisma/migrations/2_users",
+            "git checkout main README.md prisma/migrations/gone.sql",
+        ):
+            with self.subTest(command=command):
+                self.refused(self.pre(command))
+        for command, cwd in (
+            ("git checkout prisma/migrations/add-users", None),
+            ("git checkout -b prisma/migrations/add-users origin/main", None),
+            ("git checkout main", inside),
+            ("git checkout main", None),
+            ("git checkout HEAD~1 README.md", None),
+        ):
+            with self.subTest(command=command, cwd=cwd):
+                self.assertQuiet(self.pre(command, cwd=cwd))
+
+    def test_round_3_clean_skips_the_value_of_its_exclude_option(self):
+        # the round 2 fix check, 8 Dec: `git clean -e <pattern>` read the pattern as a path to clean, so keeping the
+        # guarded folder out of a clean was refused
+        self.keep()
+        self.migration("1_init/migration.sql")
+        for command in (
+            "git clean -fdx -e prisma/migrations",
+            "git clean -fd --exclude prisma/migrations/1_init",
+            "git clean -fdx -e 'prisma/migrations/*' build",
+            "git clean -fdx --exclude=prisma/migrations",
+        ):
+            with self.subTest(command=command):
+                self.assertQuiet(self.pre(command))
+        for command in (
+            "git clean -f -e '*.tmp' prisma/migrations",
+            "git clean -fd --exclude build prisma/migrations/1_init",
+        ):
+            with self.subTest(command=command):
+                self.refused(self.pre(command))
+
+    def test_nsit_allow_lets_one_refused_shell_write_through_and_it_is_not_told(self):
+        self.keep()
+        command = "cat > prisma/migrations/x.sql <<'EOF'\nx\nEOF"
+        self.refused(self.pre(command))
+        self.prompt("nsit allow r1", prompt_id="p2")
+        # allowed before the call, its write is not told after it, and no second grant is looked for
+        self.assertQuiet(self.shell(command, self.migration))
+        self.assertIn("r1", self.refused(self.pre(command, use_id="toolu_again")))
+
     def test_a_listing_left_by_a_call_that_never_finished_is_removed_next_turn(self):
         self.keep()
         payload = {
             "session_id": "s1",
             "tool_name": "Bash",
-            "tool_input": {"command": "cat > prisma/migrations/x.sql"},
+            "tool_input": {"command": "sh gen.sh"},
             "tool_use_id": "toolu_denied",
             "cwd": self.project,
             "hook_event_name": "PreToolUse",

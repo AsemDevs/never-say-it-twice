@@ -41,18 +41,75 @@ _MAX_EXPANSIONS = 64
 # so brace expansion passes it by, and it is turned back after
 _MARK = str.maketrans({"{": "", "}": "", ",": ""})
 _UNMARK = str.maketrans({"": "{", "": "}", "": ","})
+# in a lenient read, what a `$…` or backtick expansion gives: unknown text
+UNKNOWN = ""
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|[0-9@*#?$!-]")
+_DELIMITER = re.compile(r"""(?:[^\s;&|<>()'"\\]|'[^']*'|"[^"]*"|\\.)+""")
 
 
-def _split(command):
+def _closing(command, i, opening, closing):
+    """The index just past the `closing` that matches the `opening` at i, counting nested pairs outside quotes; the
+    end of the command when there is none. None when a here-document is inside, whose text this doesn't follow (a
+    `)` in it would end the count early)."""
+    depth, n = 0, len(command)
+    while i < n:
+        c = command[i]
+        if c == "'":
+            end = command.find("'", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        if c == '"':
+            i += 1
+            while i < n and command[i] != '"':
+                i += 2 if command[i] == "\\" else 1
+            i += 1
+            continue
+        if c == "\\":
+            i += 2
+            continue
+        if command.startswith("<<", i):
+            return None
+        if c == opening:
+            depth += 1
+        elif c == closing:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _dollar(command, i, in_double):
+    """A lenient read of the `$` at i: (the index past its expansion, None) for an expansion, which gives unknown
+    text; (i + 1, "$") for a plain `$`; (i + 1, "") for the `$` of `$'…'` or `$"…"`, read as the quote it opens; (None, None) when its end can't be found (_closing)."""
+    nxt = command[i + 1 : i + 2]
+    if nxt == "(":
+        return _closing(command, i + 1, "(", ")"), None
+    if nxt == "{":
+        return _closing(command, i + 1, "{", "}"), None
+    if nxt in ("'", '"') and not in_double:
+        return i + 1, ""
+    m = _NAME.match(command, i + 1)
+    if m:
+        return m.end(), None
+    return i + 1, "$"
+
+
+def _split(command, lenient=False):
     """[pipeline, …], each [stage, …], each (words, targets): the command as the shell splits it at `&&`,
     `||`, `;` and `|` outside quotes. `targets` are the files a stage's redirects write to, kept apart from its
     words (a redirect to /dev/null or to another stream isn't one; a redirect with no file after it is ""). None when
-    it holds what this reader doesn't follow."""
-    if any(c in command for c in _REFUSED):
+    it holds what this reader doesn't follow.
+
+    `lenient` reads more, for a check that lets through what it can't read: a line break, `&`, `;;` and parentheses
+    split too; a here-document's text is skipped; a comment is dropped; a `$…` or backtick expansion is UNKNOWN text
+    in its word; `$'…'` is a quote; `&>` and `<>` write to their file."""
+    if not lenient and any(c in command for c in _REFUSED):
         return None
     pipelines, stages, words, targets = [], [], [], []
     word, quoted, target = [], False, False
     quote, i, n = None, 0, len(command)
+    heredocs = []  # (delimiter, tabs stripped) waiting for the end of the line
 
     def end_word():
         nonlocal word, quoted, target
@@ -81,6 +138,35 @@ def _split(command):
 
     while i < n:
         c = command[i]
+        if lenient and quote != "'" and c in "$`":
+            if c == "`":
+                end = command.find("`", i + 1)
+                if end < 0:
+                    return None
+                i = end + 1
+                word.append(UNKNOWN)
+                continue
+            i, plain = _dollar(command, i, quote == '"')
+            if i is None:
+                return None
+            if plain is None:
+                word.append(UNKNOWN)
+            else:
+                word.append(plain)
+            continue
+        if lenient and not quote and c == "\n":
+            end_pipeline()
+            i += 1
+            for delimiter, tabs in heredocs:  # the here-documents' text, up to each one's closing line
+                while i < n:
+                    end = command.find("\n", i)
+                    end = n if end < 0 else end
+                    line = command[i:end]
+                    i = end + 1
+                    if (line.lstrip("\t") if tabs else line) == delimiter:
+                        break
+            heredocs = []
+            continue
         if quote:
             if c == quote:
                 quote = None
@@ -93,18 +179,48 @@ def _split(command):
             quote, quoted = c, True
         elif c == "\\":
             if i + 1 >= n:
+                if lenient:
+                    break
                 return None
             i += 1
-            word.append(command[i].translate(_MARK))
-        elif c in " \t":
+            if not (lenient and command[i] == "\n"):  # a line continued: nothing
+                word.append(command[i].translate(_MARK))
+        elif c in " \t" or (lenient and c == "\r"):
             end_word()
         elif c == "#" and not word and not quoted:
-            return None  # a comment: the shell drops the rest, this reader wouldn't
+            if not lenient:
+                return None  # a comment: the shell drops the rest, this reader wouldn't
+            end = command.find("\n", i)
+            i = n if end < 0 else end
+            continue
         elif c in "()":
-            return None
+            if not lenient:
+                return None
+            end_pipeline()
         elif c == "<":
-            if command[i + 1 : i + 2] in ("<", ">"):
+            two = command[i + 1 : i + 2]
+            if two in ("<", ">") and not lenient:
                 return None  # a here-document, or a file opened to read and write
+            if two == ">":  # <>: opened to read and write
+                end_word()
+                target = True
+                i += 2
+                continue
+            if two == "<" and command[i + 2 : i + 3] != "<":  # a here-document: its text is skipped at the line end
+                end_word()
+                j = i + 2
+                tabs = command[j : j + 1] == "-"
+                j += tabs
+                while command[j : j + 1] in (" ", "\t"):
+                    j += 1
+                m = _DELIMITER.match(command, j)
+                if not m:
+                    return None
+                heredocs.append((re.sub(r"""['"\\]""", "", m.group(0)), tabs))
+                i = m.end()
+                continue
+            if two == "<":  # <<<: a here-string, read from
+                i += 2
             end_word()  # what follows is read from, which changes nothing
         elif c == ">":
             if word and "".join(word).isdigit() and not quoted:
@@ -124,21 +240,32 @@ def _split(command):
             i = j
             continue
         elif c == "&":
-            if command[i + 1 : i + 2] != "&":
+            nxt = command[i + 1 : i + 2]
+            if lenient and nxt == ">":  # &> and &>>: both streams to a file
+                end_word()
+                i += 3 if command[i + 2 : i + 3] == ">" else 2
+                target = True
+                continue
+            if nxt != "&" and not lenient:
                 return None
-            i += 1
-            end_pipeline()
+            i += nxt == "&"
+            end_pipeline()  # && or, lenient, a command sent to the background
         elif c == "|":
             if command[i + 1 : i + 2] == "&":
-                return None
-            if command[i + 1 : i + 2] == "|":
+                if not lenient:
+                    return None
+                i += 1
+                end_stage()
+            elif command[i + 1 : i + 2] == "|":
                 i += 1
                 end_pipeline()
             else:
                 end_stage()
         elif c == ";":
             if command[i + 1 : i + 2] == ";":
-                return None
+                if not lenient:
+                    return None
+                i += 1
             end_pipeline()
         else:
             word.append(c)

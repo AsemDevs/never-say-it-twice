@@ -171,8 +171,12 @@ _PRIVATE_KEY = re.compile(
 )
 # Matched on `//user:pass@` alone, with no scheme part: any scheme keeps its password out (`oracle+cx_oracle://`, one
 # of any length), so does a URL with none, and a scan starts only at `//`, which keeps it linear on a long word.
-# The user may be empty (`redis://:password@host`).
-_URL_CREDENTIALS = re.compile(r"/{2}[^/\s:@]*:[^/\s@]+@")
+# The user may be empty (`redis://:password@host`), and the password may be missing: a token alone in the user part
+# goes too (`https://<token>@github.com/…`), so every user part before an `@` does (`ssh://git@…` loses `git`). One
+# with no `:` stops at `?`, `#` or `,`, which no user part holds (`https://example.com?ref=ops@example.com` stays); a
+# password may hold them, so the `user:password` form reads as before, now with the password possibly empty (a key as
+# the user, `https://<key>:@api…`, basic auth's usual form for one).
+_URL_CREDENTIALS = re.compile(r"/{2}(?:[^/\s:@]*:[^/\s@]*|[^/\s:@?#,]+)@")
 _BEARER = re.compile(r"\b(bearer\s+)[A-Za-z0-9._~+/-]{16,}=*", re.IGNORECASE)
 # Basic auth: base64 that holds a digit, `+`, `/` or `=`, so "basic configuration" stays.
 _BASIC = re.compile(r"\b(basic\s+)(?=[A-Za-z0-9+/]*[0-9+/=])[A-Za-z0-9+/]{12,}={0,2}", re.IGNORECASE)
@@ -346,7 +350,10 @@ def _drop_named_values(text):
         elif _ends_secret(name):
             short = _SHORT_VALUE.match(text, m.end())
             core = short and _short_core(short.group(0))
-            if core and _short_secret(core, m.group(2) == "="):
+            # a spaced `=` after an env-style name reads as tight (`DB_PASSWORD = letmein`): a lower-case name with
+            # one is code (`const token = await …`)
+            tight = m.group(2) == "=" or (m.group(2).strip(" \t") == "=" and name.isupper())
+            if core and _short_secret(core, tight):
                 out.append(text[pos : m.end()] + REDACTED)
                 pos = scan = m.end() + len(core)
     out.append(text[pos:])

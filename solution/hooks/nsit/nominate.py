@@ -100,6 +100,21 @@ def lasts(prompt):
     return bool(prompt) and bool(_LASTS.search(prompt))
 
 
+def lasts_words(text):
+    """The words about how long something holds in `text`, as written ("for now", "until")."""
+    return [m.group(0) for m in _LASTS.finditer(text or "")]
+
+
+# Loose time words can be about the task as well as a rule ("for now just list which files"); the others name a
+# condition, which only a rule has ("that holds while OLD_LOG is set").
+_LOOSE = frozenset(["for now", "for the time being", "in the meantime"])
+
+
+def lasts_firm(text):
+    """True when `text` has time words that name a condition (until, while, once, …), not only loose ones."""
+    return any(" ".join(w.lower().split()) not in _LOOSE for w in lasts_words(text))
+
+
 def no_end_ask(rid, dropped=None, widened=None):
     """The Stop hook's one ask when a rule was kept with no until or anchor from a
     message that said how long it holds: nothing would ever end it. `dropped` is why its anchor was left off.

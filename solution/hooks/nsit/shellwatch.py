@@ -1,7 +1,8 @@
 """A shell write into a guarded folder: what changed in the guarded folder is checked after the shell call, and
-Claude is told right then. Reading a command for the files it writes proved unreliable, so the command is never read
-for its targets: before a Bash call the files under each path guard are listed (size, modification and status-change
-times, with digests standing for their names on disk), and after it they are listed again and compared. A check
+Claude is told right then. This is the backstop for what the check before the call (shellwrite) can't read or doesn't
+list, so it doesn't read the command: before a Bash call the files under each path guard are listed (size,
+modification and status-change times, with digests standing for their names on disk), and after it they are listed
+again and compared. A check
 guard (`check="print("`) is broken only by an edit that adds its text, which a listing can't see, so it isn't
 watched.
 

@@ -1105,6 +1105,82 @@ class KnownGaps(unittest.TestCase):
                 self.assertEqual(scrub.scrub(text), text)
 
 
+class UrlUsersAndEnvStyleNames(unittest.TestCase):
+    """Two secrets the person found kept (9 Dec): a token alone before a URL's `@`, and a short word after an
+    env-style name and a spaced `=`. A database client's `-p`, asked for in the same unit, is parked (DECISIONS §15)."""
+
+    def test_the_user_part_of_a_url_is_dropped_without_a_colon(self):
+        r = scrub.REDACTED
+        for text, out in [
+            ("https://abc123456789xyz@github.com/org/repo.git", "https://" + r + "@github.com/org/repo.git"),
+            ("git clone https://ghp_" + "x" * 8 + "@github.com/o/r", "git clone https://" + r + "@github.com/o/r"),
+            ("ssh://git@github.com/org/repo.git", "ssh://" + r + "@github.com/org/repo.git"),
+            ("//deploy@example.com/x", "//" + r + "@example.com/x"),
+            # a key as the user with an empty password (basic auth's usual form for an API key; the review's bug)
+            ("https://abc123456789xyz:@github.com/org/repo.git", "https://" + r + "@github.com/org/repo.git"),
+            (
+                "curl https://k7Hq2Zp9Xw4:@api.example.com/v1/charges",
+                "curl https://" + r + "@api.example.com/v1/charges",
+            ),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_the_parked_client_p_is_still_kept(self):
+        # pinned known limits (DECISIONS §15): the parked `-p` pass would change these
+        for text in [
+            "mysql -u root -phunter2 shop",
+            "sshpass -p hunter2 ssh deploy@host",
+            "mysql --password letmein db",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_the_user_password_form_reads_as_before(self):
+        # a password may hold `?`, `#` or `,`, which stop a user part with no `:`
+        r = scrub.REDACTED
+        for text, out in [
+            ("redis://:pa,ss#1@localhost:6379/0", "redis://" + r + "@localhost:6379/0"),
+            # built in two parts so the repo's own secret check (./check) doesn't read the test as a secret
+            ("https://user:" + "pa?ss@host/x", "https://" + r + "@host/x"),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_an_at_sign_after_the_host_is_not_a_user(self):
+        for text in [
+            "https://example.com/@user/post",
+            "https://medium.com/@someone",
+            "see deploy@host.example",
+            "https://example.com?ref=ops@example.com",
+            "https://example.com#ops@example.com",
+            "https://a.example,ops@b.example",
+            "https://cdn.jsdelivr.net/npm/react@18.3.1",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+    def test_an_env_style_name_with_a_spaced_equals_drops_a_short_word(self):
+        r = scrub.REDACTED
+        for text, out in [
+            ("DB_PASSWORD = letmein", "DB_PASSWORD = " + r),
+            ("REDIS_PASS = hunter", "REDIS_PASS = " + r),
+            ("export DB_PASSWORD = letmein", "export DB_PASSWORD = " + r),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), out)
+
+    def test_code_with_a_spaced_equals_after_a_lower_case_name_keeps_its_words(self):
+        for text in [
+            "const token = await getToken(user)",
+            "password = None",
+            "DB_PASSWORD = None",
+            "DbPassword = letmein",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(scrub.scrub(text), text)
+
+
 class KeytoolPasswords(unittest.TestCase):
     """keytool's password flags drop their values: keytool's own password flags only, in any case, as keytool reads
     them."""
