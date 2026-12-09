@@ -74,7 +74,7 @@ class WideScope(Base):
         self.assertEqual(entry["scope"], ["app/payments/**"])
 
     def test_the_ask_offers_the_task_form_for_a_kind_of_work(self):
-        # Job 3 scope b: Claude can answer "a kind of work, not a folder" and still keep the folder rule when the ask
+        # Claude can answer "a kind of work, not a folder" and still keep the folder rule when the ask
         # offers only a narrower folder or the whole one, so the ask offers the task form too
         reason = self.keep("app/**", "app/payments/charge.py")
         self.assertIn('<nsit replace="r1" task="', reason)

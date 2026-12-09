@@ -137,9 +137,10 @@ class Dedupe(Project):
         self.assertIn("· replaces: CLAUDE.md line 4", self.read(".claude/rules/nsit/shop.md"))
 
     def test_known_limit_some_wordings_of_a_reversal_are_kept_beside_the_line(self):
-        # a known limit: a check on negations sent proposals to unrelated lines, so it was undone (README, Known
-        # limits). A rule that negates a word the line says is never its copy ("…, never npm test" against "Run
-        # npm test"), so these reversals are kept, still with no proposal to remove the line
+        # a known limit: a check on negations sent proposals to unrelated lines, so it was undone (DECISIONS §16,
+        # the refused wordings of a reversal). A rule that negates a word the line says is never its copy
+        # ("…, never npm test" against "Run npm test"), so these reversals are kept, still with no proposal to remove
+        # the line
         self.claude_md("# shop\n\n- Python 3.8+.\n- Log with print() so messages show up in the container output.\n")
         r = self.add(item("Don't log using a print() call; use the logging module", scope=("shop/**",)))[0]
         self.assertTrue(r["ok"], r["reason"])

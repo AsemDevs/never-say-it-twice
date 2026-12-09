@@ -1,5 +1,5 @@
 """A command piped into tail, head or grep is judged by its output, so a failure the pipe hid is still learned (the
-person's call, 9 Dec: "in a long run sonnet ran npm run test:unit 2>&1 | tail -30, it failed, then npm test worked,
+person's call: "in a long run sonnet ran npm run test:unit 2>&1 | tail -30, it failed, then npm test worked,
 but no lesson was kept because the pipe made the call exit 0. when a command is piped into tail, head or grep, judge
 the first command by its output, like Missing script or npm ERR, so the pair is still learned. no lesson from a pipe
 that really worked")."""
@@ -21,7 +21,7 @@ NEW_NPM = (
     "npm error   npm run\nnpm error A complete log of this run can be found in: /home/u/.npm/_logs/x-debug-0.log\n"
 )
 PASSED = "> app@1.0.0 test\n> jest\n\nPASS src/a.test.js\nTest Suites: 3 passed, 3 total\nTests:       9 passed\n"
-# the long run's s04b (Sonnet, main a776962): `npm test 2>&1 | tail -30` passed under node --test's spec reporter
+# a long Sonnet run: `npm test 2>&1 | tail -30` passed under node --test's spec reporter
 NODE_PASSED = (
     "> app@1.0.0 test\n> tsx --test lib/a.test.ts\n\n✔ saves a new address (1.0ms)\n✔ retries (0.2ms)\n"
     "ℹ tests 11\nℹ suites 0\nℹ pass 11\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 122.5"
@@ -40,7 +40,7 @@ class PipeFailure(Base):
             return json.load(f)
 
     def bash(self, command, stdout, use_id):
-        # the PostToolUse payload as s04b's stream shows it: the pipe exits 0, so PostToolUseFailure never fires
+        # the PostToolUse payload as that run's stream shows it: the pipe exits 0, so PostToolUseFailure never fires
         payload = {
             "session_id": "s1",
             "cwd": self.project,
@@ -66,7 +66,7 @@ class PipeFailure(Base):
         return list(self.state()["rules"].values())
 
     def test_the_long_runs_calls_make_a_lesson_with_a_tag(self):
-        # s04b's two calls as they ran, both piped into tail; worked is `npm test`, not the pipe
+        # that run's two calls as they ran, both piped into tail; worked is `npm test`, not the pipe
         (entry,) = self.run_pair(" 2>&1 | tail -30", NEW_NPM)
         self.assertEqual(entry.get("lesson"), {"failed": FAILED, "worked": WORKED})
 
@@ -149,13 +149,13 @@ class ReadPiped(Base):
                 self.assertEqual(lessons.read_call(command, out, True), [])
 
     def test_a_command_not_found_for_its_own_program_still_counts(self):
-        # bash's wording, and zsh's, the default on macOS (the third round, 9 Dec)
+        # bash's wording, and zsh's, the default on macOS (the third round)
         for out in ("bash: vitestx: command not found\n", "(eval):1: command not found: vitestx\n"):
             with self.subTest(out=out):
                 self.assertEqual(lessons.read_call("vitestx run | head -5", out, True), [("vitestx run", 1)])
 
     def test_an_npm_line_that_any_failing_script_prints_is_no_did_not_run(self):
-        # the third round, 9 Dec: npm 6 and workspace runs print these for a test that failed on the code
+        # the third round: npm 6 and workspace runs print these for a test that failed on the code
         for out in (
             "npm ERR! code ELIFECYCLE\nnpm ERR! errno 1\nnpm ERR! app@1.0.0 test: `jest`\n",
             "npm error Lifecycle script `test` failed with error:\nnpm error code 1\n",

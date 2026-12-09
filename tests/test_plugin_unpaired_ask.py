@@ -1,7 +1,7 @@
 """A failure and a different command that worked after it, in a turn that tried no tag, get one Stop ask for the
-lesson (the person's call, 9 Dec: "yes ask after unpaired failure", lifting the 8 Dec parking).
+lesson (the person's call: "yes ask after unpaired failure", lifting an earlier parking).
 
-The long run's s04b (Sonnet, main a776962): `npm run test:unit 2>&1 | tail -30` printed "Missing script", then
+In a long Sonnet run, `npm run test:unit 2>&1 | tail -30` printed "Missing script", then
 `npm test 2>&1 | tail -30` passed, and the reply had no tag. The Stop hook only logged "no tag in a nominated turn and
 none tried; not asked", and the next session would run `npm run test:unit` again."""
 
@@ -102,7 +102,7 @@ class UnpairedAsk(Base):
         self.assertIsNone(self.block(self.stop("Fixed; all 12 pass.")))
 
     def test_a_command_not_found_then_another_that_worked_is_asked(self):
-        # bash's wording, and zsh's, the default on macOS (the third round, 9 Dec), as Claude Code passes it
+        # bash's wording, and zsh's, the default on macOS (the third round), as Claude Code passes it
         for error in (
             "Exit code 127\nbash: vitestx: command not found",
             "Exit code 127\n(eval):1: command not found: vitestx",
@@ -118,7 +118,7 @@ class UnpairedAsk(Base):
                 self.assertIn("`vitestx run`", reason)
 
     def test_no_ask_when_npm_only_says_a_script_failed(self):
-        # the third round, 9 Dec: npm 6 and workspace runs print npm error lines for a test that failed on the code
+        # the third round: npm 6 and workspace runs print npm error lines for a test that failed on the code
         for error in (
             "Exit code 1\nnpm ERR! code ELIFECYCLE\nnpm ERR! errno 1\nnpm ERR! app@1.0.0 test: `jest`",
             "Exit code 1\nnpm error Lifecycle script `test` failed with error:\nnpm error code 1",

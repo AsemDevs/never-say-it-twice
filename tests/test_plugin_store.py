@@ -213,7 +213,7 @@ class State(Base):
                 with open(kept, "rb") as f:
                     self.assertEqual(f.read(), broken)
                 self.assertIn(r["id"], self.state()["rules"])
-        # rebuilt from the rule files each time (the person's call, 9 Dec), and ids carry on from them
+        # rebuilt from the rule files each time (the person's call), and ids carry on from them
         self.assertEqual(sorted(self.state()["rules"]), ["r1", "r2", "r3", "r4", "r5", "r6"])
 
     def test_no_items_touches_nothing(self):

@@ -133,7 +133,7 @@ class Restates(unittest.TestCase):
         )
 
     def test_a_restatement_is_seen_whatever_words_claude_kept_the_rule_in(self):
-        # rule texts as Claude writes them for job 5's scenario, each against its restatement: the user never
+        # rule texts as Claude writes them for a logging correction, each against its restatement: the user never
         # repeats Claude's code words, so the share of the rule's words alone misses it
         prompt = (
             "And again, logging module only, never print; the collector's ingest key [removed] only sees "

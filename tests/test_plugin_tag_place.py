@@ -1,6 +1,6 @@
 """A tag that isn't at the end of the reply gets one ask instead of being dropped.
 
-Only the tags that close Claude's last message are read. In job 2 b, in a turn with no correction words, Claude wrote
+Only the tags that close Claude's last message are read. Once, in a turn with no correction words, Claude wrote
 its end tag in a message before its tool calls, so the rule never ended and nothing said so."""
 
 import json
@@ -81,7 +81,7 @@ class TagPlace(Base):
         self.assertNotIn("asked once", self.log())
 
     def test_a_refused_tag_is_told_back_once_even_in_a_turn_with_no_correction_words(self):
-        # job 2 a: a rule over 200 characters refused and only logged means nothing is kept
+        # a rule over 200 characters refused and only logged means nothing is kept
         long_rule = '<nsit add scope="src/**">' + "Use retryFetch " * 20 + "| why: auth</nsit>"
         self.prompt(PLAIN)
         code, out, _ = self.stop("Done.\n\n" + long_rule)

@@ -14,7 +14,7 @@ import plugin_support as ps
 from nsit import expiry, handwritten, proposals, scrub
 from test_plugin_expiry import git
 
-# the person, 9 Dec: Claude kept a rule from the stale-line note in a turn that only ran the tests
+# the person: Claude kept a rule from the stale-line note in a turn that only ran the tests
 FOR_THE_PERSON = " This is for the person, not a rule to keep: add no tag for it."
 
 

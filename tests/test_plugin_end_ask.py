@@ -1,6 +1,6 @@
 """A rule kept with no end, from a message that said how long it holds, gets one ask.
 
-In job 2 a, the user says the rule holds while a flag is in a config file, and Claude can write that condition into
+The user may say a rule holds while a flag is in a config file, and Claude can write that condition into
 the rule's text with no until= or anchor=, so nothing could ever end the rule."""
 
 import json
@@ -54,7 +54,7 @@ class EndAsk(Base):
         self.assertQuiet(self.stop("Done.\n\n" + NO_END, stop_hook_active=True))
 
     def test_time_words_about_the_task_bring_no_ask(self):
-        # the person's case (9 Dec): "for now just list which files" was about the task, not about a rule
+        # the person's case: "for now just list which files" was about the task, not about a rule
         self.prompt("For now just list which files call the API. Also, always use retryFetch for every API call.")
         self.assertQuiet(self.stop("Here they are.\n\n" + NO_END))
         self.assertNotIn("asked once", self.log())
@@ -109,7 +109,7 @@ class EndAsk(Base):
         self.assertNotIn("lasts_sentences", self.note())
 
     def test_a_prompt_the_scrubber_would_change_keeps_no_sentences(self):
-        # the landing review (9 Dec): a credential in a URL, with no secret word in the prompt, was split into its
+        # the landing review: a credential in a URL, with no secret word in the prompt, was split into its
         # parts and the password's digest kept. Each URL is built in two parts so ./check doesn't read it as a secret
         for prompt, secret in [
             ("For now, point the cache at redis://admin:" + "hunter22@cache.internal/0.", "hunter22"),
@@ -126,7 +126,7 @@ class EndAsk(Base):
                     self.assertNotIn(word, stored)
 
     def test_the_prompt_marks_hold_no_digest_of_what_the_scrubber_cuts(self):
-        # the fix check (9 Dec), on main before it: with no secret word in the prompt, the marks were taken from the
+        # the fix check, on main before it: with no secret word in the prompt, the marks were taken from the
         # raw prompt, so a URL's credential was digested with little around it (`:<password>@localhost` as a path)
         for prompt in [
             "for now point the cache at redis://:hunter2" + "@localhost:6379 and run the tests",
@@ -147,7 +147,7 @@ class EndAsk(Base):
                     self.assertNotIn(mark, stored)
 
     def test_a_prompt_the_scrubber_leaves_alone_keeps_its_marks_as_before(self):
-        # the person's call (9 Dec): marks from the scrubbed prompt only when the scrubber changes it
+        # the person's call: marks from the scrubbed prompt only when the scrubber changes it
         for prompt in [
             "No, run `npm test -- --watch` before you push, and fix src/api/client.ts first.",
             "nsit allow r2, then git push origin main",

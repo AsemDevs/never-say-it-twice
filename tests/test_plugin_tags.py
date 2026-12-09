@@ -493,7 +493,7 @@ class WhyInsideTheOpeningTag(unittest.TestCase):
 
 class QuoteInsideAValue(unittest.TestCase):
     """A double-quoted value that holds a double quote ends early, and the tag is refused naming that, not "no
-    closing </nsit>" (the Haiku smoke runs, 8 Dec: job 2 expiry b's first tag, whose anchor quoted an f-string)."""
+    closing </nsit>" (a first tag Haiku wrote, whose anchor quoted an f-string)."""
 
     REASON = "malformed tag: a value in double quotes holds a double quote, which ends it early"
 

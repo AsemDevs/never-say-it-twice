@@ -1,5 +1,5 @@
 """Old session notes are removed, and a prompt that mentions a secret keeps no digests of its words (the person's
-call, 9 Dec: "old session notes are never deleted, and prompt marks are written even for a prompt that mentions a
+call: "old session notes are never deleted, and prompt marks are written even for a prompt that mentions a
 secret; clean old notes and write no marks then")."""
 
 import os
@@ -78,7 +78,7 @@ class OldNotes(Base):
 
 
 class ScrubbedMarksForASecret(Base2):
-    """The person's call, 9 Dec: "marks from scrubbed prompt". A prompt that mentions a secret keeps digests of its
+    """The person's call: "marks from scrubbed prompt". A prompt that mentions a secret keeps digests of its
     scrubbed text only: none is of a secret the scrubber cuts, and naming a command or a rule id still works."""
 
     TOKEN = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"

@@ -73,7 +73,7 @@ class MentionsSecret(unittest.TestCase):
             "dbCredsFile has admin / Hunter-22",
             "CredsProvider=admin/Hunter-22",
             "the CredStore holds admin / Hunter-22",
-            # creds runs on in lower case too (the person, 9 Dec: "count credsfile and cookies")
+            # creds runs on in lower case too (the person: "count credsfile and cookies")
             "credsfile: admin / Hunter-22",
             "dbcredsfile=admin / Hunter-22",
             # auth and cookie only as a name a value follows
@@ -1054,7 +1054,7 @@ class KnownGaps(unittest.TestCase):
     (the scrubber is kept narrow). Their measured miss rates are BARE_MISSED_OF_500."""
 
     def test_a_passphrase_after_a_secret_name_is_kept_whole_or_in_part(self):
-        # a passphrase is a known limit (README)
+        # a passphrase is a known limit (DECISIONS §15)
         r = scrub.REDACTED
         for text, out in [
             ("password: correct horse battery staple", "password: correct horse battery staple"),
@@ -1106,7 +1106,7 @@ class KnownGaps(unittest.TestCase):
 
 
 class UrlUsersAndEnvStyleNames(unittest.TestCase):
-    """Two secrets the person found kept (9 Dec): a token alone before a URL's `@`, and a short word after an
+    """Two secrets the person found kept: a token alone before a URL's `@`, and a short word after an
     env-style name and a spaced `=`. A database client's `-p`, asked for in the same unit, is parked (DECISIONS §15)."""
 
     def test_the_user_part_of_a_url_is_dropped_without_a_colon(self):

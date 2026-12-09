@@ -276,7 +276,7 @@ class ShellWatch(Base):
         return d["permissionDecisionReason"]
 
     def test_a_plain_shell_write_that_names_the_folder_is_refused_before_the_call(self):
-        # the person, 8 Dec: Claude went around Edit(prisma/migrations/**) with mkdir and cat > in the shell, and was
+        # the person: Claude went around Edit(prisma/migrations/**) with mkdir and cat > in the shell, and was
         # told only after the file existed. A plain write that names the guarded folder is refused before the call
         self.keep()
         self.migration("1_init/migration.sql")
@@ -376,7 +376,7 @@ class ShellWatch(Base):
                 self.assertQuiet(self.pre(command))
 
     def test_round_2_a_branch_an_options_value_or_a_wrapper_is_read_as_the_shell_and_git_do(self):
-        # slice 3's landing review, 8 Dec: `git checkout` read every word as a path, so a branch named like the
+        # slice 3's landing review: `git checkout` read every word as a path, so a branch named like the
         # folder, or `main` from inside it, was refused; `rsync -t` and `cp -rt` were misread; `if` and `sudo -u` hid
         # a write
         self.keep()
@@ -415,7 +415,7 @@ class ShellWatch(Base):
                 self.refused(self.pre(command))
 
     def test_round_3_checkout_reads_paths_after_its_first_word_and_globs(self):
-        # the round 2 fix check, 8 Dec: `git checkout` without `--` took a word as a path only when it was on disk, so
+        # the round 2 fix check: `git checkout` without `--` took a word as a path only when it was on disk, so
         # a glob, or a file the commit holds but the folder doesn't, went through. Every word after the first plain
         # one is a path, and a word holding a glob is one (a branch name can't hold `*`, `?`, `[` or `{`)
         self.keep()
@@ -443,7 +443,7 @@ class ShellWatch(Base):
                 self.assertQuiet(self.pre(command, cwd=cwd))
 
     def test_round_3_clean_skips_the_value_of_its_exclude_option(self):
-        # the round 2 fix check, 8 Dec: `git clean -e <pattern>` read the pattern as a path to clean, so keeping the
+        # the round 2 fix check: `git clean -e <pattern>` read the pattern as a path to clean, so keeping the
         # guarded folder out of a clean was refused
         self.keep()
         self.migration("1_init/migration.sql")

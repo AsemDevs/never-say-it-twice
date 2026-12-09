@@ -111,7 +111,7 @@ class Proposal(Clean):
         self.assertNotIn("replaces:", self.rules()[".claude/rules/nsit/shop.md"])
 
     def test_a_proposal_raised_on_the_retry_after_a_refused_tag_is_still_shown(self):
-        # job 5's b: the first tag had no why, the retry kept the rule; the proposal it raised must still
+        # a first tag with no why, then a retry that kept the rule: the proposal it raised must still
         # reach Claude in that turn, or the user's yes has nothing to apply. Once only: it is never raised again.
         self.prompt(FIX, prompt_id="p1")
         no_why = '<nsit add scope="shop/**">Log with logging.getLogger(__name__), never print()</nsit>'

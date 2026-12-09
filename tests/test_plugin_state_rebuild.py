@@ -1,5 +1,5 @@
 """A state.json that can't be read is moved aside, rebuilt from the rule files as far as they show it, logged in
-log.md, and told once at the next session start (the person's call, 9 Dec: "a broken state.json is moved aside and
+log.md, and told once at the next session start (the person's call: "a broken state.json is moved aside and
 every guard, end and anchor is lost without a word, though the readme says it is rebuilt; log it, say it at the
 next start, and make the readme true").
 

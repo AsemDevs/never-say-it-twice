@@ -234,7 +234,7 @@ class EndTag(Base2):
         self.assertIn("r1", self.state()["rules"])
 
     def test_a_product_name_ending_in_an_id_ends_nothing_guarded(self):
-        # the person, 9 Dec: "a word like "Cloudflare R2" in my prompt counts as naming rule r2, so a guard can end by
+        # the person: "a word like "Cloudflare R2" in my prompt counts as naming rule r2, so a guard can end by
         # accident; only count an id that stands as an id"
         self.keep_guarded()
         self.prompt("Upload the build to Cloudflare R1.", prompt_id="p2")
@@ -243,7 +243,7 @@ class EndTag(Base2):
         self.assertIn("deny", self.bash("make deploy")[1])
 
     def test_a_one_use_allow_neither_ends_nor_replaces_the_guarded_rule(self):
-        # the person, 9 Dec: "allow is not naming". The grant lets one call through; the id it names is not the
+        # the person: "allow is not naming". The grant lets one call through; the id it names is not the
         # person naming the rule, so a closing end or replace tag in that turn can't lift the guard
         for prompt in ("nsit allow r1", "/rules\nnsit allow r1", "Deploy the hotfix.\nnsit allow r1."):
             for tag in (

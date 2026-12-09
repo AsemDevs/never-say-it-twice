@@ -1,8 +1,8 @@
 """A rule kept for one file the person's words never named is kept for that file's folder instead, and Claude is
-told so once (the person's call, 8 Dec: "do not ask, keep it for that file's folder and say so in the told line").
+told so once (the person's call: "do not ask, keep it for that file's folder and say so in the told line").
 
-Job 2 expiry on Haiku: the rule "use /legacy/orders/ for order calls" was kept for `shop/orders.py` alone, the one
-file session 1 edited, and session 2 wrote a new file the rule never reached. Asking to widen it was answered with
+On Haiku, the rule "use /legacy/orders/ for order calls" was kept for `shop/orders.py` alone, the one file it had
+edited, and a later session wrote a new file the rule never reached. Asking to widen it was answered with
 the one file again in about half the runs."""
 
 import json

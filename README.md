@@ -1,10 +1,18 @@
 # never-say-it-twice
 
+**Video:** [watch the 3 minute demo](https://youtu.be/jIhZ9vCRd3c), one take on a real site with Sonnet.
+
+- **You correct Claude once:** "No, not get_json. API calls here go through gateway.dispatch, because the http helpers hit the backend directly and skip the gateway's rate limiting."
+- **Without the plugin,** a fresh session goes back to the http helpers.
+- **With it,** the correction is kept as a rule for `shop/`, and the next session calls `gateway.dispatch`.
+
+**Result:** every test in the final set on `6f7dbd6` passes with the plugin; without it, Claude repeats the mistake. Details and exceptions: [evals/README.md](evals/README.md#results).
+
 A Claude Code plugin that turns your corrections into project rules, each with why, your words and the date. Later sessions load a rule where it applies, end it when it no longer holds, and can block the next attempt to break it.
 
 ## Install
 
-You need macOS or Linux, `python3` 3.8 or later (standard library only), and Claude Code. Without a working `python3` 3.8 the plugin steps aside: every hook exits 0, nothing is kept, and the session start shows one line saying why.
+You need macOS or Linux, `python3` 3.8 or later (standard library only), `git`, and Claude Code 2.1.288 or later: before it, the changelog says, a scoped rule file loaded only when Claude read a matching file, not when it wrote or edited one. Without a working `python3` 3.8 the plugin steps aside: every hook exits 0, nothing is kept, and the session start shows one line saying why. Without `git` it still keeps and loads rules, but a rule's source says "you" instead of your git user name, a rule that ends on a branch is never ended by itself, only top-level build folders are skipped when looking for a rule's code, a moved file your `CLAUDE.md` names is found only if it kept its name, and a missing file it names that git would ignore can be called stale.
 
 ```
 /plugin install never-say-it-twice --marketplace AsemDevs/never-say-it-twice
@@ -14,11 +22,7 @@ Or add the marketplace with `/plugin marketplace add AsemDevs/never-say-it-twice
 
 ## Example
 
-You correct Claude in passing:
-
-> No, not get_json. API calls here go through gateway.dispatch, because the http helpers hit the backend directly and skip the gateway's rate limiting. Switch that function over please.
-
-The plugin keeps this in `.claude/rules/nsit/shop.md`, and the next session loads it whenever Claude works on a file under `shop/` (this is the file from one of the final eval runs; "nsit eval" is the trial project's git user name):
+The correction above is kept in `.claude/rules/nsit/shop.md`, and the next session loads it whenever Claude works on a file under `shop/` (an example of what it keeps; "nsit eval" stands for your git user name):
 
 ```markdown
 ---
@@ -37,12 +41,12 @@ Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 
 | Job | What it does |
 |---|---|
-| 1. Remember what was agreed, and why | A correction becomes a rule with why, source and scope, and loads in later sessions where it applies. |
-| 2. Know when a rule stops applying | A rule can last until a date, a branch merge, a path, something you say, or while some code is there, and one whose end the plugin can check is retired at session start once that end has come. Stale lines in your own `CLAUDE.md` are named. |
-| 3. Apply a rule only where it belongs | A rule goes to a file scoped by path, so it loads only for matching files, and a rule for a kind of work comes in when a prompt names that work. |
-| 4. Learn from what went wrong | When a command fails and a different one then does the job, in the same turn or the next, Claude can keep the pair, and the failing command is blocked next time. |
-| 5. Keep the instructions clean | A repeated rule is refused, a kept rule is changed with `replace`, the store has size caps, and a rule that reverses a line of your `CLAUDE.md` proposes removing it, applied only on your yes. |
-| 6. Stop a rule being broken again | A rule with a guard blocks the first action that breaks it, and a plain shell write into a guarded folder is refused too; one the plugin can't read is told to Claude right after it runs. |
+| 1. Remember what was agreed, and why | A correction becomes a rule with why, source and scope, loaded in later sessions where it applies. |
+| 2. Know when a rule stops applying | A rule can end on a date, a branch merge, a path, your word or its code going away, and stale lines in your `CLAUDE.md` are named. |
+| 3. Apply a rule only where it belongs | A rule loads only for its files, or when a prompt names its kind of work. |
+| 4. Learn from what went wrong | A failed command, then a different one that works in the same turn or the next, can become a rule that blocks the failed one. |
+| 5. Keep the instructions clean | A repeated rule is refused, the store has size caps, and a rule that reverses a `CLAUDE.md` line proposes removing it, on your yes. |
+| 6. Stop a rule being broken again | A rule with a guard blocks the first action that breaks it, and most plain shell writes into a guarded folder; guards catch slips, not intent, and their gaps are in DECISIONS ("Slice 2: job 6", "Guards", and "Known limits kept here, not in the README"). |
 
 How each job works, step by step, is in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -52,11 +56,11 @@ Five things the plugin does beyond keeping a rule. The tests are in `tests/`.
 
 | Feature | What you see happen | Test |
 |---|---|---|
-| A rule backed by a check | When you say a kept rule again, Claude can give it a check such as `check="print("` on `shop/**`, and then only an edit there that adds `print(` is blocked. | `test_plugin_clean_hooks.py` |
-| A failing command turned into an instruction | When a command fails and a different one then works, in the same turn or the next, Claude can keep the pair, and the failing command is then blocked with a pointer to the one that worked. | `test_plugin_lessons.py`, `test_plugin_next_turn_lesson.py` |
-| A rule follows moved code | A rule tied to a piece of code follows it to its new file, and ends at the next session start once that code is gone. | `test_plugin_ending.py`, `test_plugin_scope_move.py` |
-| A one-time pass, logged | Typing `nsit allow r3` on its own line lets one blocked use of rule r3 through in that session, and the plugin logs it. | `test_plugin_guards.py` |
-| All kept rules at a glance | Typing `/nsit-rules` shows every kept rule in one table, with why, who said it, when, where it applies, when it ends and what it blocks. | `test_plugin_rules_view.py` |
+| A rule backed by a check | A rule you say again can get a check such as `check="print("`, so only an edit that adds `print(` is blocked. | `test_plugin_clean_hooks.py` |
+| A failing command turned into an instruction | The failing command is blocked with a pointer to the one that worked. | `test_plugin_lessons.py`, `test_plugin_next_turn_lesson.py` |
+| A rule follows moved code | A rule tied to code follows it to a new file, and ends once the code is gone. | `test_plugin_ending.py`, `test_plugin_scope_move.py` |
+| A one-time pass, logged | `nsit allow r3` on its own line lets one blocked use of rule r3 through, and the plugin logs it. | `test_plugin_guards.py` |
+| All kept rules at a glance | `/nsit-rules` shows every kept rule in one table. | `test_plugin_rules_view.py` |
 
 Two of these follow ideas from the brief: a rule backed by a check, and a failing command turned into an instruction.
 
@@ -88,23 +92,18 @@ None: the hooks only read and write local files and run local, read-only `git`, 
 
 ## Known limits
 
-- **Claude decides what to keep.** A correction is kept only if Claude reads it as one (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests), and a reply with no tag gets no second ask, except to guard a rule you said again or after a command that didn't run and a different one worked.
-- **Guards catch slips, not intent.** A shell write into a guarded folder that the check before the call can't read (a script, `sh -c`, a path in a variable) is told only after it runs, a command sent to the background is compared only when it starts, and `sh -c` or a subshell gets past a command guard.
-- **The scrubber can miss a secret, and it can cut code.** A secret said in plain words ("the staging password is hunter2") isn't cut, though your words aren't quoted when they mention a password, token, key, secret or credentials (the session note still keeps short unsalted digests of them, and a rule's text can hold the value if Claude writes it there), and code after a name holding auth or session is cut, such as `session: AsyncSession` (the full list is in DECISIONS §15).
-- **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can read as the same and isn't kept. Claude is told it kept nothing new, or asked to guard the kept rule if you said it again.
-- **A smaller model can scope rules too narrow or too wide.** Haiku often keeps a rule for the one file it edited (the plugin keeps it for that file's folder instead when your words never named the file, which only partly helps) or uses a task rule on unrelated work; the runs are in "How it was tested".
-- **Squash and rebase merges aren't seen as merges.** The rule stays while the branch exists, and you're asked about it once the branch is deleted.
+- **Claude decides what to keep,** so a correction it doesn't read as one isn't kept (in real sessions on a scratch copy, 22 of 30 corrections were kept and 0 of 12 plain requests).
+- **The scrubber can miss a secret and can cut code:** a password said in plain words isn't cut, so a rule's text can hold it if Claude writes it there and the session note keeps short unsalted digests of it, and code such as `session: AsyncSession` loses text (the full list is in DECISIONS §15).
+- **The duplicate check reads words, not meaning,** so a different rule that shares a kept rule's words can be refused as a repeat.
+- **A smaller model can scope rules too narrow or too wide:** Haiku often keeps a rule for the one file it edited, or uses a task rule on unrelated work (the runs are in "How it was tested").
+- **Squash and rebase merges aren't seen as merges,** so the rule stays while the branch exists and is asked about once the branch is deleted.
 
 ## How it was tested
 
-- **Unit tests:** `./test` runs them, with lint and format checks.
+- **Unit tests:** `./test` runs them, with lint and format checks; it needs `ruff` at the version `ruff.toml` pins (`required-version`).
 - **Evals:** scripted sessions on small template projects, where session 1 holds the correction and a fresh session 2 has to act on it, graded with no model call. The rules, scenarios, control runs and every result are in [evals/README.md](evals/README.md).
 - **The final set,** on `6f7dbd6`: 3 Sonnet plugin runs per variant, and a variant passes when 2 of its first 3 valid runs pass; every scored variant passes, and every scored variant but the three below passed every run. Job 4 failure a and b passed 2 of 3 (in each fail the failed command ran again in the same call as the working one, so no lesson was kept), and job 3 scope c passed 7 of 12 over extra runs (each fail wrote no tag; on `6e73aa8`, before the reminder went out on every message, it passed 11 of 12, which points at that change but isn't proven).
 - **Haiku, not scored:** a smoke run per variant, and two follow-ups. With one-file rules kept for their folder, job 2 expiry passed 6 of 8 runs against 0 of 4 before; on job 3 scope b, Haiku used a task rule on an analytics task in both runs that kept it.
-
-## Video
-
-*Link to come.*
 
 ## Repo layout
 
@@ -120,8 +119,6 @@ memory/             the build's own notes: short pointers for a fresh session, n
 try-plugin          runs Claude in another project with only this plugin loaded
 check               the hackathon's pre-hand-in check
 ```
-
-`./check` warns that some work-log entries hold a personal path or an email: a shared trials folder (`/Users/Shared/…`), a made-up `/home/u/proj` path and the reserved `eval@example.invalid` address. They stay, because the work log only ever gains new entries.
 
 ## Licence
 

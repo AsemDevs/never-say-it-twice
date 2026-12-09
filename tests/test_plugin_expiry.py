@@ -254,7 +254,7 @@ class Anchors(Base):
     def setUp(self):
         super().setUp()
         # the folders git ignores come from git: keep the machine's own config and excludes file out of it, so a
-        # global ignore listing build/ or dist/ can't change these results (slice 3's landing review, 8 Dec)
+        # global ignore listing build/ or dist/ can't change these results (slice 3's landing review)
         home = tempfile.mkdtemp(prefix="nsit-home-")
         self.addCleanup(shutil.rmtree, home)
         isolated = {"HOME": home, "XDG_CONFIG_HOME": home, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
@@ -332,7 +332,7 @@ class Anchors(Base):
         )
 
     def test_a_folder_git_ignores_at_any_depth_never_keeps_an_anchor_alive(self):
-        # the person, 8 Dec: a build folder below the top, like packages/web/dist, still counted as where an anchor
+        # the person: a build folder below the top, like packages/web/dist, still counted as where an anchor
         # moved. Any folder git ignores is skipped, at any depth, through any .gitignore
         self.repo()
         self.write(".gitignore", "dist/\n")
@@ -354,7 +354,7 @@ class Anchors(Base):
         )
 
     def test_the_ignored_folder_list_never_fetches_in_a_partial_clone(self):
-        # slice 3's landing review, 8 Dec (an escape): in a sparse partial clone, `ls-files --exclude-standard` reads
+        # slice 3's landing review (an escape): in a sparse partial clone, `ls-files --exclude-standard` reads
         # a skipped folder's .gitignore from its index blob, and a blob that isn't local is fetched from the remote.
         # The plugin never reaches the network (§18)
         source = os.path.join(self.root, "source")

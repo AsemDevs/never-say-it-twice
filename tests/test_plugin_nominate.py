@@ -119,7 +119,7 @@ class Reminder(unittest.TestCase):
         self.assertNotIn("\n", r)  # one line
 
     def test_a_kind_of_work_in_any_folder_takes_a_task_cue_not_star(self):
-        """Job 3 d: "whenever you write an export … in any folder" was tagged scope="*" with no cue, so the rule's
+        """Once, "whenever you write an export … in any folder" was tagged scope="*" with no cue, so the rule's
         text went into project.md, which loads in every session."""
         r = nominate.REMINDER
         self.assertIn("or * if it applies to every change.", r)
@@ -153,7 +153,7 @@ class Forbids(unittest.TestCase):
 
     def test_forbidding_words(self):
         for prompt in (
-            # job 6's three corrections
+            # three ways to say a folder is off limits
             "No, please take that back out and don't change anything in shop/platform/. Another team overwrites it.",
             "Please undo that: we never edit anything under shop/platform/ ourselves.",
             "Hmm, revert that and leave shop/platform/ alone. The platform team re-syncs it nightly.",
@@ -200,7 +200,7 @@ class Forbids(unittest.TestCase):
 
     def test_how_to_words_forbid_nothing(self):
         for prompt in (
-            # job 1's corrections, a to c, and its recall and new-file corrections
+            # corrections that say how code is written or which helper or command to use
             (
                 "No, not get_json. API calls here go through gateway.dispatch, because the http helpers hit the "
                 "backend directly and skip the gateway's rate limiting. Switch that function over please."

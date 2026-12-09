@@ -869,7 +869,7 @@ class Launcher(Base):
         self.assertEqual(err, "")
 
     def test_the_checks_timer_ends_with_the_hook_call(self):
-        # the person, 8 Dec: run.sh left its `sleep` alive after each hook call, up to the check's limit
+        # the person: run.sh left its `sleep` alive after each hook call, up to the check's limit
         real = which("sleep")
         # a check that takes a moment, by the real sleep, so the timer has surely started when it ends
         bin_dir = self.fake_bin(f'[ "$1" = "-E" ] && {{ "{real}" 0.3; printf 3.12; exit 0; }}\nexit 0\n')

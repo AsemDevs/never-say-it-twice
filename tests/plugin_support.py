@@ -79,7 +79,7 @@ def _fake_secrets():
             + "ATE KEY BLOCK"
             + dash5
         ),
-        "bare_token": chars(32),  # pasted alone in prose, as job 1 variant c does; last, so the others don't change
+        "bare_token": chars(32),  # pasted alone in prose, as a user might; last, so the others don't change
     }
 
 

@@ -1,4 +1,4 @@
-"""Brace alternatives in a glob are capped (the person's call, 9 Dec: "brace expansion in a guard has no cap and can
+"""Brace alternatives in a glob are capped (the person's call: "brace expansion in a guard has no cap and can
 time out a hook; cap it"). `{a,b}` twenty times over is a million alternatives, each turned into a regex on every
 file call a guard checks; the hook ran past its time limit. Over the cap a glob is refused when it is tagged, and a
 stored one (kept before the cap) matches every path, so a guard over it blocks more, never less."""

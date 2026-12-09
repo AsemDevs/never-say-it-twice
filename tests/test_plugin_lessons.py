@@ -112,7 +112,6 @@ class Pieces(unittest.TestCase):
             "make test && echo done",
             "make build && make test",
             "source venv/bin/activate && pytest -q",
-            "export CI=1; make test",
             'python3 -c "import x; x.main()"',
             "pytest || true",
             "python3 -m pytest -q || python -m pytest -q",
@@ -142,6 +141,7 @@ class Pieces(unittest.TestCase):
                     self.assertEqual(lessons.read_call(command, "", ok), [])
         for command, output, ok in (
             ("cd wrongdir && make test", "", False),  # the cd may be what failed
+            ("export CI=1; make test", "", False),  # so may the export (setup parts: test_plugin_setup_parts)
             ("make test 2>&1 | tail -20", "", False),  # tail failed?
             # an exit echo after a pipe showing anything but 0: more than tail's code is in play (pipefail)
             ('npx jest 2>&1 | tail -20; echo "exit=$?"', "Tests: 1 failed\nexit=1", True),
@@ -921,7 +921,7 @@ class Hooks(Base):
         self.assertIn("not a lesson: this turn's prompt names both commands", self.log())
 
     def test_a_prompt_that_mentions_a_secret_still_names_both_commands(self):
-        # notes unit review, 9 Dec: with no marks for a prompt that mentions a secret, the person's own rule became a
+        # the notes unit's review: with no marks for a prompt that mentions a secret, the person's own rule became a
         # lesson whose guard blocked the command they asked for; its marks are now taken from the scrubbed prompt
         self.prompt(
             "From now on always run make lint and then make test before you commit. The db password is in vault."
@@ -970,7 +970,7 @@ class Hooks(Base):
         self.prompt("From now on run make lint and then make test; the db pw is hunter2xyz")
         note = json.dumps(self.note())
         self.assertNotIn("hunter2xyz", note.replace(self.note()["excerpt"], ""))
-        # a prompt that mentions a secret keeps digests of the scrubbed prompt only (the person's call, 9 Dec: "marks
+        # a prompt that mentions a secret keeps digests of the scrubbed prompt only (the person's call: "marks
         # from scrubbed prompt"): none is of a secret the scrubber cuts, and the commands are still named
         token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
         self.prompt(f"From now on run make lint and then make test; use the token {token}")

@@ -41,7 +41,6 @@ class ThenLooks(Base):
             FAILED + " 2>&1 | tail -40; npm test",  # not a look
             FAILED + ' 2>&1 | tail -40; grep "$(cat x)" package.json',  # the shell expands inside
             FAILED + " 2>&1 | tail -40; grep 'a package.json",  # an unclosed quote
-            "cd app && " + FAILED + " 2>&1 | tail -40; ls",  # the cd may be what failed
             "echo 'x'; " + FAILED + "; ls",  # a quote before the first `;`
         ):
             with self.subTest(command=command):

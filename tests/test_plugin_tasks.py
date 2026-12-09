@@ -40,7 +40,7 @@ class Parse(Base):
         self.assertEqual(adds[0]["scope"], ["*"])
 
     def test_an_empty_scope_next_to_a_task_or_moment_means_everywhere(self):
-        """Job 3 b: a good task rule can come as task="…" scope="", and refusing it for the empty scope would lose
+        """A good task rule can come as task="…" scope="", and refusing it for the empty scope would lose
         the rule."""
         for attrs in ('task="charge, refund" scope=""', 'task="charge, refund" scope=" "', 'scope="" task="refund"'):
             with self.subTest(attrs=attrs):
@@ -102,7 +102,7 @@ class Parse(Base):
 
 class CueMatch(Base):
     """A cue matches at the start of a word in the prompt, in the cue's own form or its stem: a cue written as
-    "refunding" reaches "refund" and "refunds" (job 3 b: otherwise the cue misses the prompt it was kept for)."""
+    "refunding" reaches "refund" and "refunds" (otherwise the cue misses the prompt it was kept for)."""
 
     def test_a_cue_written_with_an_ending_reaches_the_plain_word(self):
         for cue, prompt in (
@@ -186,7 +186,7 @@ class Hooks(Base):
         self.assertEqual(sorted(os.listdir(os.path.join(self.project, store.RULES_DIR))), [store.PROJECT_FILE])
 
     def test_haikus_empty_scope_task_tag_is_kept_as_a_task_rule(self):
-        """The tag as Haiku wrote it in job 3 b, end to end: kept in tasks.md, never under .claude/rules/."""
+        """The tag as Haiku wrote it for a task rule, end to end: kept in tasks.md, never under .claude/rules/."""
         self.assertQuiet(self.keep_task(f'<nsit add task="export, csv, json" scope="" >{RULE} | why: {WHY}</nsit>'))
         self.assertIn("  applies when: export, csv, json\n  <!-- nsit:r1 -->\n", self.tasks_md())
         self.assertNotIn("write_rows", self.project_md())
@@ -222,7 +222,7 @@ class Hooks(Base):
         self.assertNotIn("applies to this work", out)
 
     def test_a_cue_with_an_ending_brings_the_rule_in_for_the_plain_word(self):
-        """Job 3 b: with the tag as Sonnet wrote it, the refund prompt got nothing, since "refunding" is not at the
+        """With the tag as Sonnet wrote it, the refund prompt got nothing, since "refunding" is not at the
         start of "refund"."""
         self.keep_task(f'<nsit add task="charging, refunding, invoicing">{RULE} | why: {WHY}</nsit>')
         _, out, _ = self.prompt("Compute a partial refund for returned line items.", prompt_id="p2")

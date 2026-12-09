@@ -256,11 +256,34 @@ def _env_load(before):
     )
 
 
+# Setup parts before the command (the person's call, 9 Dec): `cd <dir>` and `export NAME=value …`, each ended by `&&`
+# or `;`, with a value that holds plain words and `$NAME` or `${NAME}` only (`export PATH=/x/bin:$PATH`)
+_SETUP_DIR = r"cd\s+[^\s;&|<>`$(){}\\]+"
+_SETUP_VALUE = r"(?:[^\s;&|<>`$(){}\\'\"]|\$[A-Za-z_]\w*|\$\{[A-Za-z_]\w*\})*"
+_SETUP_EXPORT = r"export(?:\s+[A-Za-z_]\w*=" + _SETUP_VALUE + r")+"
+_SETUP = re.compile(r"(?:\s*(?:" + _SETUP_DIR + "|" + _SETUP_EXPORT + r")\s*(?:&&|;))+")
+# A cd or an export that failed, as bash (`bash: line 1: cd: app: No such file or directory`) and zsh
+# (`zsh:cd:1: no such file or directory: app`, `zsh:export:1: not an identifier: 1x`) print it
+_SETUP_FAILED = re.compile(r"(?:^|[\s:])(?:cd|export)(?::\d+)?: ", re.MULTILINE)
+
+
+def _without_setup(text, output):
+    """(the call after its leading setup parts, whether it had any), or (None, True) when the output shows a setup
+    part failed: after a failed `cd x;` the command runs in another folder, after a failed `cd x &&` not at all."""
+    m = _SETUP.match(text)
+    if not m:
+        return text, False
+    return (None if _SETUP_FAILED.search(output) else text[m.end() :]), True
+
+
 def _read_one(text, lines, ok, earlier):
     """(command, code) for a call, or what follows its echo pairs, in the _CALL shape; else None.
 
     - Plain: the call's own exit code is the command's (ok or not).
-    - `cd <dir> &&` first: only a call that worked, since a failure may be the cd's.
+    - Setup parts first (_without_setup: `cd <dir> &&`, `export PATH=…;`): skipped, with nothing else chained after
+      them, and with no line in the output from a setup part that failed. A failure after them counts only when the
+      output shows it (a failure line in tail's window, a didn't-run line, or a non-zero `${PIPESTATUS[0]}` with a
+      failure line before it), since a plain or echoed code may be the setup's.
     - `| tail -N`: the pipe exits with tail's code, so the kept lines decide: an error line (_FAILED_OUTPUT) means
       it failed, a clear success line (_PASSED_OUTPUT) and no error line means it worked, and neither teaches
       nothing. `| head -N` and `| grep …` are read for an error line only: one there means it failed, and none teaches
@@ -280,6 +303,9 @@ def _read_one(text, lines, ok, earlier):
     status = _TAIL_STATUS.search(text)
     echo = None if status else _TAIL_ECHO.search(text)
     body = text[: (status or echo).start()] if status or echo else text
+    body, setup = _without_setup(body, "\n".join(lines))
+    if body is None or (setup and ";" in body):
+        return None  # a setup part failed, or a call between the setup and the command is mixed in
     *before, command = body.split(";")
     if before and ("'" in body or '"' in body):
         return None  # a `;` may sit inside quotes, so where the commands split isn't known
@@ -318,6 +344,8 @@ def _read_one(text, lines, ok, earlier):
         code = int(last.group(1))
         if code and (m.group("cd") or loaded):
             return None  # the code may be the cd's, or the load's
+        if code and setup and not any(_FAILED_OUTPUT.search(x) for x in lines[:-1]):
+            return None  # after a failed `cd x &&` the code is the cd's: only the command's own lines say it ran
         return kept, code
     if m.group("n"):
         if not ok:
@@ -352,8 +380,8 @@ def _read_one(text, lines, ok, earlier):
             return None
         shown = "\n".join(lines[: int(m.group("h"))] if m.group("h") else lines)
         return (kept, 1) if _did_not_run(kept, shown) else None
-    if (m.group("cd") or anded or loaded) and not ok:
-        return None  # the cd, a look before `&&` or the load may be what failed
+    if (m.group("cd") or anded or loaded or setup) and not ok:
+        return None  # the cd, a look before `&&`, the load or a setup part may be what failed
     return kept, 0 if ok else 1
 
 
@@ -387,7 +415,11 @@ def _then_looks(command, output):
     in the output, so it is never read as worked, and only X's own "didn't run" line counts: the output's first line,
     naming X's own script when npm says one is missing.
     X comes before the first `;`, with no quote in it; after it, every `;` part must be read-only looks, with quoted
-    words (holding nothing the shell expands) taken as plain words, so a `;` inside quotes splits nothing."""
+    words (holding nothing the shell expands) taken as plain words, so a `;` inside quotes splits nothing. Setup parts
+    before X are skipped (_without_setup)."""
+    command, _ = _without_setup(command, output)
+    if command is None:
+        return []
     first, semi, rest = command.partition(";")
     if not semi or "'" in first or '"' in first:
         return []
