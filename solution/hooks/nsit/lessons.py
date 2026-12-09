@@ -276,6 +276,16 @@ def _without_setup(text, output):
     return (None if _SETUP_FAILED.search(output) else text[m.end() :]), True
 
 
+def _failed_again(text, part, lines):
+    """Whether the first part of a `;` chain, in the `X 2>&1 | tail -N` form, shows its own failure: a failure line in
+    the output's first N lines, which hold all its tail kept (job 4 failure a, 9 Dec: `make test PYTHON=python3 2>&1 |
+    tail -5; python3 tools/run_tests.py 2>&1 | tail -40` reran a failed make test, which failed again, and settled it).
+    When it printed fewer than N lines, later parts' lines fill the rest, so a later failure line may count too: the
+    failure then stays open, and Claude, reminded, judges whether the pair does the same job."""
+    n = part.group("n")
+    return bool(n and re.search(r"\s2>&1\s*\|", text) and _FAILED_OUTPUT.search("\n".join(lines[: int(n)])))
+
+
 def _read_one(text, lines, ok, earlier):
     """(command, code) for a call, or what follows its echo pairs, in the _CALL shape; else None.
 
@@ -313,7 +323,7 @@ def _read_one(text, lines, ok, earlier):
     if loaded:
         before = before[:-3]
     chained = False
-    for b in before:
+    for i, b in enumerate(before):
         if _looks(b):  # looks, piped to looks or joined by `&&`
             continue
         # a readable call before the last part teaches nothing: its output is mixed in;
@@ -322,8 +332,10 @@ def _read_one(text, lines, ok, earlier):
         # a head or grep pipe there is no shape, as before they were read (the unit's review, 9 Dec)
         if part is None or part.group("cd") or part.group("h") or part.group("g") or _kept(part.group("cmd")) is None:
             return None
-        earlier.append(_kept(part.group("cmd")))  # it ran, with a result no one can read (read_call)
         chained = True
+        if i == 0 and _failed_again(b, part, lines):
+            continue  # its own lines say it failed: not a rerun with an unknown result, so it settles nothing
+        earlier.append(_kept(part.group("cmd")))  # it ran, with a result no one can read (read_call)
     command, anded = _after_looks(command)
     m = _CALL.fullmatch(command)
     kept = _kept(m.group("cmd")) if m else None

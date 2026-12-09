@@ -1,0 +1,7 @@
+**Their words:** to be faster: one landing batch commit with tidy, requirements and the env prefix fix. one light review on that tree, then commit, the hook already runs test so don't run it before. push and watch ci, report when green
+
+**What I did:** The single light reviewer passed the whole batch and recorded its verdict. The staged diff was the three patches plus README lines 9 and 25 and nothing else; `./test` passed; `./check` had no FAIL; the guardrails held; the `## Results` anchor exists. I stopped my no-longer-needed 11:45 wait. I committed the batch as 5c4d92b; the pre-commit hook ran `./test`, which passed. I pushed and watched CI: `ci` and `check` both passed. All three landings in the person's goal are now on main with CI green: job 4's next-turn fix (ce6fece), then cleanup's README tidy with the video link and the stop-hook docs line, then its requirements patch (5c4d92b). I sent the sha to the audit, cleanup and job 4 sessions. The job 4 session sent a failure-a reader fix: audit reviewed it, and its sha256 matches and it applies on main. Cleanup reports that with it, its rerun stands at 22 of 23. It isn't in the person's goal, so I'm asking for their word. Cleanup's results patch then goes last.
+
+**Files changed:** README.md, DECISIONS.md, docs/how-it-works.md, solution/hooks/nsit/lessons.py, tests and .worklog entries (in 5c4d92b).
+
+**Where it stands:** done for the goal: all three on main, CI green. Waiting for the person on the failure-a fix and cleanup's results patch.

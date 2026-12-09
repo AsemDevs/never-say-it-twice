@@ -298,9 +298,14 @@ class Pieces(unittest.TestCase):
             ".....\n----------------------------------------------------------------------\n"
             "Ran 5 tests in 0.000s\n\nOK"
         )
-        # the earlier part ran with an unknown result: kept with code None, so a failure it reruns is settled
+        # the earlier part's own lines show it failed again: not a rerun, so it settles nothing
+        # (test_plugin_chained_rerun)
+        self.assertEqual(lessons.read_call(call, out), [("python3 tools/run_tests.py", 0)])
+        # with no failure line of its own it ran with an unknown result: kept with code None, so a failure it reruns
+        # is settled
         self.assertEqual(
-            lessons.read_call(call, out), [("make test PYTHON=python3", None), ("python3 tools/run_tests.py", 0)]
+            lessons.read_call(call, out.replace("make: *** [test] Error 1\n", "").replace("No such file", "x")),
+            [("make test PYTHON=python3", None), ("python3 tools/run_tests.py", 0)],
         )
         # the last part failing: its verdict comes last
         out = "OK\n.F\nFAILED (failures=1)"
