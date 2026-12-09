@@ -207,14 +207,22 @@ MISPLACED_ASK = (
 )
 
 
-def unpaired_ask(pairs):
+def unpaired_ask(pairs, from_last=()):
     """The Stop hook's one ask when, in a turn that tried no tag, a command failed and a different one worked after
     it (the person, 9 Dec: "yes ask after unpaired failure"). `pairs` is [(failed, worked)], commands only, as the
-    plugin read them: no output is ever shown."""
-    seen = "; ".join(f"`{failed}` failed, then `{worked}` worked" for failed, worked in pairs)
+    plugin read them: no output is ever shown. A failure in `from_last` was in the last turn, which kept no tag."""
+    if any(failed in from_last for failed, _ in pairs):
+        seen = "; ".join(
+            f"`{failed}` failed in your last turn, then `{worked}` worked in this one"
+            if failed in from_last
+            else f"in this turn `{failed}` failed, then `{worked}` worked"
+            for failed, worked in pairs
+        )
+    else:
+        seen = "in this turn " + "; ".join(f"`{failed}` failed, then `{worked}` worked" for failed, worked in pairs)
     failed, worked = pairs[0]
     return (
-        f"never-say-it-twice: in this turn {seen}, and your reply kept no lesson. If `{worked}` does the job "
+        f"never-say-it-twice: {seen}, and your reply kept no lesson. If `{worked}` does the job "
         f'`{failed}` was meant to do in this project, end this reply with <nsit add scope="*">Use `{worked}` to …, '
         f"not `{failed}` | why: what makes `{failed}` fail here</nsit> (one per pair), so the next session doesn't run "
         "it again. If they do different jobs, or it failed for a reason that won't come back (a typo, code you then "

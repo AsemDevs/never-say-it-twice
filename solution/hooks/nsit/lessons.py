@@ -1,5 +1,5 @@
 """Learning from a failed command (DECISIONS, Failures, lessons and blocks): a Bash command fails, then a *different*
-command works in the same turn. The PostToolUse hook then reminds Claude once, and Claude decides in its closing tag
+command works in the same turn, or in the next turn of the same session when the first ended with no tag. The PostToolUse hook then reminds Claude once, and Claude decides in its closing tag
 whether the two do the same job; the Stop hook writes the source ("learned from a failure: X failed, Y worked") from
 this record, never from Claude's words (DECISIONS, Source).
 
@@ -8,7 +8,8 @@ nothing. Guessing which command of a longer line the exit code belongs to is err
 accepted cost.
 
 The turn's record is `sessions/<session_id>.lessons.json` in the plugin data folder, next to the prompt note and
-keyed by the note's prompt_id, so a new prompt starts a new record. It holds scrubbed commands only: the failure's
+keyed by the note's prompt_id, so a new prompt starts a new record; it takes along only the last turn's failures still
+open, when that turn ended with no tag (load). It holds scrubbed commands only: the failure's
 error text is read to skip network-like failures (DNS, timeouts, refused or reset connections, 5xx) and is never
 kept, because it can hold anything the command printed (DECISIONS, Secrets).
 
@@ -364,12 +365,50 @@ def read_call(command, output="", ok=True):
     but their result can't be read, so a failure one of them reruns is settled (settle), never paired."""
     if not isinstance(command, str):
         return []
-    codes, rest, lines = _read_pairs(command, output if isinstance(output, str) else "")
+    output = output if isinstance(output, str) else ""
+    codes, rest, lines = _read_pairs(command, output)
     if codes is None:
         return []
     earlier = []
     one = _read_one(rest, lines, ok, earlier) if rest else None
-    return codes + ([(e, None) for e in earlier] + [one] if one else [])
+    read = codes + ([(e, None) for e in earlier] + [one] if one else [])
+    return read or _then_looks(command, output)
+
+
+# A quoted word in a look after `;`: single quotes as they are, double quotes with nothing the shell expands inside
+_QUOTED = re.compile(r"'[^'\n]*'|\"[^\"$`\\\n]*\"")
+
+
+def _then_looks(command, output):
+    """`X; look …` or `X | tail -N; look …`, read only when every other shape read nothing: [(X, 1)] when the output
+    says X itself didn't run (_did_not_run), else []. The second live run (9 Dec): `npm run test:unit 2>&1 | tail -40;
+    grep -A15 '"scripts"' package.json` printed npm's Missing script, then `npm test` passed, and nothing was noted,
+    since a quote anywhere in a `;` chain made it no shape. The call's exit code is the look's and the look's lines are
+    in the output, so it is never read as worked, and only X's own "didn't run" line counts: the output's first line,
+    naming X's own script when npm says one is missing.
+    X comes before the first `;`, with no quote in it; after it, every `;` part must be read-only looks, with quoted
+    words (holding nothing the shell expands) taken as plain words, so a `;` inside quotes splits nothing."""
+    first, semi, rest = command.partition(";")
+    if not semi or "'" in first or '"' in first:
+        return []
+    plain = _QUOTED.sub(" q ", rest)
+    if "'" in plain or '"' in plain or not all(_looks(p) for p in plain.split(";") if p.strip()):
+        return []
+    m = _CALL.fullmatch(first)
+    if m is None or m.group("cd") or m.group("h") or m.group("g"):
+        return []
+    kept = _kept(m.group("cmd"))
+    # X's own line only: X runs first, so it is the output's first line; a look's lines come after it and may be a
+    # log's, with other runs' npm errors (fix round 2, the unit's fix check: `npm run build; cat old-ci.log`)
+    line = next((x for x in output.splitlines() if x.strip()), "")
+    script = _MISSING_SCRIPT.search(line)
+    if not kept or not _did_not_run(kept, line) or (script and script.group(1) not in kept.split()):
+        return []
+    return [(kept, 1)]
+
+
+# the script name npm says is missing: it must be the one X runs
+_MISSING_SCRIPT = re.compile(r"missing script: \"?([^\"\s]+)", re.IGNORECASE)
 
 
 def same(failed, command):
@@ -395,10 +434,13 @@ def note_failure(record, failed, output=""):
     didnt = _did_not_run(failed, output or "")
     for f in record["failures"]:
         if f["command"] == failed:
+            # one taken from the last turn that fails again is this turn's now, so it can go on to the next one
+            # (fix round 2, the unit's fix check)
+            changed = f.pop("carried", None) is not None
             if didnt and not f.get("didnt_run"):
                 f["didnt_run"] = True
                 return True
-            return False
+            return changed
     if len(record["failures"]) >= MAX_FAILURES:
         return False
     record["failures"].append({"command": failed, "worked": [], **({"didnt_run": True} if didnt else {})})
@@ -567,13 +609,19 @@ def pair_for(record, text):
     return None
 
 
-def reminder(pairs):
+def carried(record):
+    """The failed commands the record took along from the last turn (load)."""
+    return {f["command"] for f in record["failures"] if f.get("carried")}
+
+
+def reminder(pairs, from_last=()):
     """The context line for each failure paired for the first time: Claude decides, in the tag (DECISIONS, Who
-    decides what's worth keeping)."""
+    decides what's worth keeping). A failure in `from_last` was taken along from the last turn."""
     lines = []
     for failed, worked in pairs:
+        when = "in your last turn" if failed in from_last else "earlier in this turn"
         lines.append(
-            f"never-say-it-twice: `{failed}` failed earlier in this turn, and `{worked}` just worked. If `{worked}` "
+            f"never-say-it-twice: `{failed}` failed {when}, and `{worked}` just worked. If `{worked}` "
             f"(or another command that worked since) does the job `{failed}` was meant to do in this project, end "
             f'your final reply with <nsit add scope="*" guard="Bash({failed}*)">Use `the command that works` '
             f"to …, not `{failed}` | why: what makes `{failed}` fail here</nsit>, so the next session doesn't run it "
@@ -596,17 +644,20 @@ def locked(path):
 
 
 def load(path, prompt_id):
-    """This turn's record: a fresh one when there is none, it's from another prompt, or it can't be read."""
+    """This turn's record: a fresh one when there is none, or it can't be read. A record from another prompt (the
+    last turn's) gives only its failures still open, and only when that turn ended with no tag (`untagged`, set by
+    end_turn): not settled, and not already asked about by the Stop ask (`asked`), so nothing is asked twice. Each is
+    marked `carried`, with what worked in the last turn cleared, so only a command that works in this turn pairs with
+    it; a carried failure is never taken along again, so it pairs in the next turn only (the person's call, 9 Dec:
+    "when a turn ends with a command that didn't run or failed and no tag, and the next turn in the same session runs
+    a different command that works, keep the pair or ask once"). Every prompt rolls the record over (main), so a turn
+    with no Stop still counts as the next turn."""
     try:
         with open(path, encoding="utf-8") as f:
             record = json.load(f)
     except (OSError, ValueError):
         return fresh(prompt_id)
-    if (
-        not isinstance(record, dict)
-        or record.get("prompt_id") != prompt_id
-        or not isinstance(record.get("failures"), list)
-    ):
+    if not isinstance(record, dict) or not isinstance(record.get("failures"), list):
         return fresh(prompt_id)
     failures = [
         {
@@ -614,11 +665,34 @@ def load(path, prompt_id):
             "worked": [w for w in f["worked"] if isinstance(w, str)][-MAX_WORKED:],
             **({"settled": True} if f.get("settled") is True else {}),
             **({"didnt_run": True} if f.get("didnt_run") is True else {}),
+            **({"carried": True} if f.get("carried") is True else {}),
+            **({"asked": True} if f.get("asked") is True else {}),
         }
         for f in record["failures"][:MAX_FAILURES]
         if isinstance(f, dict) and isinstance(f.get("command"), str) and isinstance(f.get("worked"), list)
     ]
-    return {"prompt_id": prompt_id, "failures": failures}
+    if record.get("prompt_id") == prompt_id:  # this turn's: its Stop's mark is kept through a save after it
+        return {"prompt_id": prompt_id, "failures": failures, **({"untagged": True} if record.get("untagged") else {})}
+    if record.get("untagged") is not True:
+        return fresh(prompt_id)
+    last = [
+        {"command": f["command"], "worked": [], "carried": True, **({"didnt_run": True} if f.get("didnt_run") else {})}
+        for f in failures
+        if not (f.get("settled") or f.get("carried") or f.get("asked"))
+    ]
+    return {"prompt_id": prompt_id, "failures": last}
+
+
+def mark_asked(record, failed):
+    """The Stop ask named these failed commands: none of them is taken to the next turn (load)."""
+    for f in record["failures"]:
+        if f["command"] in failed:
+            f["asked"] = True
+
+
+def end_turn(record, untagged):
+    """Stop: whether this turn ended with no tag, so its failures still open go to the next turn (load)."""
+    record["untagged"] = bool(untagged)
 
 
 def save(path, record):

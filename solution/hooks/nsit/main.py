@@ -410,6 +410,18 @@ def _drop_note(payload):
         pass
 
 
+def on_lessons_turn(payload):
+    """A new prompt rolls the lessons record over to it at once (lessons.load), so the last turn's failures go to this
+    turn only: a turn that ends with no Stop (interrupted, or `/nsit-rules`, which keeps no note) still counts as
+    the next turn, and the one after it starts fresh (fix round 1, the unit's review)."""
+    path = lessons.record_path(_note_path(payload.get("session_id")))
+    if not os.path.isfile(path):
+        return []
+    with lessons.locked(path):
+        lessons.save(path, lessons.load(path, _prompt_id(payload)))
+    return []
+
+
 def on_new_turn(payload):
     """A new prompt starts a new turn: no files changed in it yet (the stop moment's mark is cleared)."""
     path = _note_path(payload.get("session_id"), CHANGED)
@@ -923,8 +935,8 @@ def _unpaired_ask(payload, event, rejects):
     if note["prompt_id"] != payload.get("prompt_id") or note.get("unpaired_asked") is True or note.get("forbids"):
         return None
     marks = note.get("prompt_marks")
-    pairs = []
-    for f in _turn_lessons(payload, note)["failures"]:
+    pairs, record = [], _turn_lessons(payload, note)
+    for f in record["failures"]:
         # only a command that didn't run at all (a missing script, not found): a test that failed on the code, then
         # another command that passed, is ordinary debugging, and a lesson there would block a good command
         if f.get("settled") or not f["worked"] or not f.get("didnt_run"):
@@ -940,8 +952,14 @@ def _unpaired_ask(payload, event, rejects):
         return None
     note["unpaired_asked"] = True
     store.write_file(_note_path(payload.get("session_id")), json.dumps(note) + "\n")
+    # an asked failure isn't taken to the next turn: its answer came in this one (lessons.load)
+    path = lessons.record_path(_note_path(payload.get("session_id")))
+    with lessons.locked(path):
+        record = lessons.load(path, note["prompt_id"])
+        lessons.mark_asked(record, {failed for failed, _ in pairs[:_UNPAIRED_MAX]})
+        lessons.save(path, record)
     log(event, f"a failure and a command that worked, no tag tried; asked once ({len(pairs)} pair(s))")
-    return nominate.unpaired_ask(pairs[:_UNPAIRED_MAX])
+    return nominate.unpaired_ask(pairs[:_UNPAIRED_MAX], lessons.carried(record))
 
 
 def _no_tag(payload, event, rejects):
@@ -1161,7 +1179,7 @@ def on_success(payload):
                 pairs += lessons.note_success(record, ran)
         if json.dumps(record) != before:
             lessons.save(path, record)
-    return lessons.reminder(pairs) if pairs else None
+    return lessons.reminder(pairs, lessons.carried(record)) if pairs else None
 
 
 def on_file_edit(payload):
@@ -1199,6 +1217,22 @@ def _turn_lessons(payload, note):
     """This turn's lessons record for Stop, or an empty one when there is none."""
     path = lessons.record_path(_note_path(payload.get("session_id")))
     return lessons.load(path, note["prompt_id"])
+
+
+def _end_lessons_turn(payload, untagged):
+    """Stop: the lessons record notes whether this turn ended with no tag, so a failure nothing worked after can pair
+    in the next turn (lessons.load). Every stop sets it, so a tag in the answer to a block clears it. Nothing to do
+    with no record, or with a note from another turn."""
+    try:
+        path, note = _lessons_record(payload)
+    except Skip:
+        return
+    if note["prompt_id"] != payload.get("prompt_id") or not os.path.isfile(path):
+        return
+    with lessons.locked(path):
+        record = lessons.load(path, note["prompt_id"])
+        lessons.end_turn(record, untagged)
+        lessons.save(path, record)
 
 
 def _end(root, rid, note):
@@ -1284,6 +1318,7 @@ def on_stop(payload, event, kept=None):
     if not isinstance(reply, str):
         raise Skip("the input has no last_assistant_message; nothing kept")
     adds, guard_tags, ends, rejects = tags.parse_every(reply)
+    _end_lessons_turn(payload, "<nsit" not in reply.lower() and not _earlier_tag(payload))
     for r in rejects:
         log(event, f"tag refused: {r['reason']}")  # the reason only: the tag is raw reply text
     if not adds and not guard_tags and not ends:
@@ -1588,11 +1623,12 @@ def main(argv):
     elif event == "UserPromptSubmit" and nominate.typed_rules(payload.get("prompt")):
         # the person reads the kept rules: a new turn that keeps nothing, prints nothing, and reads no word after
         # the command
-        for step in (on_new_turn, _close_window, _drop_note):
+        for step in (on_new_turn, on_lessons_turn, _close_window, _drop_note):
             _safely(event, step, payload)
     elif event == "UserPromptSubmit":
         lines = (
             (_safely(event, on_new_turn, payload) or [])
+            + (_safely(event, on_lessons_turn, payload) or [])
             + (_safely(event, on_allow, payload) or [])
             + (_safely(event, on_proposals, payload) or [])
             + (_safely(event, on_task, payload) or [])

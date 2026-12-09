@@ -40,7 +40,7 @@ Applies when working on files matching `shop/**`. Kept by never-say-it-twice.
 | 1. Remember what was agreed, and why | A correction becomes a rule with why, source and scope, and loads in later sessions where it applies. |
 | 2. Know when a rule stops applying | A rule can last until a date, a branch merge, a path, something you say, or while some code is there, and one whose end the plugin can check is retired at session start once that end has come. Stale lines in your own `CLAUDE.md` are named. |
 | 3. Apply a rule only where it belongs | A rule goes to a file scoped by path, so it loads only for matching files, and a rule for a kind of work comes in when a prompt names that work. |
-| 4. Learn from what went wrong | When a command fails and a different one then does the job in the same turn, Claude can keep the pair, and the failing command is blocked next time. |
+| 4. Learn from what went wrong | When a command fails and a different one then does the job, in the same turn or the next, Claude can keep the pair, and the failing command is blocked next time. |
 | 5. Keep the instructions clean | A repeated rule is refused, a kept rule is changed with `replace`, the store has size caps, and a rule that reverses a line of your `CLAUDE.md` proposes removing it, applied only on your yes. |
 | 6. Stop a rule being broken again | A rule with a guard blocks the first action that breaks it, and a plain shell write into a guarded folder is refused too; one the plugin can't read is told to Claude right after it runs. |
 
@@ -53,7 +53,7 @@ Five things the plugin does beyond keeping a rule. The tests are in `tests/`.
 | Feature | What you see happen | Test |
 |---|---|---|
 | A rule backed by a check | When you say a kept rule again, Claude can give it a check such as `check="print("` on `shop/**`, and then only an edit there that adds `print(` is blocked. | `test_plugin_clean_hooks.py` |
-| A failing command turned into an instruction | When a command fails and a different one then works in the same turn, Claude can keep the pair, and the failing command is then blocked with a pointer to the one that worked. | `test_plugin_lessons.py` |
+| A failing command turned into an instruction | When a command fails and a different one then works, in the same turn or the next, Claude can keep the pair, and the failing command is then blocked with a pointer to the one that worked. | `test_plugin_lessons.py`, `test_plugin_next_turn_lesson.py` |
 | A rule follows moved code | A rule tied to a piece of code follows it to its new file, and ends at the next session start once that code is gone. | `test_plugin_ending.py`, `test_plugin_scope_move.py` |
 | A one-time pass, logged | Typing `nsit allow r3` on its own line lets one blocked use of rule r3 through in that session, and the plugin logs it. | `test_plugin_guards.py` |
 | All kept rules at a glance | Typing `/nsit-rules` shows every kept rule in one table, with why, who said it, when, where it applies, when it ends and what it blocks. | `test_plugin_rules_view.py` |
