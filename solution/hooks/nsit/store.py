@@ -130,6 +130,10 @@ def _who(name):
     return name if not _empty(name) else "you"
 
 
+# a lesson's optional folders: where the failed and the working command ran, when a cd before them was skipped
+_LESSON_FOLDERS = ("failed_in", "worked_in")
+
+
 def _command(text):
     """A command in a lesson: scrubbed, on one line, without backticks (it is shown in them), at most 200
     characters; "" when nothing is left."""
@@ -657,7 +661,12 @@ def _add(root, items, today, who, files):
         lesson = it.get("lesson")
         if lesson is not None:
             lesson = lesson if isinstance(lesson, dict) else {}
-            lesson = {"failed": _command(lesson.get("failed")), "worked": _command(lesson.get("worked"))}
+            lesson = {
+                "failed": _command(lesson.get("failed")),
+                "worked": _command(lesson.get("worked")),
+                # the folder each ran in, only when a cd before it was skipped (lessons.folder)
+                **{k: _command(lesson[k]) for k in _LESSON_FOLDERS if not _empty(_command(lesson.get(k)))},
+            }
         replace = it.get("replace") if isinstance(it.get("replace"), str) else None
         reason = None
         if globs is None:
@@ -718,7 +727,12 @@ def _add(root, items, today, who, files):
         seen[normalise(text)] = rid
         name = TASKS_FILE if task_rule else _file_for(rules_dir, globs, globs_by_file)
         if lesson is not None:
-            source = f"{LESSON_SOURCE} `{lesson['failed']}` failed, `{lesson['worked']}` worked ({today})"
+            failed_in = f" in `{lesson['failed_in']}`" if "failed_in" in lesson else ""
+            worked_in = f" in `{lesson['worked_in']}`" if "worked_in" in lesson else ""
+            source = (
+                f"{LESSON_SOURCE} `{lesson['failed']}` failed{failed_in}, `{lesson['worked']}` worked{worked_in} "
+                f"({today})"
+            )
         else:
             source = f"said: {quoted(said, it.get('said_mentions_secret') is True)} ({_who(who)}, {today})"
         line = f"  why: {why} · {source}"
@@ -1011,12 +1025,14 @@ def _runs(state):
 
 
 def lesson(root, rid):
-    """{"failed", "worked"} for a rule learned from a failure, else None. Raises ValueError when state.json can't be
-    read, as read_state does."""
+    """{"failed", "worked"} for a rule learned from a failure, with `failed_in` and `worked_in` when it has them, else
+    None. Raises ValueError when state.json can't be read, as read_state does."""
     entry = read_state(root).get("rules", {}).get(rid)
     found = entry.get("lesson") if isinstance(entry, dict) else None
     if isinstance(found, dict) and all(isinstance(found.get(k), str) and found[k] for k in ("failed", "worked")):
-        return {"failed": found["failed"], "worked": found["worked"]}
+        return {
+            k: found[k] for k in ("failed", "worked", *_LESSON_FOLDERS) if isinstance(found.get(k), str) and found[k]
+        }
     return None
 
 

@@ -89,7 +89,11 @@ _FAILED_OUTPUT = re.compile(
     r"|^test result: FAILED|\berror TS\d+|^BUILD FAILED"
     # node --test's spec reporter (`npm test` with tsx --test or node --test), and node 20's TAP one, its default when
     # the output isn't a terminal, as under a pipe; a timed-out test is cancelled, and fails
-    r"|^ℹ fail [1-9]|^[ℹ#] cancelled [1-9]",
+    r"|^ℹ fail [1-9]|^[ℹ#] cancelled [1-9]"
+    # make with no such target, python with no such module (`python3 -m pytest`, or an import), and zsh's command not
+    # found, as Claude Code's shell (`(eval):1:`) and a plain zsh print it (the person's call, 9 Dec)
+    r"|^make(?:\[\d+\])?: \*\*\* No rule to make target |^\S*python[\d.]*: No module named \S+$"
+    r"|^ModuleNotFoundError: No module named |(?:^|: )command not found: \S+$",
     re.MULTILINE | re.IGNORECASE,
 )
 # What a head or grep pipe is read for: only that the command didn't run (the person's call, 9 Dec: "like Missing
@@ -276,6 +280,33 @@ def _without_setup(text, output):
     return (None if _SETUP_FAILED.search(output) else text[m.end() :]), True
 
 
+_SETUP_CD = re.compile(r"(?:^|&&|;)\s*cd\s+([^\s;&|<>`$(){}\\]+)\s*(?=&&|;)")
+
+
+def starts_with_setup(command):
+    """Whether a call starts with setup parts the reader skips (_without_setup)."""
+    return isinstance(command, str) and _SETUP.match(command) is not None
+
+
+def folder(command, cwd, root):
+    """The folder a call's command ran in, from the `cd <dir>` setup parts skipped at its start (_without_setup), as a
+    path relative to the project `root` (the person's call, 9 Dec: "keep the folder. when a cd is skipped, the lesson
+    says which folder the command ran in"). The cds are followed from the call's `cwd` (the root when it has none):
+    relative ones joined, an absolute or `~` one starting over. None with no cd, with no root, when they end at the
+    root itself, or outside the project: an absolute path never reaches a rule file, where a home path would be
+    committed (audit's review). `cd -` isn't followed."""
+    m = _SETUP.match(command) if isinstance(command, str) else None
+    if not m or not isinstance(root, str) or not os.path.isabs(root):
+        return None
+    where = cwd if isinstance(cwd, str) and os.path.isabs(cwd) else root
+    found = False
+    for d in _SETUP_CD.findall(m.group(0)):
+        d = os.path.expanduser(d.strip("'\""))
+        where, found = os.path.join(where, d), True  # an absolute d starts over
+    rel = guards.project_relative(where, root) if found else None
+    return scrub.scrub(rel) if rel else None
+
+
 def _failed_again(text, part, lines):
     """Whether the first part of a `;` chain, in the `X 2>&1 | tail -N` form, shows its own failure: a failure line in
     the output's first N lines, which hold all its tail kept (job 4 failure a, 9 Dec: `make test PYTHON=python3 2>&1 |
@@ -392,6 +423,11 @@ def _read_one(text, lines, ok, earlier):
             return None
         shown = "\n".join(lines[: int(m.group("h"))] if m.group("h") else lines)
         return (kept, 1) if _did_not_run(kept, shown) else None
+    if setup and not ok and not (anded or loaded or m.group("cd")):
+        # the failure hook's error text holds the call's output (main._note_failure), with no line from a setup part
+        # that failed (_without_setup): a failure line there makes it the command's own, as `cd svc && make test`
+        # (the person's call, 9 Dec: "check cd svc && make test is read")
+        return (kept, 1) if any(_FAILED_OUTPUT.search(x) for x in lines) else None
     if (m.group("cd") or anded or loaded or setup) and not ok:
         return None  # the cd, a look before `&&`, the load or a setup part may be what failed
     return kept, 0 if ok else 1
@@ -471,23 +507,35 @@ def fresh(prompt_id):
     return {"prompt_id": prompt_id, "failures": []}
 
 
-def note_failure(record, failed, output=""):
+def note_failure(record, failed, output="", where=None):
     """Note a failed command, as read_call keeps it (after the network check). `didnt_run` marks one whose output
     says the command itself didn't run (_did_not_run: a missing npm script, the command not found), the kind the
-    unpaired ask is for. True when the record changed."""
+    unpaired ask is for. `where` is the folder it ran in (folder), kept as `in`; the last failure's folder wins. True
+    when the record changed."""
     didnt = _did_not_run(failed, output or "")
     for f in record["failures"]:
         if f["command"] == failed:
             # one taken from the last turn that fails again is this turn's now, so it can go on to the next one
             # (fix round 2, the unit's fix check)
             changed = f.pop("carried", None) is not None
+            if f.get("in") != where:
+                f.pop("in", None)
+                f.update({"in": where} if where else {})
+                changed = True
             if didnt and not f.get("didnt_run"):
                 f["didnt_run"] = True
                 return True
             return changed
     if len(record["failures"]) >= MAX_FAILURES:
         return False
-    record["failures"].append({"command": failed, "worked": [], **({"didnt_run": True} if didnt else {})})
+    record["failures"].append(
+        {
+            "command": failed,
+            "worked": [],
+            **({"in": where} if where else {}),
+            **({"didnt_run": True} if didnt else {}),
+        }
+    )
     return True
 
 
@@ -502,9 +550,10 @@ def settle(record, ran):
     return changed
 
 
-def note_success(record, worked):
+def note_success(record, worked, where=None):
     """Note a command that worked, as read_call keeps it, against each failure it isn't the same as; the last
-    MAX_WORKED are kept, since the fix tends to come last. Returns [(failed, worked)] for each failure paired for the
+    MAX_WORKED are kept, since the fix tends to come last. `where` is the folder it ran in (folder), kept in the
+    failure's `worked_in`; its last run's folder wins. Returns [(failed, worked)] for each failure paired for the
     first time, which gets the reminder: once per failure per turn."""
     paired = []
     for f in record["failures"]:
@@ -518,6 +567,10 @@ def note_success(record, worked):
         if not f["worked"]:
             paired.append((f["command"], worked))
         f["worked"] = ([w for w in f["worked"] if w != worked] + [worked])[-MAX_WORKED:]
+        ran_in = {w: d for w, d in (f.get("worked_in") or {}).items() if w in f["worked"] and w != worked}
+        ran_in.update({worked: where} if where else {})
+        f.pop("worked_in", None)
+        f.update({"worked_in": ran_in} if ran_in else {})
     return paired
 
 
@@ -707,6 +760,7 @@ def load(path, prompt_id):
         {
             "command": f["command"],
             "worked": [w for w in f["worked"] if isinstance(w, str)][-MAX_WORKED:],
+            **_folders_read(f),
             **({"settled": True} if f.get("settled") is True else {}),
             **({"didnt_run": True} if f.get("didnt_run") is True else {}),
             **({"carried": True} if f.get("carried") is True else {}),
@@ -720,11 +774,43 @@ def load(path, prompt_id):
     if record.get("untagged") is not True:
         return fresh(prompt_id)
     last = [
-        {"command": f["command"], "worked": [], "carried": True, **({"didnt_run": True} if f.get("didnt_run") else {})}
+        {
+            "command": f["command"],
+            "worked": [],
+            "carried": True,
+            **({"in": f["in"]} if "in" in f else {}),
+            **({"didnt_run": True} if f.get("didnt_run") else {}),
+        }
         for f in failures
         if not (f.get("settled") or f.get("carried") or f.get("asked"))
     ]
     return {"prompt_id": prompt_id, "failures": last}
+
+
+def _folders_read(f):
+    """A failure's folders as the record keeps them (folder): `in`, where it failed, and `worked_in`, where each
+    command that worked after it ran, for those that ran after a cd; anything else is dropped."""
+    out = {}
+    if isinstance(f.get("in"), str) and f["in"]:
+        out["in"] = f["in"]
+    ran_in = f.get("worked_in")
+    if isinstance(ran_in, dict):
+        kept = {w: d for w, d in ran_in.items() if w in f["worked"] and isinstance(d, str) and d}
+        if kept:
+            out["worked_in"] = kept
+    return out
+
+
+def folders(record, failed, worked):
+    """The folders of a lesson's two commands, for its `lesson` entry: `failed_in` and `worked_in`, each only when
+    that command ran after a cd."""
+    for f in record["failures"]:
+        if f["command"] == failed:
+            out = {"failed_in": f["in"]} if f.get("in") else {}
+            if (f.get("worked_in") or {}).get(worked):
+                out["worked_in"] = f["worked_in"][worked]
+            return out
+    return {}
 
 
 def mark_asked(record, failed):

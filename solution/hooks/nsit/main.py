@@ -727,12 +727,16 @@ def _blocked(root, blocking, spared):
     for rid, rule, check in blocking:
         why = f" (why: {rule['why']})" if rule["why"] else ""
         learned = store.lesson(root, rid)
-        learned = (
-            f" Learned from a failure: `{learned['failed']}` failed here and `{learned['worked']}` worked; run "
-            f"`{learned['worked']}` instead."
-            if learned
-            else ""
-        )
+        if learned:
+            # the folder each ran in, when a cd before it was skipped (lessons.folder)
+            failed_in = f" in `{learned['failed_in']}`" if learned.get("failed_in") else " here"
+            worked_in = f" in `{learned['worked_in']}`" if learned.get("worked_in") else ""
+            learned = (
+                f" Learned from a failure: `{learned['failed']}` failed{failed_in} and `{learned['worked']}` "
+                f"worked{worked_in}; run `{learned['worked']}`{worked_in or ' instead'}."
+            )
+        else:
+            learned = ""
         adds = f" This edit adds `{check}`, which the rule rules out." if check else ""
         lead = "it breaks" if not parts else "It also breaks"
         parts.append(f"{lead} rule {rid}, kept in {rule['file']}: {rule['text']}{why}.{adds}{learned}")
@@ -1124,6 +1128,15 @@ def _lessons_record(payload):
     return lessons.record_path(_note_path(payload.get("session_id"))), note
 
 
+def _lesson_folder(payload, command):
+    """lessons.folder for a call: relative to the project root, followed from the call's cwd; None with no root."""
+    try:
+        root = _project_root(payload)
+    except Skip:
+        return None
+    return lessons.folder(command, payload.get("cwd"), root)
+
+
 def on_failure(payload):
     """PostToolUseFailure: note the failed command for this turn, unless it was an interrupt or network-like."""
     _, command = _bash(payload)
@@ -1136,13 +1149,17 @@ def _note_failure(payload, command, error):
     """Note a failed command in this turn's record, unless its error text reads as the network's fault."""
     if lessons.network_like(error):
         raise Skip("a network-like failure; nothing learned")
-    failed = [ran for ran, code in lessons.read_call(command, ok=False) if code]
+    # after setup parts (`cd svc && make test`) the error text, which holds the call's output, says whether the
+    # failure is the command's own; otherwise it isn't read, as before (an echo pair's lines there are not trusted)
+    shown = error if lessons.starts_with_setup(command) and isinstance(error, str) else ""
+    failed = [ran for ran, code in lessons.read_call(command, shown, ok=False) if code]
     if not failed:
         raise Skip("a call in no shape the lessons read; nothing learned")
     path, note = _lessons_record(payload)
     with lessons.locked(path):
         record = lessons.load(path, note["prompt_id"])
-        changed = [lessons.note_failure(record, ran, error or "") for ran in failed]  # every one noted, no short cut
+        where = _lesson_folder(payload, command)
+        changed = [lessons.note_failure(record, ran, error or "", where) for ran in failed]  # every one, no short cut
         if any(changed):
             lessons.save(path, record)
 
@@ -1170,13 +1187,14 @@ def on_success(payload):
     with lessons.locked(path):
         record = lessons.load(path, note["prompt_id"])
         before, pairs = json.dumps(record), []
+        where = _lesson_folder(payload, command)  # the folder a skipped cd names: the call's last command ran there
         for ran, code in shown:
             if code is None:  # an earlier part of a `;` chain: its result can't be read
                 lessons.settle(record, ran)
             elif code:
-                lessons.note_failure(record, ran, output)
+                lessons.note_failure(record, ran, output, where)
             else:
-                pairs += lessons.note_success(record, ran)
+                pairs += lessons.note_success(record, ran, where)
         if json.dumps(record) != before:
             lessons.save(path, record)
     return lessons.reminder(pairs, lessons.carried(record)) if pairs else None
@@ -1413,7 +1431,7 @@ def on_stop(payload, event, kept=None):
         if pair:
             # a lesson keeps a guard, built from the command seen failing, never the tag's;
             # it can't block the command that worked, which paired only because lessons.same didn't match it
-            item["lesson"] = {"failed": pair[0], "worked": pair[1]}
+            item["lesson"] = {"failed": pair[0], "worked": pair[1], **lessons.folders(record, *pair)}
             item["guard"] = lessons.guard_for(pair[0])
         # a plain rule kept for one file the words never named is kept for that file's folder, so it reaches new
         # files there too; Claude is told, with the way back to the one file
