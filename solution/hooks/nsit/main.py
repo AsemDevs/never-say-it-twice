@@ -615,9 +615,10 @@ def _moment_command(payload, tool, tool_input, root):
 
 
 def _mark_changed(payload, tool, root):
-    """A file tool call that goes ahead marks this turn as one that changed files, when a stop rule exists. A Bash
-    call that changes files doesn't count (a known limit: a command can't be read for that)."""
-    if tool not in guards.FILE_TOOLS or not any(r["moment"] == "stop" for r in store.task_rules(root)):
+    """A file tool call that goes ahead marks this turn as one that changed files: for the stop moment, and for the
+    ask after a correction that kept no tag (_no_tag). A Bash call that changes files doesn't count (a known limit:
+    a command can't be read for that)."""
+    if tool not in guards.FILE_TOOLS:
         return
     path = _note_path(payload.get("session_id"), CHANGED)
     if not os.path.isfile(path):
@@ -997,13 +998,17 @@ def _no_tag(payload, event, rejects):
     if unguarded:  # a second correction (job 5): the ask is for its guard, not for a new rule
         log(event, f"no guard tag for restated {unguarded[0]}; asked once")
         return _twice_ask(_project_root(payload), unguarded[0])
-    # Only a tag tried and not kept is asked about: asking on every nominated turn fired on plain requests and after
-    # "nothing to keep". In the recorded runs, a block after a reply with no tag in it never kept a rule (31 of 31);
-    # every rule the ask saved came after a broken or refused tag. The reminder goes out on every prompt.
+    # With no tag tried, ask only when the turn also changed files through Claude's file tools: asking on every
+    # nominated turn fired on plain requests and after "nothing to keep" (a block after a reply with no tag kept no
+    # rule in 31 of 31 recorded runs). A correction that changed code and ended a long reply with no tag is the
+    # forgotten tag of the scope c runs (the person's call, 9 Dec). The reminder goes out on every prompt.
     reply = payload.get("last_assistant_message") or ""
     if not rejects and "<nsit" not in reply.lower() and not _earlier_tag(payload):
-        log(event, "no tag in a nominated turn and none tried; not asked")
-        return None
+        if not os.path.isfile(_note_path(payload.get("session_id"), CHANGED)):
+            log(event, "no tag in a nominated turn and none tried; not asked")
+            return None
+        log(event, "no tag in a nominated turn that changed files; asked once")
+        return nominate.no_tag_ask(note.get("forbids") is True)
     log(event, "no tag in a nominated turn; asked once")
     return nominate.no_tag_ask(note.get("forbids") is True, rejects[0]["reason"] if rejects else None)
 

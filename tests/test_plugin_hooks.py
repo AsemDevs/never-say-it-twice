@@ -378,6 +378,40 @@ class Stop(Base):
         self.assertIn("no tag in a nominated turn and none tried; not asked", self.log())
         self.assertNotIn("asked once", self.log())
 
+    def write_file(self, name="a.py"):
+        """A Write that goes ahead in this turn: the turn changed files through Claude's file tools."""
+        payload = {
+            "session_id": "s1",
+            "prompt_id": "p1",
+            "tool_name": "Write",
+            "tool_input": {"file_path": os.path.join(self.project, name), "content": "x"},
+            "cwd": self.project,
+            "hook_event_name": "PreToolUse",
+            "permission_mode": "dontAsk",
+        }
+        self.assertQuiet(self.hook("PreToolUse", payload))
+
+    def test_a_correction_turn_that_changed_files_and_kept_no_tag_is_asked_once(self):
+        """In the scope c runs, Claude made the change the correction asked for and forgot the tag at the end of a
+        long reply (the person's call, 9 Dec): a turn whose message reads like a correction, that changed files, and
+        whose reply tried no tag gets one ask, to tag it or say there is no rule."""
+        self.prompt(CORRECTION)
+        self.write_file()
+        reason = self.asked(self.stop("Done: switched the call to retryFetch and updated the tests."))
+        self.assertIn("If there is nothing to keep, just say so in one line.", reason)
+        self.assertIn("no tag in a nominated turn that changed files; asked once", self.log())
+        # once: the block's own retry is never asked again
+        self.assertQuiet(self.stop("No rule here.", stop_hook_active=True))
+        self.assertEqual(self.rules(), {})
+
+    def test_no_ask_without_a_file_change_or_for_a_plain_request(self):
+        self.prompt("Add a function that lists the users.")  # nothing in it reads like a correction
+        self.write_file()
+        self.assertQuiet(self.stop("Done: added list_users."))
+        self.prompt(CORRECTION, prompt_id="p2")  # a correction, but the turn changed no files
+        self.assertQuiet(self.stop("Understood.", prompt_id="p2"))
+        self.assertNotIn("asked once", self.log())
+
     def test_a_tag_tried_and_not_kept_is_asked_once_with_the_full_form(self):
         reason = self.asked(self.keep('Done: switched it.\n\n<nsit add scope="src/**">Use retryFetch | why: auth'))
         self.assertEqual(self.rules(), {})

@@ -4,7 +4,7 @@ What the plugin does for each job, step by step, then every file it writes and t
 
 ## Remembering a correction (job 1)
 
-1. **You say something.** On every message, the `UserPromptSubmit` hook adds a short reminder asking Claude to close its reply with a tag if the message corrects how work is done or states a lasting preference, and to add none for a plain request. It also saves a short, scrubbed excerpt of what you said. A word list (*no, don't, instead, always, never, because, from now on* and similar) marks the messages that sound like a correction; in those turns the `Stop` hook asks again when a tag was tried and not kept, and asks for a guard when you said a kept rule again.
+1. **You say something.** On every message, the `UserPromptSubmit` hook adds a short reminder asking Claude to close its reply with a tag if the message corrects how work is done or states a lasting preference, and to add none for a plain request. It also saves a short, scrubbed excerpt of what you said. A word list (*no, don't, instead, always, never, because, from now on* and similar) marks the messages that sound like a correction; in those turns the `Stop` hook asks again when a tag was tried and not kept, or when no tag came in a turn where Claude's file tools changed files, and asks for a guard when you said a kept rule again.
 2. **Claude decides.** If the remark is worth keeping, it ends its reply with a tag such as:
 
    ```
